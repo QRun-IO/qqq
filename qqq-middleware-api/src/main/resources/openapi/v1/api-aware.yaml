@@ -325,12 +325,20 @@ components:
                       \ document issuer exactly; never infer it from baseUrl."
                     type: "string"
                   nonceValidation:
-                    description: "When REQUIRED, send the original browser request\
-                      \ nonce as expectedNonce to manageSession. Never accept a nonce\
-                      \ from the callback."
+                    description: "Default callback policy. When REQUIRED, send the\
+                      \ original browser request nonce as expectedNonce to manageSession\
+                      \ unless this exact callback has an OPTIONAL nonceValidationOverrides\
+                      \ entry (UI API 1.11). Never accept a nonce from the callback."
                     enum:
                     - "REQUIRED"
                     type: "string"
+                  nonceValidationOverrides:
+                    additionalProperties:
+                      type: "string"
+                    description: "Exact callback policy overrides (UI API 1.11). OPTIONAL\
+                      \ permits legacy exchange without expectedNonce; if supplied\
+                      \ it is validated. Unlisted callbacks use nonceValidation."
+                    type: "object"
                   prompt:
                     description: "Request fresh provider authentication in the external\
                       \ browser. This is not provider-global logout or proof of authentication\
@@ -2245,11 +2253,20 @@ components:
             \ issuer exactly; never infer it from baseUrl."
           type: "string"
         nonceValidation:
-          description: "When REQUIRED, send the original browser request nonce as\
-            \ expectedNonce to manageSession. Never accept a nonce from the callback."
+          description: "Default callback policy. When REQUIRED, send the original\
+            \ browser request nonce as expectedNonce to manageSession unless this\
+            \ exact callback has an OPTIONAL nonceValidationOverrides entry (UI API\
+            \ 1.11). Never accept a nonce from the callback."
           enum:
           - "REQUIRED"
           type: "string"
+        nonceValidationOverrides:
+          additionalProperties:
+            type: "string"
+          description: "Exact callback policy overrides (UI API 1.11). OPTIONAL permits\
+            \ legacy exchange without expectedNonce; if supplied it is validated.\
+            \ Unlisted callbacks use nonceValidation."
+          type: "object"
         prompt:
           description: "Request fresh provider authentication in the external browser.\
             \ This is not provider-global logout or proof of authentication time."
@@ -8401,7 +8418,7 @@ info:
     \ its own\nconfiguration, identity and permission administration, audits, API\
     \ keys or secrets), exactly as if the user had\nno permission for them.\n"
   title: "QQQ Middleware API"
-  version: "1.10.0"
+  version: "1.11.0"
 openapi: "3.0.3"
 paths:
   /qqq/v1/{applicationApiPath}/{applicationApiVersion}/version:
@@ -13131,47 +13148,47 @@ paths:
               examples:
                 COMPLETE:
                   value:
+                    nextStep: "reviewScreen"
+                    processUUID: "01234567-89AB-CDEF-0123-456789ABCDEF"
+                    type: "COMPLETE"
                     values:
                       firstLastName: "Aabramson"
                       totalAge: 32768
-                    processUUID: "01234567-89AB-CDEF-0123-456789ABCDEF"
-                    nextStep: "reviewScreen"
-                    type: "COMPLETE"
                 COMPLETE with metaDataAdjustment:
                   value:
-                    values:
-                      firstLastName: "Aabramson"
-                      totalAge: 32768
-                    processUUID: "01234567-89AB-CDEF-0123-456789ABCDEF"
                     nextStep: "inputScreen"
                     processMetaDataAdjustment:
                       updatedFields:
                         someField:
-                          isRequired: true
-                          isEditable: true
-                          name: "someField"
                           displayFormat: "%s"
-                          type: "STRING"
+                          isEditable: true
                           isHeavy: false
+                          isHidden: false
+                          isRequired: true
+                          name: "someField"
+                          type: "STRING"
                           validation:
                             required: true
-                          isHidden: false
                       updatedFrontendStepList:
                       - components:
                         - type: "EDIT_FORM"
-                        name: "inputScreen"
                         formFields:
-                        - isRequired: false
+                        - displayFormat: "%s"
                           isEditable: true
-                          name: "someField"
-                          displayFormat: "%s"
-                          type: "STRING"
                           isHeavy: false
                           isHidden: false
+                          isRequired: false
+                          name: "someField"
+                          type: "STRING"
+                        name: "inputScreen"
                       - components:
                         - type: "PROCESS_SUMMARY_RESULTS"
                         name: "resultScreen"
+                    processUUID: "01234567-89AB-CDEF-0123-456789ABCDEF"
                     type: "COMPLETE"
+                    values:
+                      firstLastName: "Aabramson"
+                      totalAge: 32768
                 JOB_STARTED:
                   value:
                     jobUUID: "98765432-10FE-DCBA-9876-543210FEDCBA"
@@ -13180,10 +13197,10 @@ paths:
                 RUNNING:
                   value:
                     current: 47
-                    total: 1701
-                    processUUID: "01234567-89AB-CDEF-0123-456789ABCDEF"
-                    type: "RUNNING"
                     message: "Processing person records"
+                    processUUID: "01234567-89AB-CDEF-0123-456789ABCDEF"
+                    total: 1701
+                    type: "RUNNING"
                 ERROR:
                   value:
                     processUUID: "01234567-89AB-CDEF-0123-456789ABCDEF"
@@ -13358,47 +13375,47 @@ paths:
               examples:
                 COMPLETE:
                   value:
+                    nextStep: "reviewScreen"
+                    processUUID: "01234567-89AB-CDEF-0123-456789ABCDEF"
+                    type: "COMPLETE"
                     values:
                       firstLastName: "Aabramson"
                       totalAge: 32768
-                    processUUID: "01234567-89AB-CDEF-0123-456789ABCDEF"
-                    nextStep: "reviewScreen"
-                    type: "COMPLETE"
                 COMPLETE with metaDataAdjustment:
                   value:
-                    values:
-                      firstLastName: "Aabramson"
-                      totalAge: 32768
-                    processUUID: "01234567-89AB-CDEF-0123-456789ABCDEF"
                     nextStep: "inputScreen"
                     processMetaDataAdjustment:
                       updatedFields:
                         someField:
-                          isRequired: true
-                          isEditable: true
-                          name: "someField"
                           displayFormat: "%s"
-                          type: "STRING"
+                          isEditable: true
                           isHeavy: false
+                          isHidden: false
+                          isRequired: true
+                          name: "someField"
+                          type: "STRING"
                           validation:
                             required: true
-                          isHidden: false
                       updatedFrontendStepList:
                       - components:
                         - type: "EDIT_FORM"
-                        name: "inputScreen"
                         formFields:
-                        - isRequired: false
+                        - displayFormat: "%s"
                           isEditable: true
-                          name: "someField"
-                          displayFormat: "%s"
-                          type: "STRING"
                           isHeavy: false
                           isHidden: false
+                          isRequired: false
+                          name: "someField"
+                          type: "STRING"
+                        name: "inputScreen"
                       - components:
                         - type: "PROCESS_SUMMARY_RESULTS"
                         name: "resultScreen"
+                    processUUID: "01234567-89AB-CDEF-0123-456789ABCDEF"
                     type: "COMPLETE"
+                    values:
+                      firstLastName: "Aabramson"
+                      totalAge: 32768
                 JOB_STARTED:
                   value:
                     jobUUID: "98765432-10FE-DCBA-9876-543210FEDCBA"
@@ -13407,10 +13424,10 @@ paths:
                 RUNNING:
                   value:
                     current: 47
-                    total: 1701
-                    processUUID: "01234567-89AB-CDEF-0123-456789ABCDEF"
-                    type: "RUNNING"
                     message: "Processing person records"
+                    processUUID: "01234567-89AB-CDEF-0123-456789ABCDEF"
+                    total: 1701
+                    type: "RUNNING"
                 ERROR:
                   value:
                     processUUID: "01234567-89AB-CDEF-0123-456789ABCDEF"
@@ -13517,47 +13534,47 @@ paths:
               examples:
                 COMPLETE:
                   value:
+                    nextStep: "reviewScreen"
+                    processUUID: "01234567-89AB-CDEF-0123-456789ABCDEF"
+                    type: "COMPLETE"
                     values:
                       firstLastName: "Aabramson"
                       totalAge: 32768
-                    processUUID: "01234567-89AB-CDEF-0123-456789ABCDEF"
-                    nextStep: "reviewScreen"
-                    type: "COMPLETE"
                 COMPLETE with metaDataAdjustment:
                   value:
-                    values:
-                      firstLastName: "Aabramson"
-                      totalAge: 32768
-                    processUUID: "01234567-89AB-CDEF-0123-456789ABCDEF"
                     nextStep: "inputScreen"
                     processMetaDataAdjustment:
                       updatedFields:
                         someField:
-                          isRequired: true
-                          isEditable: true
-                          name: "someField"
                           displayFormat: "%s"
-                          type: "STRING"
+                          isEditable: true
                           isHeavy: false
+                          isHidden: false
+                          isRequired: true
+                          name: "someField"
+                          type: "STRING"
                           validation:
                             required: true
-                          isHidden: false
                       updatedFrontendStepList:
                       - components:
                         - type: "EDIT_FORM"
-                        name: "inputScreen"
                         formFields:
-                        - isRequired: false
+                        - displayFormat: "%s"
                           isEditable: true
-                          name: "someField"
-                          displayFormat: "%s"
-                          type: "STRING"
                           isHeavy: false
                           isHidden: false
+                          isRequired: false
+                          name: "someField"
+                          type: "STRING"
+                        name: "inputScreen"
                       - components:
                         - type: "PROCESS_SUMMARY_RESULTS"
                         name: "resultScreen"
+                    processUUID: "01234567-89AB-CDEF-0123-456789ABCDEF"
                     type: "COMPLETE"
+                    values:
+                      firstLastName: "Aabramson"
+                      totalAge: 32768
                 JOB_STARTED:
                   value:
                     jobUUID: "98765432-10FE-DCBA-9876-543210FEDCBA"
@@ -13566,10 +13583,10 @@ paths:
                 RUNNING:
                   value:
                     current: 47
-                    total: 1701
-                    processUUID: "01234567-89AB-CDEF-0123-456789ABCDEF"
-                    type: "RUNNING"
                     message: "Processing person records"
+                    processUUID: "01234567-89AB-CDEF-0123-456789ABCDEF"
+                    total: 1701
+                    type: "RUNNING"
                 ERROR:
                   value:
                     processUUID: "01234567-89AB-CDEF-0123-456789ABCDEF"

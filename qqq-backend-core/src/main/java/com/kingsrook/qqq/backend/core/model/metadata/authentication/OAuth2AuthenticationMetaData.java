@@ -58,6 +58,7 @@ public class OAuth2AuthenticationMetaData extends QAuthenticationMetaData
 
    public static final int DEFAULT_REFRESH_TOKEN_SKEW_SECONDS        = 60;
    public static final int DEFAULT_BEARER_TOKEN_MAX_LIFETIME_SECONDS = 24 * 60 * 60;
+   public static final int DEFAULT_BEARER_TOKEN_MAX_LENGTH           = 16_384;
 
    ///////////////////////////////////////////////////////////////////////////////
    // URL used by the backend for OIDC discovery and token exchange.            //
@@ -122,6 +123,7 @@ public class OAuth2AuthenticationMetaData extends QAuthenticationMetaData
    private Boolean      bearerTokensEnabled                = false;
    private Boolean      bearerMachineTokenUsernameSubject  = false;
    private Integer      bearerTokenMaxLifetimeSeconds      = DEFAULT_BEARER_TOKEN_MAX_LIFETIME_SECONDS;
+   private Integer      bearerTokenMaxLength               = DEFAULT_BEARER_TOKEN_MAX_LENGTH;
    private String       nativeClientId;
    private String       nativeClientBaseUrl;
    private List<String> additionalBearerAudiences;
@@ -189,6 +191,7 @@ public class OAuth2AuthenticationMetaData extends QAuthenticationMetaData
       qInstanceValidator.assertCondition(!StringUtils.hasContent(nativeClientBaseUrl) || StringUtils.hasContent(nativeClientId), prefix + "nativeClientBaseUrl requires nativeClientId");
       qInstanceValidator.assertCondition(!StringUtils.hasContent(nativeClientId) || !nativeClientId.equals(clientId), prefix + "nativeClientId must be a separate (public) client, not clientId");
       qInstanceValidator.assertCondition(bearerTokenMaxLifetimeSeconds == null || bearerTokenMaxLifetimeSeconds > 0, prefix + "bearerTokenMaxLifetimeSeconds must be positive when set");
+      qInstanceValidator.assertCondition(bearerTokenMaxLength == null || bearerTokenMaxLength > 0, prefix + "bearerTokenMaxLength must be positive when set");
    }
 
 
@@ -924,6 +927,40 @@ public class OAuth2AuthenticationMetaData extends QAuthenticationMetaData
    public OAuth2AuthenticationMetaData withBearerTokenMaxLifetimeSeconds(Integer bearerTokenMaxLifetimeSeconds)
    {
       this.bearerTokenMaxLifetimeSeconds = bearerTokenMaxLifetimeSeconds;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for bearerTokenMaxLength - the longest `Authorization: Bearer` token
+    ** (in characters) the verifier will parse. Default 16 KiB; an app whose tokens
+    ** carry large claims (for example per-resource policies) raises it, and must
+    ** also accept request headers of that size.
+    *******************************************************************************/
+   public Integer getBearerTokenMaxLength()
+   {
+      return (this.bearerTokenMaxLength);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for bearerTokenMaxLength
+    *******************************************************************************/
+   public void setBearerTokenMaxLength(Integer bearerTokenMaxLength)
+   {
+      this.bearerTokenMaxLength = bearerTokenMaxLength;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for bearerTokenMaxLength
+    *******************************************************************************/
+   public OAuth2AuthenticationMetaData withBearerTokenMaxLength(Integer bearerTokenMaxLength)
+   {
+      this.bearerTokenMaxLength = bearerTokenMaxLength;
       return (this);
    }
 

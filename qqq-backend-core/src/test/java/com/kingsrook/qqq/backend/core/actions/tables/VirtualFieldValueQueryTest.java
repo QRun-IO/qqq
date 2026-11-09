@@ -240,6 +240,39 @@ class VirtualFieldValueQueryTest extends BaseTest
    }
 
    /***************************************************************************
+    ** A join-free query that carries the primary key cannot repeat a row, so a
+    ** DISTINCT request (as every streamed process extract makes) is redundant and
+    ** must not fail the query.  The caller's input is left untouched.
+    ***************************************************************************/
+   @Test
+   void distinctWithPrimaryKeyAndNoJoinsIsRedundant() throws QException
+   {
+      for(Set<String> fieldNames : java.util.Arrays.asList(null, Set.of("id", "provided")))
+      {
+         calls = 0;
+         var input = new QueryInput(TestUtils.TABLE_NAME_PERSON_MEMORY).withFieldNamesToInclude(fieldNames).withSelectDistinct(true);
+         var records = new QueryAction().execute(input).getRecords();
+         assertEquals(2, records.size());
+         assertEquals(1, calls);
+         assertTrue(records.stream().allMatch(record -> record.getValueString("provided") != null));
+         assertTrue(input.getSelectDistinct());
+      }
+   }
+
+   /***************************************************************************
+    ** With a selected join (which can multiply rows) DISTINCT with providers must
+    ** still fail loudly, even when the primary key is selected.
+    ***************************************************************************/
+   @Test
+   void distinctWithJoinsStillFails() throws QException
+   {
+      var input = joinedInput().withFieldNamesToInclude(Set.of("id", "child.id", "child.provided")).withSelectDistinct(true);
+      var failure = assertThrows(QException.class, () -> new QueryAction().execute(input));
+      assertTrue(failure.getMessage().contains("DISTINCT"));
+      assertEquals(0, calls);
+   }
+
+   /***************************************************************************
     ** GET through a query must preserve field policy while invoking providers once.
     ***************************************************************************/
    @Test

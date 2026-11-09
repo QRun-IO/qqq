@@ -21,15 +21,27 @@
 package com.kingsrook.qqq.backend.core.processes.implementations.etl.streamedwithfrontend;
 
 
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import com.kingsrook.qqq.backend.core.BaseTest;
 import com.kingsrook.qqq.backend.core.actions.processes.QProcessCallback;
+import com.kingsrook.qqq.backend.core.actions.reporting.RecordPipe;
+import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
+import com.kingsrook.qqq.backend.core.actions.tables.query.VirtualFieldValueProviderInterface;
+import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.model.actions.processes.RunBackendStepInput;
 import com.kingsrook.qqq.backend.core.model.actions.processes.RunBackendStepOutput;
+import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
+import com.kingsrook.qqq.backend.core.model.data.QRecord;
+import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.QVirtualFieldMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.utils.TestUtils;
 import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 
@@ -69,5 +81,56 @@ class ExtractViaQueryStepTest extends BaseTest
       extractViaQueryStep.run(input, output);
 
       assertTrue(called.get());
+   }
+
+
+
+   /*******************************************************************************
+    ** A streamed extract over a table with a post-query virtual-field provider
+    ** (e.g., a bulk process started from a record list) used to fail with "DISTINCT
+    ** is not supported for post-query virtual-field values", because this step
+    ** always asks for DISTINCT.
+    *******************************************************************************/
+   @Test
+   void testExtractOverTableWithPostQueryVirtualField() throws QException
+   {
+      QContext.getQInstance().getTable(TestUtils.TABLE_NAME_PERSON_MEMORY)
+         .withVirtualField(new QVirtualFieldMetaData("provided", QFieldType.STRING).withIsQuerySelectable(true)
+            .withValueProvider(new QCodeReference(ProvidedValueProvider.class)));
+      new InsertAction().execute(new InsertInput(TestUtils.TABLE_NAME_PERSON_MEMORY)
+         .withRecords(List.of(new QRecord().withValue("id", 1).withValue("firstName", "A"), new QRecord().withValue("id", 2).withValue("firstName", "B"))));
+
+      RunBackendStepInput input = new RunBackendStepInput();
+      input.addValue(StreamedETLWithFrontendProcess.FIELD_SOURCE_TABLE, TestUtils.TABLE_NAME_PERSON_MEMORY);
+      input.addValue(StreamedETLWithFrontendProcess.FIELD_DEFAULT_QUERY_FILTER, "{}");
+
+      RunBackendStepOutput output              = new RunBackendStepOutput();
+      ExtractViaQueryStep  extractViaQueryStep = new ExtractViaQueryStep();
+      RecordPipe           recordPipe          = new RecordPipe();
+      extractViaQueryStep.setRecordPipe(recordPipe);
+      extractViaQueryStep.preRun(input, output);
+      extractViaQueryStep.run(input, output);
+
+      List<QRecord> records = recordPipe.consumeAvailableRecords();
+      assertEquals(2, records.size());
+      assertEquals("A", records.get(0).getValueString("provided"));
+      assertEquals("B", records.get(1).getValueString("provided"));
+   }
+
+
+
+   /*******************************************************************************
+    ** Fills the virtual field from the first name.
+    *******************************************************************************/
+   public static class ProvidedValueProvider implements VirtualFieldValueProviderInterface
+   {
+      /***************************************************************************
+       **
+       ***************************************************************************/
+      @Override
+      public void fill(QTableMetaData table, String fieldName, List<QRecord> records, QueryInput input)
+      {
+         records.forEach(record -> record.setValue(fieldName, record.getValue("firstName")));
+      }
    }
 }

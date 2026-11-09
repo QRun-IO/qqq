@@ -62,6 +62,7 @@ import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.actions.metadata.personalization.TableMetaDataPersonalizerInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterCriteria;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterOrderBy;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryJoin;
@@ -330,7 +331,24 @@ public class QueryAction
       }
       if(input.getSelectDistinct())
       {
-         throw new QException("DISTINCT is not supported for post-query virtual-field values");
+         if(!isDistinctRedundant(input))
+         {
+            throw new QException("DISTINCT is not supported for post-query virtual-field values");
+         }
+
+         /////////////////////////////////////////////////////////////////////////////////////////
+         // rows of a single table that carry their primary key are already distinct, so the    //
+         // request changes nothing - drop it on a private copy instead of failing the query.   //
+         /////////////////////////////////////////////////////////////////////////////////////////
+         try
+         {
+            input = input.clone();
+            input.setSelectDistinct(false);
+         }
+         catch(CloneNotSupportedException e)
+         {
+            throw new QException("Unable to prepare virtual-field projection", e);
+         }
       }
       Set<String> selection = input.getFieldNamesToInclude() == null ? null : new HashSet<>(input.getFieldNamesToInclude());
       boolean fetchHeavyBaseKey = false;
@@ -378,6 +396,71 @@ public class QueryAction
       {
          throw new QException("Unable to prepare virtual-field projection", e);
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** DISTINCT only removes rows that a join multiplied or that repeat in the selected
+    ** columns.  A query over one table (no joins, none implied by a dotted field name
+    ** in a criterion or order-by) whose selection includes the primary key cannot
+    ** repeat a row, so DISTINCT is redundant there.  Without the primary key in the
+    ** selection, DISTINCT could mean "distinct derived values", which cannot be
+    ** evaluated before the post-query values exist - that case must still fail.
+    *******************************************************************************/
+   private boolean isDistinctRedundant(QueryInput input)
+   {
+      String primaryKey = input.getTable().getPrimaryKeyField();
+      if(primaryKey == null)
+      {
+         return (false);
+      }
+      if(input.getFieldNamesToInclude() != null && !input.getFieldNamesToInclude().contains(primaryKey))
+      {
+         return (false);
+      }
+      if(!CollectionUtils.nullSafeIsEmpty(input.getQueryJoins()))
+      {
+         return (false);
+      }
+      return (!filterReferencesJoinedField(input.getFilter()));
+   }
+
+
+
+   /*******************************************************************************
+    ** True if any criterion, other-field reference or order-by (at any sub-filter
+    ** depth) names a field of another table (a dotted name).
+    *******************************************************************************/
+   private boolean filterReferencesJoinedField(QQueryFilter filter)
+   {
+      if(filter == null)
+      {
+         return (false);
+      }
+      for(QFilterCriteria criteria : CollectionUtils.nonNullList(filter.getCriteria()))
+      {
+         if((criteria.getFieldName() != null && criteria.getFieldName().contains("."))
+            || (criteria.getOtherFieldName() != null && criteria.getOtherFieldName().contains(".")))
+         {
+            return (true);
+         }
+      }
+      for(QFilterOrderBy orderBy : CollectionUtils.nonNullList(filter.getOrderBys()))
+      {
+         if(orderBy.getFieldName() != null && orderBy.getFieldName().contains("."))
+         {
+            return (true);
+         }
+      }
+      for(QQueryFilter subFilter : CollectionUtils.nonNullList(filter.getSubFilters()))
+      {
+         if(filterReferencesJoinedField(subFilter))
+         {
+            return (true);
+         }
+      }
+      return (false);
    }
 
 

@@ -78,7 +78,7 @@ class HtmlTextTest
    void helpContentTextIsTheTextOfItsHtml()
    {
       HelpContentV1 help = new HelpContentV1(new QHelpContent().withContentAsMarkdown("**Bold** and [a link](https://example.test).\n\n- one\n- two"));
-      assertEquals("<p><strong>Bold</strong> and <a href=\"https://example.test\">a link</a>.</p>\n<ul>\n<li>one</li>\n<li>two</li>\n</ul>\n", help.getContentAsHtml());
+      assertEquals("<p><strong>Bold</strong> and <a rel=\"nofollow\" href=\"https://example.test\">a link</a>.</p>\n<ul>\n<li>one</li>\n<li>two</li>\n</ul>\n", help.getContentAsHtml());
       assertEquals(HtmlText.fromHtml(help.getContentAsHtml()), help.getContentAsText());
       assertEquals(help.getContentAsText(), new HelpContentV1(new QHelpContent().withContentAsMarkdown("**Bold** and [a link](https://example.test).\n\n- one\n- two")).getContentAsText());
       assertNull(new HelpContentV1(new QHelpContent()).getContentAsText());

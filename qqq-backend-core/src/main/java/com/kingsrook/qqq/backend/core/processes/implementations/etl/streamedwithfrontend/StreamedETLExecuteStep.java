@@ -85,11 +85,9 @@ public class StreamedETLExecuteStep extends BaseStreamedETLStep implements Backe
          // fill the pipe, then timeout waiting for all the records to be consumed, //
          // before it can put more records in.                                      //
          /////////////////////////////////////////////////////////////////////////////
-         RecordPipe recordPipe;
-         Integer    overrideRecordPipeCapacity = runBackendStepInput.getValueInteger("recordPipeCapacity");
+         Integer overrideRecordPipeCapacity = runBackendStepInput.getValueInteger("recordPipeCapacity");
          if(overrideRecordPipeCapacity != null)
          {
-            recordPipe = new RecordPipe(overrideRecordPipeCapacity);
             LOG.debug("per input value [recordPipeCapacity], we are overriding record pipe capacity to: " + overrideRecordPipeCapacity);
          }
          else
@@ -97,7 +95,6 @@ public class StreamedETLExecuteStep extends BaseStreamedETLStep implements Backe
             overrideRecordPipeCapacity = loadStep.getOverrideRecordPipeCapacity(runBackendStepInput);
             if(overrideRecordPipeCapacity != null)
             {
-               recordPipe = new RecordPipe(overrideRecordPipeCapacity);
                LOG.debug("per " + loadStep.getClass().getName() + ", we are overriding record pipe capacity to: " + overrideRecordPipeCapacity);
             }
             else
@@ -105,18 +102,20 @@ public class StreamedETLExecuteStep extends BaseStreamedETLStep implements Backe
                overrideRecordPipeCapacity = transformStep.getOverrideRecordPipeCapacity(runBackendStepInput);
                if(overrideRecordPipeCapacity != null)
                {
-                  recordPipe = new RecordPipe(overrideRecordPipeCapacity);
                   LOG.debug("per " + transformStep.getClass().getName() + ", we are overriding record pipe capacity to: " + overrideRecordPipeCapacity);
-               }
-               else
-               {
-                  recordPipe = new RecordPipe();
                }
             }
          }
 
-         extractStep.setRecordPipe(recordPipe);
+         ////////////////////////////////////////////////////////////////////////////////////////////
+         // the extract step makes the pipe (as in the preview step), after its preRun, which is   //
+         // where it learns the filter: a filter ordered by a joined table's field makes it select //
+         // that table, and only its own pipe then keeps each record once.  a null capacity means  //
+         // the default one.                                                                       //
+         ////////////////////////////////////////////////////////////////////////////////////////////
          extractStep.preRun(runBackendStepInput, runBackendStepOutput);
+         RecordPipe recordPipe = extractStep.createRecordPipe(runBackendStepInput, overrideRecordPipeCapacity);
+         extractStep.setRecordPipe(recordPipe);
 
          transformStep.preRun(runBackendStepInput, runBackendStepOutput);
          loadStep.preRun(runBackendStepInput, runBackendStepOutput);

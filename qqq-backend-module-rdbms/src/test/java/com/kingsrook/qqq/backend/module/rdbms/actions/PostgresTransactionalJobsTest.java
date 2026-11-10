@@ -91,6 +91,9 @@ class PostgresTransactionalJobsTest extends TransactionalJobsJdbcTest
    /*******************************************************************************
     ** Start the disposable server with explicit synchronous durable settings.
     ** pgjdbc announces the JVM zone as the session TimeZone, so the suite runs UTC.
+    ** fsync and full_page_writes are set through ALTER SYSTEM rather than on the
+    ** server command line: a command-line value cannot be changed again, and the
+    ** Aurora cases turn each of them off and back on.
     *******************************************************************************/
    @BeforeAll
    static void start() throws Exception
@@ -99,7 +102,7 @@ class PostgresTransactionalJobsTest extends TransactionalJobsJdbcTest
       TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
       postgres = new GenericContainer<>("postgres:17")
          .withEnv("POSTGRES_PASSWORD", ROOT_PASSWORD).withEnv("POSTGRES_DB", "bootstrap")
-         .withCommand("postgres", "-c", "fsync=on", "-c", "synchronous_commit=on", "-c", "full_page_writes=on")
+         .withCommand("postgres", "-c", "synchronous_commit=on")
          .withExposedPorts(5432)
          .withCreateContainerCmdModifier(command ->
          {
@@ -124,6 +127,8 @@ class PostgresTransactionalJobsTest extends TransactionalJobsJdbcTest
          statement.execute("CREATE ROLE " + APP_ROLE + " LOGIN PASSWORD '" + APP_PASSWORD + "' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS");
          statement.execute("ALTER ROLE " + APP_ROLE + " SET lock_timeout='5s'");
       }
+      serverSetting("fsync", "on");
+      serverSetting("full_page_writes", "on");
    }
 
 
@@ -381,6 +386,91 @@ class PostgresTransactionalJobsTest extends TransactionalJobsJdbcTest
       execute("ALTER ROLE " + APP_ROLE + " SET lock_timeout='5s'");
       refresh();
       acceptInsert();
+   }
+
+
+
+   /*******************************************************************************
+    ** Stock PostgreSQL with full_page_writes off is refused: nothing resolves
+    ** aurora_version() in this database, so the server is not Amazon Aurora and the
+    ** setting is its only protection against torn pages.
+    *******************************************************************************/
+   @Test
+   void stockPostgresWithFullPageWritesOffRefusesAdmission() throws Exception
+   {
+      try
+      {
+         serverSetting("full_page_writes", "off");
+         refuseInsert();
+      }
+      finally
+      {
+         serverSetting("full_page_writes", "on");
+      }
+      acceptInsert();
+   }
+
+
+
+   /*******************************************************************************
+    ** Amazon Aurora PostgreSQL keeps full_page_writes off because its storage layer
+    ** does not write torn pages, so admission accepts off there. Aurora is SIMULATED
+    ** on this stock PostgreSQL 17 server: a superuser creates a function
+    ** aurora_version() in the case database, so to_regprocedure('aurora_version()')
+    ** resolves as it does on Aurora. Nothing else about Aurora is simulated. The same
+    ** server refuses before the function exists and again after it is dropped, so the
+    ** detection is what admits it.
+    *******************************************************************************/
+   @Test
+   void auroraWithFullPageWritesOffIsAdmitted() throws Exception
+   {
+      try
+      {
+         serverSetting("full_page_writes", "off");
+         refuseInsert();
+         simulateAurora();
+         acceptInsert();
+         execute("DROP FUNCTION aurora_version()");
+         refuseInsert();
+      }
+      finally
+      {
+         serverSetting("full_page_writes", "on");
+      }
+      acceptInsert();
+   }
+
+
+
+   /*******************************************************************************
+    ** Aurora relaxes full_page_writes only. With the same simulated Aurora function
+    ** and full_page_writes off, fsync off and synchronous_commit off each still
+    ** refuse, and restoring each one restores admission.
+    *******************************************************************************/
+   @Test
+   void auroraWithFsyncOrSynchronousCommitOffStaysRefused() throws Exception
+   {
+      simulateAurora();
+      acceptInsert();
+      try
+      {
+         serverSetting("full_page_writes", "off");
+         acceptInsert();
+         serverSetting("fsync", "off");
+         refuseInsert();
+         serverSetting("fsync", "on");
+         acceptInsert();
+         execute("ALTER ROLE " + APP_ROLE + " SET synchronous_commit='off'");
+         refuseInsert();
+         execute("ALTER ROLE " + APP_ROLE + " RESET synchronous_commit");
+         acceptInsert();
+      }
+      finally
+      {
+         execute("ALTER ROLE " + APP_ROLE + " RESET synchronous_commit");
+         serverSetting("fsync", "on");
+         serverSetting("full_page_writes", "on");
+      }
    }
 
 
@@ -784,6 +874,46 @@ class PostgresTransactionalJobsTest extends TransactionalJobsJdbcTest
          }
       }
       throw (last);
+   }
+
+
+
+   /*******************************************************************************
+    ** Make this case database answer the Aurora detection the way Amazon Aurora
+    ** PostgreSQL does: a function named aurora_version() that the unqualified name
+    ** resolves to. Created by the superuser; the application role creates nothing.
+    *******************************************************************************/
+   private void simulateAurora() throws Exception
+   {
+      execute("CREATE FUNCTION aurora_version() RETURNS text LANGUAGE sql AS 'SELECT ''17.9.0''::text'");
+   }
+
+
+
+   /*******************************************************************************
+    ** Change one server-wide storage setting (reload context, so no role or session
+    ** can set it) and wait until a new session observes the new value.
+    *******************************************************************************/
+   private static void serverSetting(String name, String value) throws Exception
+   {
+      try(Connection root = connect(server + "bootstrap" + OPTIONS, "postgres", ROOT_PASSWORD); Statement statement = root.createStatement())
+      {
+         statement.execute("ALTER SYSTEM SET " + name + "=" + value);
+         statement.execute("SELECT pg_reload_conf()");
+      }
+      for(int attempt = 0; attempt < 100; attempt++)
+      {
+         try(Connection root = connect(server + "bootstrap" + OPTIONS, "postgres", ROOT_PASSWORD); Statement statement = root.createStatement();
+            ResultSet rows = statement.executeQuery("SELECT current_setting('" + name + "')"))
+         {
+            if(rows.next() && value.equals(rows.getString(1)))
+            {
+               return;
+            }
+         }
+         Thread.sleep(100);
+      }
+      throw (new IllegalStateException("Server setting " + name + " did not become " + value));
    }
 
 

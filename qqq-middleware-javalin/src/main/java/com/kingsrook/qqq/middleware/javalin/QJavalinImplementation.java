@@ -646,6 +646,7 @@ public class QJavalinImplementation
             ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
             // put the sessionInstance into context - but no session yet (since, the whole point of this call is to setup the session!) //
             ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+            ExecutorSessionUtils.putUserActivityAge(context, authenticationContext);
             QContext.init(sessionInstance, null);
             session = authenticationModule.createSession(sessionInstance, authMetaData, authenticationContext);
          }

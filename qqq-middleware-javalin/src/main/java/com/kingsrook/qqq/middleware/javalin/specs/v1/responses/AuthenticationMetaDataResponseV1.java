@@ -265,6 +265,29 @@ public class AuthenticationMetaDataResponseV1 implements AuthenticationMetaDataO
       private NativeSessionLogin nativeSessionLogin;
       private NativeSessionLogout nativeSessionLogout;
 
+      @OpenAPIDescription("Automatic logoff (1.12.0): seconds without a user action after which the server ends a stored session. A client states its user's activity on every request in the X-QQQ-User-Activity-Age header (whole seconds since the last key, pointer, touch or scan); requests without it do not count as activity. Absent means the server has no user inactivity timeout.")
+      private Integer userInactivityTimeoutSeconds;
+
+
+
+      /*******************************************************************************
+       ** Getter for userInactivityTimeoutSeconds
+       *******************************************************************************/
+      public Integer getUserInactivityTimeoutSeconds()
+      {
+         return (userInactivityTimeoutSeconds);
+      }
+
+
+
+      /*******************************************************************************
+       ** Setter for userInactivityTimeoutSeconds
+       *******************************************************************************/
+      public void setUserInactivityTimeoutSeconds(Integer userInactivityTimeoutSeconds)
+      {
+         this.userInactivityTimeoutSeconds = userInactivityTimeoutSeconds;
+      }
+
 
 
       /*******************************************************************************
@@ -484,6 +507,7 @@ public class AuthenticationMetaDataResponseV1 implements AuthenticationMetaDataO
             oauth2Values.setNativeClientBaseUrl(oauth2MetaData.getNativeClientBaseUrl());
          }
          oauth2Values.setBearerTokensAccepted(Boolean.TRUE.equals(oauth2MetaData.getBearerTokensEnabled()));
+         oauth2Values.setUserInactivityTimeoutSeconds(oauth2MetaData.getUserInactivityTimeoutSeconds());
          if(oauth2MetaData.getNativeSessionLogin() != null && oauth2MetaData.getNativeSessionLogin().isValid())
          {
             oauth2Values.setNativeSessionLogin(new NativeSessionLogin().withConfiguration(oauth2MetaData.getNativeSessionLogin()));

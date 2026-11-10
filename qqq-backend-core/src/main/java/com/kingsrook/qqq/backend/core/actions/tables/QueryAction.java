@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import com.kingsrook.qqq.backend.core.actions.ActionHelper;
 import com.kingsrook.qqq.backend.core.actions.audits.AuditAction;
 import com.kingsrook.qqq.backend.core.actions.collaboration.RecordReferenceSecurityHelper;
@@ -320,7 +321,15 @@ public class QueryAction
 
    /*******************************************************************************
     ** Fetch provider identity on a private input, leaving the caller's projection intact.
-    ** DISTINCT cannot be evaluated correctly before a post-query value is available.
+    **
+    ** A post-query value is computed from the row it is filled on, so it cannot change
+    ** which rows are distinct: when the backend's projection is exactly the caller's,
+    ** DISTINCT is evaluated by the backend over the stored columns as requested (so a
+    ** join in the filter, order-by or query joins still cannot multiply rows) and the
+    ** providers fill the surviving rows afterwards.  Only when a provider's identity
+    ** (its table's primary key) has to be added to the backend's projection would
+    ** DISTINCT have to be evaluated over the post-query values instead of that
+    ** identity, which cannot be done before those values exist - that case fails.
     *******************************************************************************/
    private QueryInput prepareProviderProjection(QueryInput input) throws QException
    {
@@ -329,13 +338,9 @@ public class QueryAction
       {
          return (input);
       }
-      if(input.getSelectDistinct())
+      boolean distinct = input.getSelectDistinct();
+      if(distinct && isDistinctRedundant(input))
       {
-         if(!isDistinctRedundant(input))
-         {
-            throw new QException("DISTINCT is not supported for post-query virtual-field values");
-         }
-
          /////////////////////////////////////////////////////////////////////////////////////////
          // rows of a single table that carry their primary key are already distinct, so the    //
          // request changes nothing - drop it on a private copy instead of failing the query.   //
@@ -344,6 +349,7 @@ public class QueryAction
          {
             input = input.clone();
             input.setSelectDistinct(false);
+            distinct = false;
          }
          catch(CloneNotSupportedException e)
          {
@@ -378,7 +384,20 @@ public class QueryAction
       }
       if(providerIdentitiesToOmit.isEmpty())
       {
+         ///////////////////////////////////////////////////////////////////////////////////////////
+         // every provider's identity is already in the caller's projection, so the backend runs  //
+         // the query (and any DISTINCT) exactly as requested and the providers fill its rows.    //
+         ///////////////////////////////////////////////////////////////////////////////////////////
          return (input);
+      }
+      if(distinct)
+      {
+         //////////////////////////////////////////////////////////////////////////////////////////
+         // adding an identity would make the backend return one row per identity, where the     //
+         // caller asked for one row per distinct value - fail rather than return wrong rows.    //
+         //////////////////////////////////////////////////////////////////////////////////////////
+         throw new QException("DISTINCT is not supported for post-query virtual-field values unless the query selects the primary key of each table that provides them (not selected: "
+            + String.join(", ", new TreeSet<>(providerIdentitiesToOmit)) + ")");
       }
       try
       {
@@ -404,9 +423,8 @@ public class QueryAction
     ** DISTINCT only removes rows that a join multiplied or that repeat in the selected
     ** columns.  A query over one table (no joins, none implied by a dotted field name
     ** in a criterion or order-by) whose selection includes the primary key cannot
-    ** repeat a row, so DISTINCT is redundant there.  Without the primary key in the
-    ** selection, DISTINCT could mean "distinct derived values", which cannot be
-    ** evaluated before the post-query values exist - that case must still fail.
+    ** repeat a row, so DISTINCT is redundant there and is not sent to the backend.
+    ** Every other DISTINCT request is left on (see prepareProviderProjection).
     *******************************************************************************/
    private boolean isDistinctRedundant(QueryInput input)
    {

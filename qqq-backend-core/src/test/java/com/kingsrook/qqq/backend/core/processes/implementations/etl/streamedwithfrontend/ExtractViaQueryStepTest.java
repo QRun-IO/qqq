@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import com.kingsrook.qqq.backend.core.BaseTest;
 import com.kingsrook.qqq.backend.core.actions.processes.QProcessCallback;
+import com.kingsrook.qqq.backend.core.actions.reporting.DistinctFilteringRecordPipe;
 import com.kingsrook.qqq.backend.core.actions.reporting.RecordPipe;
 import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
 import com.kingsrook.qqq.backend.core.actions.tables.query.VirtualFieldValueProviderInterface;
@@ -33,11 +34,19 @@ import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.model.actions.processes.RunBackendStepInput;
 import com.kingsrook.qqq.backend.core.model.actions.processes.RunBackendStepOutput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterCriteria;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterOrderBy;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QVirtualFieldMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.joins.JoinOn;
+import com.kingsrook.qqq.backend.core.model.metadata.joins.JoinType;
+import com.kingsrook.qqq.backend.core.model.metadata.joins.QJoinMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.utils.TestUtils;
 import org.junit.jupiter.api.Test;
@@ -115,6 +124,116 @@ class ExtractViaQueryStepTest extends BaseTest
       assertEquals(2, records.size());
       assertEquals("A", records.get(0).getValueString("provided"));
       assertEquals("B", records.get(1).getValueString("provided"));
+   }
+
+
+
+   /*******************************************************************************
+    ** A record list filtered by a field of a joined table implies a join, so the
+    ** DISTINCT this step asks for is not redundant.  It is still not refused: the
+    ** selection carries the primary key, so the provider fills the rows the
+    ** backend returns.
+    *******************************************************************************/
+   @Test
+   void testExtractOverTableWithPostQueryVirtualFieldFilteredByJoinedField() throws QException
+   {
+      defineProviderTablesWithJoin(List.of(new QRecord().withValue("id", 10).withValue("parentId", 1)));
+
+      ExtractViaQueryStep extractViaQueryStep = new ExtractViaQueryStep();
+      List<QRecord> records = runExtract(extractViaQueryStep, new QQueryFilter(new QFilterCriteria("providerChild.id", QCriteriaOperator.IS_NOT_BLANK)));
+      assertEquals(RecordPipe.class, extractViaQueryStep.getRecordPipe().getClass());
+      assertEquals(1, records.size());
+      assertEquals(1, records.get(0).getValueInteger("id"));
+      assertEquals("A", records.get(0).getValueString("provided"));
+   }
+
+
+
+   /*******************************************************************************
+    ** A record list ordered by a field of a joined table makes this step select
+    ** that table, which multiplies a parent with several children.  The step's
+    ** own pipe keeps each parent once, and both the parent's and the joined
+    ** table's providers are filled.
+    *******************************************************************************/
+   @Test
+   void testExtractOverTableWithPostQueryVirtualFieldOrderedByJoinedField() throws QException
+   {
+      defineProviderTablesWithJoin(List.of(
+         new QRecord().withValue("id", 10).withValue("parentId", 1),
+         new QRecord().withValue("id", 11).withValue("parentId", 1),
+         new QRecord().withValue("id", 12).withValue("parentId", 2)));
+
+      ExtractViaQueryStep extractViaQueryStep = new ExtractViaQueryStep();
+      List<QRecord> records = runExtract(extractViaQueryStep, new QQueryFilter().withOrderBy(new QFilterOrderBy("providerChild.id", false)));
+      assertEquals(DistinctFilteringRecordPipe.class, extractViaQueryStep.getRecordPipe().getClass());
+      assertEquals(2, records.size());
+      assertEquals(2, records.get(0).getValueInteger("id"));
+      assertEquals("B", records.get(0).getValueString("provided"));
+      assertEquals("child-12", records.get(0).getValueString("providerChild.provided"));
+      assertEquals(1, records.get(1).getValueInteger("id"));
+      assertEquals("A", records.get(1).getValueString("provided"));
+      assertEquals("child-11", records.get(1).getValueString("providerChild.provided"));
+   }
+
+
+
+   /*******************************************************************************
+    ** Two parents with a provider, and a one-to-many child table with its own.
+    *******************************************************************************/
+   private void defineProviderTablesWithJoin(List<QRecord> children) throws QException
+   {
+      QTableMetaData parent = QContext.getQInstance().getTable(TestUtils.TABLE_NAME_PERSON_MEMORY)
+         .withVirtualField(new QVirtualFieldMetaData("provided", QFieldType.STRING).withIsQuerySelectable(true)
+            .withValueProvider(new QCodeReference(ProvidedValueProvider.class)));
+      QContext.getQInstance().addTable(new QTableMetaData().withName("providerChild").withBackendName(parent.getBackendName())
+         .withPrimaryKeyField("id")
+         .withField(new QFieldMetaData("id", QFieldType.INTEGER))
+         .withField(new QFieldMetaData("parentId", QFieldType.INTEGER))
+         .withVirtualField(new QVirtualFieldMetaData("provided", QFieldType.STRING).withIsQuerySelectable(true)
+            .withValueProvider(new QCodeReference(ChildValueProvider.class))));
+      QContext.getQInstance().addJoin(new QJoinMetaData().withName("providerChildJoin")
+         .withLeftTable(parent.getName()).withRightTable("providerChild")
+         .withType(JoinType.ONE_TO_MANY)
+         .withJoinOn(new JoinOn("id", "parentId")));
+      new InsertAction().execute(new InsertInput(TestUtils.TABLE_NAME_PERSON_MEMORY)
+         .withRecords(List.of(new QRecord().withValue("id", 1).withValue("firstName", "A"), new QRecord().withValue("id", 2).withValue("firstName", "B"))));
+      new InsertAction().execute(new InsertInput("providerChild").withRecords(children));
+   }
+
+
+
+   /*******************************************************************************
+    ** Run the step the way the streamed process's preview step does, with the
+    ** pipe the step itself creates for the filter.
+    *******************************************************************************/
+   private List<QRecord> runExtract(ExtractViaQueryStep extractViaQueryStep, QQueryFilter filter) throws QException
+   {
+      RunBackendStepInput input = new RunBackendStepInput();
+      input.addValue(StreamedETLWithFrontendProcess.FIELD_SOURCE_TABLE, TestUtils.TABLE_NAME_PERSON_MEMORY);
+      input.addValue(StreamedETLWithFrontendProcess.FIELD_DEFAULT_QUERY_FILTER, filter);
+
+      RunBackendStepOutput output = new RunBackendStepOutput();
+      extractViaQueryStep.preRun(input, output);
+      extractViaQueryStep.setRecordPipe(extractViaQueryStep.createRecordPipe(input, null));
+      extractViaQueryStep.run(input, output);
+      return (extractViaQueryStep.getRecordPipe().consumeAvailableRecords());
+   }
+
+
+
+   /*******************************************************************************
+    ** Fills the joined table's virtual field from its own primary key.
+    *******************************************************************************/
+   public static class ChildValueProvider implements VirtualFieldValueProviderInterface
+   {
+      /***************************************************************************
+       **
+       ***************************************************************************/
+      @Override
+      public void fill(QTableMetaData table, String fieldName, List<QRecord> records, QueryInput input)
+      {
+         records.forEach(record -> record.setValue(fieldName, "child-" + record.getValue("id")));
+      }
    }
 
 

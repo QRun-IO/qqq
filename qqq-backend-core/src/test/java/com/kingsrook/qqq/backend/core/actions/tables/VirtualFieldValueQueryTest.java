@@ -235,6 +235,7 @@ class VirtualFieldValueQueryTest extends BaseTest
          .withFieldNamesToInclude(Set.of("provided")).withSelectDistinct(true);
       var failure = assertThrows(QException.class, () -> new QueryAction().execute(input));
       assertTrue(failure.getMessage().contains("DISTINCT"));
+      assertTrue(failure.getMessage().contains("not selected: id"));
       assertEquals(Set.of("provided"), input.getFieldNamesToInclude());
       assertEquals(0, calls);
    }
@@ -260,16 +261,112 @@ class VirtualFieldValueQueryTest extends BaseTest
    }
 
    /***************************************************************************
-    ** With a selected join (which can multiply rows) DISTINCT with providers must
-    ** still fail loudly, even when the primary key is selected.
+    ** A joined provider whose own primary key is selected is filled from rows the
+    ** backend already made distinct over the stored columns, so DISTINCT stays on
+    ** and the query succeeds: one row per parent and child pair.
     ***************************************************************************/
    @Test
-   void distinctWithJoinsStillFails() throws QException
+   void distinctWithJoinedProviderAndItsKeySucceeds() throws QException
    {
-      var input = joinedInput().withFieldNamesToInclude(Set.of("id", "child.id", "child.provided")).withSelectDistinct(true);
-      var failure = assertThrows(QException.class, () -> new QueryAction().execute(input));
-      assertTrue(failure.getMessage().contains("DISTINCT"));
-      assertEquals(0, calls);
+      Set<String> selection = Set.of("id", "child.id", "child.provided");
+      var input = joinedInput().withFieldNamesToInclude(selection).withSelectDistinct(true);
+      var records = new QueryAction().execute(input).getRecords();
+      assertEquals(2, records.size());
+      assertEquals(1, calls);
+      assertEquals(1, rows);
+      assertEquals(Set.of(1, 2), records.stream().map(record -> record.getValueInteger("id")).collect(java.util.stream.Collectors.toSet()));
+      for(QRecord record : records)
+      {
+         boolean matched = record.getValueInteger("id") == 1;
+         assertEquals(matched ? 10 : null, record.getValueInteger("child.id"));
+         assertEquals(matched ? "record-10" : null, record.getValueString("child.provided"));
+      }
+      assertTrue(input.getSelectDistinct());
+      assertEquals(selection, input.getFieldNamesToInclude());
+   }
+
+   /***************************************************************************
+    ** Base and joined providers together, with every stored field selected (as a
+    ** streamed extract does), are both filled under DISTINCT.
+    ***************************************************************************/
+   @Test
+   void distinctWithBaseAndJoinedProvidersSelectingEverythingSucceeds() throws QException
+   {
+      var input = joinedInput().withFieldNamesToInclude(null).withSelectDistinct(true);
+      var records = new QueryAction().execute(input).getRecords();
+      assertEquals(2, records.size());
+      assertEquals(2, calls);
+      for(QRecord record : records)
+      {
+         boolean matched = record.getValueInteger("id") == 1;
+         assertEquals(matched ? "A" : "B", record.getValueString("provided"));
+         assertEquals(matched ? "record-10" : null, record.getValueString("child.provided"));
+      }
+   }
+
+   /***************************************************************************
+    ** A filter on a joined table's field implies a join, so DISTINCT is not
+    ** redundant; it stays on and the base provider still fills each row.
+    ***************************************************************************/
+   @Test
+   void distinctWithFilterOnJoinedFieldKeepsProviderValues() throws QException
+   {
+      joinedInput();
+      for(Set<String> fieldNames : java.util.Arrays.asList(null, Set.of("id", "firstName", "provided")))
+      {
+         calls = 0;
+         var input = new QueryInput(TestUtils.TABLE_NAME_PERSON_MEMORY).withFieldNamesToInclude(fieldNames).withSelectDistinct(true)
+            .withFilter(new com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter(
+               new com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterCriteria("providerChild.id",
+                  com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator.IS_NOT_BLANK)));
+         var records = new QueryAction().execute(input).getRecords();
+         assertEquals(1, records.size());
+         assertEquals(1, calls);
+         assertEquals(1, records.getFirst().getValueInteger("id"));
+         assertEquals("A", records.getFirst().getValueString("provided"));
+         assertTrue(input.getSelectDistinct());
+      }
+   }
+
+   /***************************************************************************
+    ** A joined provider whose primary key is not selected would need that key
+    ** added to the backend's DISTINCT, which is not what the caller asked to be
+    ** made distinct - that must still fail, naming the missing key.
+    ***************************************************************************/
+   @Test
+   void distinctWithJoinedProviderMissingItsKeyFails() throws QException
+   {
+      QueryInput joined = joinedInput();
+      for(Set<String> fieldNames : List.of(Set.of("child.provided"), Set.of("id", "child.provided")))
+      {
+         var input = joined.withFieldNamesToInclude(fieldNames).withSelectDistinct(true);
+         var failure = assertThrows(QException.class, () -> new QueryAction().execute(input));
+         assertTrue(failure.getMessage().contains("DISTINCT"));
+         assertTrue(failure.getMessage().contains("not selected: child.id"));
+         assertEquals(fieldNames, input.getFieldNamesToInclude());
+         assertEquals(0, calls);
+      }
+   }
+
+   /***************************************************************************
+    ** A base provider without the base primary key in the selection still fails
+    ** under DISTINCT when the query has joins (selected, or implied by a filter).
+    ***************************************************************************/
+   @Test
+   void distinctWithBaseProviderMissingBaseKeyFailsWithJoins() throws QException
+   {
+      var selectedJoin = joinedInput().withFieldNamesToInclude(Set.of("provided", "child.id")).withSelectDistinct(true);
+      var filterJoin = new QueryInput(TestUtils.TABLE_NAME_PERSON_MEMORY).withFieldNamesToInclude(Set.of("firstName", "provided")).withSelectDistinct(true)
+         .withFilter(new com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter(
+            new com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterCriteria("providerChild.id",
+               com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator.IS_NOT_BLANK)));
+      for(QueryInput input : List.of(selectedJoin, filterJoin))
+      {
+         var failure = assertThrows(QException.class, () -> new QueryAction().execute(input));
+         assertTrue(failure.getMessage().contains("DISTINCT"));
+         assertTrue(failure.getMessage().contains("not selected: id"));
+         assertEquals(0, calls);
+      }
    }
 
    /***************************************************************************

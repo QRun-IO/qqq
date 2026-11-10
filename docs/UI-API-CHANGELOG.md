@@ -3,6 +3,12 @@
 
 Opt-in `nativeSessionCallbackNoncePolicies` advertises a configured exact-callback exception map. `nativeSessionLogin.nonceValidation` is the default policy; `nonceValidationOverrides` maps configured callback URIs to `OPTIONAL`. Unlisted callbacks retain REQUIRED. An OPTIONAL callback permits the legacy four-field PKCE session exchange; a supplied expectedNonce is always validated. The extension is absent unless explicitly configured, preserving existing hosts. An opted-in configured callback cannot bypass native validation by omitting authenticationFlow. OAuth authorization codes remain bound to their exact redirect URI and PKCE verifier at the identity provider. This does not establish executable identity or grant scanner/device permissions.
 
+Documented values only (no structural change, no version bump): `metaData.environmentValues` also publishes the build facts
+of the running application, for a frontend's About dialog: `APP_ENVIRONMENT`, `APP_VERSION`, `APP_COMMIT`, `APP_BUILT_AT`,
+`APP_STARTED_AT` (ISO-8601 instants) and `QQQ_VERSION`. The application sets them (`QQQ_ENV_<NAME>`, or the instance's
+environment values in code); none is published unless set, and they reach signed-in users only. A client treats each as
+optional text and leaves out what is absent.
+
 ## 1.10.0 — optional native provider logout and nonce validation
 
 Adds conditional `nativeSessionLogout` and typed authentication metadata with explicit

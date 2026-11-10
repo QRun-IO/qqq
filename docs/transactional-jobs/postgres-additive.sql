@@ -15,4 +15,5 @@ INSERT INTO jobs_admission(id) VALUES(1);
 -- table (and USAGE on its sequences); it must not own any of them. Configure durable
 -- server settings (fsync, full_page_writes, synchronous_commit on or remote_apply), a
 -- READ COMMITTED default, a UTC session and a 1-5000 ms lock_timeout at the role or
--- pool level, before enabling strict admission.
+-- pool level, before enabling strict admission. Amazon Aurora PostgreSQL keeps
+-- full_page_writes off (its storage does not write torn pages) and is admitted with it off.

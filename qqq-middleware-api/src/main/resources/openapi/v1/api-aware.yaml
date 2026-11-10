@@ -367,6 +367,14 @@ components:
               scopes:
                 description: "OAuth2 scopes to request (space-separated)"
                 type: "string"
+              userInactivityTimeoutSeconds:
+                description: "Automatic logoff (1.12.0): seconds without a user action\
+                  \ after which the server ends a stored session. A client states\
+                  \ its user's activity on every request in the X-QQQ-User-Activity-Age\
+                  \ header (whole seconds since the last key, pointer, touch or scan);\
+                  \ requests without it do not count as activity. Absent means the\
+                  \ server has no user inactivity timeout."
+                type: "number"
             type: "object"
           description: "Additional values, as determined by the type of authentication\
             \ provider.\n"
@@ -8418,7 +8426,7 @@ info:
     \ its own\nconfiguration, identity and permission administration, audits, API\
     \ keys or secrets), exactly as if the user had\nno permission for them.\n"
   title: "QQQ Middleware API"
-  version: "1.11.0"
+  version: "1.12.0"
 openapi: "3.0.3"
 paths:
   /qqq/v1/{applicationApiPath}/{applicationApiVersion}/version:

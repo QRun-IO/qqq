@@ -305,7 +305,7 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
                // the session alive; past the timeout this request ends it, before any  //
                // cached copy is used or its access token is renewed.                   //
                ////////////////////////////////////////////////////////////////////////////
-               if(UserInactivitySupport.isInactive(qInstance, uuid, context.get(UserInactivitySupport.USER_ACTIVITY_AGE_SECONDS_KEY)))
+               if(isUserInactive(qInstance, uuid, context.get(UserInactivitySupport.USER_ACTIVITY_AGE_SECONDS_KEY)))
                {
                   LOG.info("Ending OAuth2 session after user inactivity");
                   logout(qInstance, uuid);
@@ -1067,6 +1067,32 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
       public String getErrorCode()
       {
          return (errorCode);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether the session's user has been inactive for longer than the instance's
+    ** user inactivity timeout (false without one); reads and records as the
+    ** system user.
+    *******************************************************************************/
+   private boolean isUserInactive(QInstance qInstance, String sessionUUID, String statedAgeSeconds)
+   {
+      if(UserInactivitySupport.timeoutSeconds(qInstance) == null)
+      {
+         return (false);
+      }
+
+      QSession beforeSession = QContext.getQSession();
+      try
+      {
+         QContext.setQSession(new QSystemUserSession());
+         return (UserInactivitySupport.isInactive(qInstance, sessionUUID, statedAgeSeconds));
+      }
+      finally
+      {
+         QContext.setQSession(beforeSession);
       }
    }
 

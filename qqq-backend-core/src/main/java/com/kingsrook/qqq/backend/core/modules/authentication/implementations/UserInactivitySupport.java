@@ -28,7 +28,6 @@ import com.kingsrook.qqq.backend.core.actions.tables.DeleteAction;
 import com.kingsrook.qqq.backend.core.actions.tables.GetAction;
 import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
 import com.kingsrook.qqq.backend.core.actions.tables.UpdateAction;
-import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.actions.tables.delete.DeleteInput;
@@ -41,8 +40,6 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.authentication.OAuth2AuthenticationMetaData;
-import com.kingsrook.qqq.backend.core.model.session.QSession;
-import com.kingsrook.qqq.backend.core.model.session.QSystemUserSession;
 import com.kingsrook.qqq.backend.core.utils.CollectionUtils;
 import static com.kingsrook.qqq.backend.core.logging.LogUtils.logPair;
 
@@ -126,7 +123,8 @@ public final class UserInactivitySupport
     ** Whether the session's user has been inactive for longer than the timeout,
     ** after taking the client's statement (may be null) into account.  A session
     ** with no recorded user action, or one that cannot be read, is inactive.
-    ** Always false for an instance without a timeout.
+    ** Always false for an instance without a timeout.  Must be called with a
+    ** system session in context.
     *******************************************************************************/
    static boolean isInactive(QInstance qInstance, String sessionUuid, String reportedAgeSeconds)
    {
@@ -136,10 +134,8 @@ public final class UserInactivitySupport
          return (false);
       }
 
-      QSession beforeSession = QContext.getQSession();
       try
       {
-         QContext.setQSession(new QSystemUserSession());
          QRecord row    = new GetAction().executeForRecord(new GetInput(TABLE_NAME).withUniqueKey(Map.of(SESSION_UUID_FIELD, sessionUuid)));
          Instant stored = row == null ? null : row.getValueInstant(LAST_USER_ACTIVITY_FIELD);
          if(stored == null)
@@ -167,10 +163,6 @@ public final class UserInactivitySupport
       {
          LOG.warn("Could not read a session's user activity - treating it as inactive", logPair("exceptionType", e.getClass().getSimpleName()));
          return (true);
-      }
-      finally
-      {
-         QContext.setQSession(beforeSession);
       }
    }
 

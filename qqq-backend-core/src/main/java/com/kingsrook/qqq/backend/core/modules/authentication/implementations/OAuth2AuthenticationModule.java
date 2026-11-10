@@ -136,6 +136,11 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
    public static final String BEARER_SESSION_VALUE_KEY            = "qqq.oauth2.bearer";
    public static final String BEARER_SESSION_EXPIRES_AT_VALUE_KEY = "qqq.oauth2.bearerExpiresAt";
 
+   ///////////////////////////////////////////////////////////////////////////////////
+   // the message of the QAuthenticationException that ends an inactive session    //
+   ///////////////////////////////////////////////////////////////////////////////////
+   public static final String USER_INACTIVITY_MESSAGE = "Session has ended (user inactivity)";
+
    private static final Pattern UUID_PATTERN = Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 
    private static final Memoization<String, OIDCProviderMetadata> oidcProviderMetadataMemoization = ClusterCaches.nodeLocal(new Memoization<String, OIDCProviderMetadata>()
@@ -294,6 +299,19 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
             resumeLock.lock();
             try
             {
+               ////////////////////////////////////////////////////////////////////////////
+               // automatic logoff: a request is not a user action.  with a user        //
+               // inactivity timeout, only what the client states about its user keeps  //
+               // the session alive; past the timeout this request ends it, before any  //
+               // cached copy is used or its access token is renewed.                   //
+               ////////////////////////////////////////////////////////////////////////////
+               if(UserInactivitySupport.isInactive(qInstance, uuid, context.get(UserInactivitySupport.USER_ACTIVITY_AGE_SECONDS_KEY)))
+               {
+                  LOG.info("Ending OAuth2 session after user inactivity");
+                  logout(qInstance, uuid);
+                  throw (new QAuthenticationException(USER_INACTIVITY_MESSAGE));
+               }
+
                ///////////////////////////////////////////////////////////////////////////
                // if session store is enabled, try to load cached session first         //
                // this avoids re-deriving security keys and other expensive operations  //
@@ -865,6 +883,11 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
             .withAccessToken(accessToken);
 
          new InsertAction().execute(new InsertInput(UserSession.TABLE_NAME).withRecordEntity(userSession));
+
+         ///////////////////////////////////////////////////////////////////////////
+         // signing in is a user action: the inactivity timeout starts from here //
+         ///////////////////////////////////////////////////////////////////////////
+         UserInactivitySupport.started(capturedContext.qInstance(), qSession.getUuid());
       }
       finally
       {
@@ -1292,6 +1315,7 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
          {
             throw (new QException("Session invalidation failed"));
          }
+         UserInactivitySupport.forget(qInstance, List.of(sessionUUID));
 
          ///////////////////////////////////////////
          // clear the session from memoization cache //
@@ -1707,6 +1731,7 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
          .withQueryFilter(new QQueryFilter(new QFilterCriteria("sessionUuid", QCriteriaOperator.EQUALS, sessionUUID))));
       new DeleteAction().execute(new DeleteInput(UserSession.TABLE_NAME)
          .withQueryFilter(new QQueryFilter(new QFilterCriteria("uuid", QCriteriaOperator.EQUALS, sessionUUID))));
+      UserInactivitySupport.forget(QContext.getQInstance(), List.of(sessionUUID));
       clearAccessTokenCache(sessionUUID);
 
       OAuth2AuthenticationMetaData oauth2MetaData = getOAuth2MetaData(QContext.getQInstance());

@@ -34,6 +34,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModuleDispatcher;
 import com.kingsrook.qqq.backend.core.modules.authentication.implementations.OAuth2AuthenticationModule;
 import com.kingsrook.qqq.backend.core.modules.authentication.implementations.RefreshTokenCipher;
+import com.kingsrook.qqq.backend.core.modules.authentication.implementations.UserInactivitySupport;
 import com.kingsrook.qqq.backend.core.modules.authentication.implementations.model.UserSessionRefreshToken;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import static com.kingsrook.qqq.backend.core.logging.LogUtils.logPair;
@@ -57,6 +58,7 @@ public class OAuth2AuthenticationMetaData extends QAuthenticationMetaData
    private static final QLogger LOG = QLogger.getLogger(OAuth2AuthenticationMetaData.class);
 
    public static final int DEFAULT_REFRESH_TOKEN_SKEW_SECONDS        = 60;
+   public static final int MIN_USER_INACTIVITY_TIMEOUT_SECONDS = 60;
    public static final int DEFAULT_BEARER_TOKEN_MAX_LIFETIME_SECONDS = 24 * 60 * 60;
    public static final int DEFAULT_BEARER_TOKEN_MAX_LENGTH           = 16_384;
 
@@ -95,6 +97,14 @@ public class OAuth2AuthenticationMetaData extends QAuthenticationMetaData
    private Integer refreshTokenSkewSeconds   = DEFAULT_REFRESH_TOKEN_SKEW_SECONDS;
    private Integer maxSessionLifetimeSeconds;
    private String  refreshTokenTableName;
+
+   ///////////////////////////////////////////////////////////////////////////////
+   // automatic logoff after user inactivity (UserInactivitySupport).  null =   //
+   // off.  when set, a stored session ends once this long has passed since the //
+   // last user action its client stated; requests alone do not keep it alive.  //
+   // needs the userSessionActivity table (UserSessionActivityMetaDataProducer) //
+   ///////////////////////////////////////////////////////////////////////////////
+   private Integer userInactivityTimeoutSeconds;
 
    ///////////////////////////////////////////////////////////////////////////////
    // encryption of stored refresh tokens (#1048).  the key is a base64 32-byte //
@@ -186,6 +196,11 @@ public class OAuth2AuthenticationMetaData extends QAuthenticationMetaData
 
       qInstanceValidator.assertCondition(refreshTokenSkewSeconds == null || refreshTokenSkewSeconds >= 0, prefix + "refreshTokenSkewSeconds may not be negative");
       qInstanceValidator.assertCondition(maxSessionLifetimeSeconds == null || maxSessionLifetimeSeconds > 0, prefix + "maxSessionLifetimeSeconds must be positive when set");
+      if(userInactivityTimeoutSeconds != null)
+      {
+         qInstanceValidator.assertCondition(userInactivityTimeoutSeconds >= MIN_USER_INACTIVITY_TIMEOUT_SECONDS, prefix + "userInactivityTimeoutSeconds must be at least " + MIN_USER_INACTIVITY_TIMEOUT_SECONDS + " when set");
+         qInstanceValidator.assertCondition(qInstance.getTable(UserInactivitySupport.TABLE_NAME) != null, prefix + "userInactivityTimeoutSeconds requires the " + UserInactivitySupport.TABLE_NAME + " table (UserSessionActivityMetaDataProducer)");
+      }
 
       validateRefreshTokenEncryption(qInstance, qInstanceValidator, prefix);
       qInstanceValidator.assertCondition(!StringUtils.hasContent(nativeClientBaseUrl) || StringUtils.hasContent(nativeClientId), prefix + "nativeClientBaseUrl requires nativeClientId");
@@ -581,6 +596,39 @@ public class OAuth2AuthenticationMetaData extends QAuthenticationMetaData
    public OAuth2AuthenticationMetaData withMaxSessionLifetimeSeconds(Integer maxSessionLifetimeSeconds)
    {
       this.maxSessionLifetimeSeconds = maxSessionLifetimeSeconds;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for userInactivityTimeoutSeconds - automatic logoff: a stored session
+    ** ends once this long has passed since the last user action its client stated
+    ** (see UserInactivitySupport).  null = off.
+    *******************************************************************************/
+   public Integer getUserInactivityTimeoutSeconds()
+   {
+      return (this.userInactivityTimeoutSeconds);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for userInactivityTimeoutSeconds
+    *******************************************************************************/
+   public void setUserInactivityTimeoutSeconds(Integer userInactivityTimeoutSeconds)
+   {
+      this.userInactivityTimeoutSeconds = userInactivityTimeoutSeconds;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for userInactivityTimeoutSeconds
+    *******************************************************************************/
+   public OAuth2AuthenticationMetaData withUserInactivityTimeoutSeconds(Integer userInactivityTimeoutSeconds)
+   {
+      this.userInactivityTimeoutSeconds = userInactivityTimeoutSeconds;
       return (this);
    }
 

@@ -33,6 +33,7 @@ import com.kingsrook.qqq.backend.core.utils.JsonUtils;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import com.kingsrook.qqq.backend.core.utils.collections.MapBuilder;
 import com.kingsrook.qqq.middleware.javalin.QJavalinImplementation;
+import com.kingsrook.qqq.middleware.javalin.executors.ExecutorSessionUtils;
 import com.kingsrook.qqq.middleware.javalin.executors.ManageSessionExecutor;
 import com.kingsrook.qqq.middleware.javalin.executors.io.ManageSessionInput;
 import com.kingsrook.qqq.middleware.javalin.specs.AbstractEndpointSpec;
@@ -239,6 +240,7 @@ public class ManageSessionSpecV1 extends AbstractEndpointSpec<ManageSessionInput
       manageSessionInput.setCodeVerifier(getRequestParam(context, "codeVerifier"));
       manageSessionInput.setRedirectUri(getRequestParam(context, "redirectUri"));
       manageSessionInput.setSessionUUID(getRequestParam(context, "sessionUUID"));
+      manageSessionInput.setUserActivityAgeSeconds(context.header(ExecutorSessionUtils.USER_ACTIVITY_AGE_HEADER));
 
       String authorization = context.header("Authorization");
       if(authorization != null && authorization.startsWith(BASIC_PREFIX))

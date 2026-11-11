@@ -60,7 +60,16 @@ import com.kingsrook.qqq.backend.core.processes.implementations.savedreports.Run
 
 
 /*******************************************************************************
+ ** Define MetaData for the Saved Reports functionality.
  **
+ ** <p>Scheduled reports are part of what {@link #defineAll} produces by default.
+ ** A scheduled report runs unattended as its owner, emails the rendered file to
+ ** the addresses stored on it, and is kept in sync with the scheduled job tables
+ ** (see ScheduledJobsMetaDataProvider), which the application must also define.
+ ** An application that has no scheduled job tables, or no way to run as a user
+ ** when nobody is signed in, can leave scheduled reports out with
+ ** {@link #withIsScheduledReportEnabled(boolean)}: saved reports, sharing and
+ ** on-demand rendering are then produced without them.</p>
  *******************************************************************************/
 public class SavedReportsMetaDataProvider
 {
@@ -72,6 +81,8 @@ public class SavedReportsMetaDataProvider
    public static final String SCHEDULED_REPORT_VALUES_WIDGET      = "scheduledReportValuesWidget";
    public static final String SCHEDULED_REPORT_CRON_WIDGET        = "scheduledReportCronWidget";
    public static final String RENDER_REPORT_PROCESS_VALUES_WIDGET = "renderReportProcessValuesWidget";
+
+   private boolean isScheduledReportEnabled = true;
 
 
 
@@ -100,24 +111,28 @@ public class SavedReportsMetaDataProvider
       instance.addWidget(defineReportSetupWidget());
       instance.addWidget(definePivotTableSetupWidget());
 
-      ////////////////////////////////////////
-      // todo - param to enable scheduling? //
-      ////////////////////////////////////////
-      instance.addTable(defineScheduledReportTable(recordTablesBackendName, backendDetailEnricher));
-      QJoinMetaData join = defineSavedReportJoinScheduledReport();
-      instance.addJoin(join);
-      instance.addWidget(defineScheduledReportJoinSavedReportWidget(join));
-      QProcessMetaData scheduledReportSyncToScheduledJobProcess = new ScheduledReportSyncToScheduledJobProcess().produce(instance);
-      instance.addProcess(scheduledReportSyncToScheduledJobProcess);
-      instance.addWidget(defineScheduledReportValuesWidget());
-      instance.addWidget(defineScheduledReportCronWidget());
-
-      QProcessMetaData runScheduledReportProcess = new RunScheduledReportMetaDataProducer().produce(instance);
-      instance.addProcess(runScheduledReportProcess);
-
-      if(instance.getPossibleValueSource(TimeZonePossibleValueSourceMetaDataProvider.NAME) == null)
+      ///////////////////////////////////////////////////////////////////////////////
+      // scheduled reports: the table, its join and list on the saved report, the  //
+      // sync to scheduled jobs, the process that runs one, and their two widgets  //
+      ///////////////////////////////////////////////////////////////////////////////
+      if(isScheduledReportEnabled)
       {
-         instance.addPossibleValueSource(new TimeZonePossibleValueSourceMetaDataProvider().produce());
+         instance.addTable(defineScheduledReportTable(recordTablesBackendName, backendDetailEnricher));
+         QJoinMetaData join = defineSavedReportJoinScheduledReport();
+         instance.addJoin(join);
+         instance.addWidget(defineScheduledReportJoinSavedReportWidget(join));
+         QProcessMetaData scheduledReportSyncToScheduledJobProcess = new ScheduledReportSyncToScheduledJobProcess().produce(instance);
+         instance.addProcess(scheduledReportSyncToScheduledJobProcess);
+         instance.addWidget(defineScheduledReportValuesWidget());
+         instance.addWidget(defineScheduledReportCronWidget());
+
+         QProcessMetaData runScheduledReportProcess = new RunScheduledReportMetaDataProducer().produce(instance);
+         instance.addProcess(runScheduledReportProcess);
+
+         if(instance.getPossibleValueSource(TimeZonePossibleValueSourceMetaDataProvider.NAME) == null)
+         {
+            instance.addPossibleValueSource(new TimeZonePossibleValueSourceMetaDataProvider().produce());
+         }
       }
 
       /////////////////////////////////////
@@ -286,9 +301,18 @@ public class SavedReportsMetaDataProvider
          .withAuditRules(new QAuditRules().withAuditLevel(AuditLevel.FIELD))
          .withSection(new QFieldSection("identity", new QIcon().withName("badge"), Tier.T1, List.of("id", "label", "tableName")))
          .withSection(new QFieldSection("filtersAndColumns", new QIcon().withName("table_chart"), Tier.T2).withLabel("Filters and Columns").withWidgetName("reportSetupWidget"))
-         .withSection(new QFieldSection("pivotTable", new QIcon().withName("pivot_table_chart"), Tier.T2).withLabel("Pivot Table").withWidgetName("pivotTableSetupWidget"))
-         .withSection(new QFieldSection("schedule", new QIcon().withName("schedule"), Tier.T2).withWidgetName(SAVED_REPORT_JOIN_SCHEDULED_REPORT))
-         .withSection(new QFieldSection("data", new QIcon().withName("text_snippet"), Tier.T2, List.of("queryFilterJson", "columnsJson", "pivotTableJson")).withIsHidden(true))
+         .withSection(new QFieldSection("pivotTable", new QIcon().withName("pivot_table_chart"), Tier.T2).withLabel("Pivot Table").withWidgetName("pivotTableSetupWidget"));
+
+      ////////////////////////////////////////////////////////////////////////////
+      // the list of schedules on a saved report exists only with scheduled     //
+      // reports (its widget and join are not defined without them)             //
+      ////////////////////////////////////////////////////////////////////////////
+      if(isScheduledReportEnabled)
+      {
+         table.withSection(new QFieldSection("schedule", new QIcon().withName("schedule"), Tier.T2).withWidgetName(SAVED_REPORT_JOIN_SCHEDULED_REPORT));
+      }
+
+      table.withSection(new QFieldSection("data", new QIcon().withName("text_snippet"), Tier.T2, List.of("queryFilterJson", "columnsJson", "pivotTableJson")).withIsHidden(true))
          .withSection(new QFieldSection("hidden", new QIcon().withName("text_snippet"), Tier.T2, List.of("inputFieldsJson", "userId")).withIsHidden(true))
          .withSection(new QFieldSection("dates", new QIcon().withName("calendar_month"), Tier.T3, List.of("createDate", "modifyDate")));
 
@@ -414,6 +438,48 @@ public class SavedReportsMetaDataProvider
       table.withCustomizer(TableCustomizers.POST_DELETE_RECORD, new QCodeReference(ScheduledReportTableCustomizer.class));
 
       return (table);
+   }
+
+
+
+   /*******************************************************************************
+    * Getter for isScheduledReportEnabled
+    * @see #withIsScheduledReportEnabled(boolean)
+    *******************************************************************************/
+   public boolean getIsScheduledReportEnabled()
+   {
+      return (this.isScheduledReportEnabled);
+   }
+
+
+
+   /*******************************************************************************
+    * Setter for isScheduledReportEnabled
+    * @see #withIsScheduledReportEnabled(boolean)
+    *******************************************************************************/
+   public void setIsScheduledReportEnabled(boolean isScheduledReportEnabled)
+   {
+      this.isScheduledReportEnabled = isScheduledReportEnabled;
+   }
+
+
+
+   /*******************************************************************************
+    * Fluent setter for isScheduledReportEnabled
+    *
+    * @param isScheduledReportEnabled
+    * Controls whether defineAll (and defineSavedReportTable) include scheduled
+    * reports: the scheduledReport table, its join and list on the saved report,
+    * the process that syncs scheduled reports to scheduled jobs, the process that
+    * runs one, and their widgets.  default value is true.  With false, saved
+    * reports, sharing and on-demand rendering are defined without them, and the
+    * application needs no scheduled job tables.
+    * @return this
+    *******************************************************************************/
+   public SavedReportsMetaDataProvider withIsScheduledReportEnabled(boolean isScheduledReportEnabled)
+   {
+      this.isScheduledReportEnabled = isScheduledReportEnabled;
+      return (this);
    }
 
 }

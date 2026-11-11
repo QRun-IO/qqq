@@ -45,6 +45,10 @@ public interface CustomPermissionChecker
     * This is the primary method of the interface, which is called when it's time
     * to check if a user (current session) has permission.
     *
+    * <p>QQQ reaches it through the three-argument overload below, which also
+    * says what kind of permission is asked for.  Implement that one to decide by
+    * the kind of permission; this one then answers a caller that has none.
+    *
     * @param actionInput generally the input data container for the action being
     *                    performed - e.g., an InsertInput or RunProcessInput
     * @param metaDataWithPermissionRules the table/process/etc that is being requested
@@ -53,6 +57,54 @@ public interface CustomPermissionChecker
     * The method should return without exception to indicate permission granted,
     *******************************************************************************/
    void checkPermissionsThrowing(AbstractActionInput actionInput, MetaDataWithPermissionRules metaDataWithPermissionRules) throws QPermissionDeniedException;
+
+
+   /*******************************************************************************
+    * The method QQQ calls: the same question as
+    * {@link #checkPermissionsThrowing(AbstractActionInput, MetaDataWithPermissionRules)},
+    * with the kind of permission being asked for, so that an implementation never
+    * has to work it out from the Java class of the action input.
+    *
+    * <p>QQQ asks {@link TablePermissionSubType#READ} of a table for every way of
+    * reading it - query, get, count, aggregate, export, record search, a
+    * possible-value search, listing the table in the meta data, and a read check
+    * made on behalf of another action (a record's audit history, a saved report,
+    * a joined table) - and {@link TablePermissionSubType#INSERT},
+    * {@link TablePermissionSubType#EDIT} or {@link TablePermissionSubType#DELETE}
+    * for a write, including when it only asks whether to offer one (the insert,
+    * edit and delete flags of the table's meta data).  The action input differs
+    * between those callers, and new callers are added over time; the sub-type
+    * does not.  An implementation that allows reads and refuses writes should
+    * therefore decide by the sub-type:
+    *
+    * <pre>
+    * if(permissionSubType != TablePermissionSubType.READ) { throw ... }
+    * </pre>
+    *
+    * and look at the action input only for what the sub-type cannot say (a
+    * filter, the records of a write).
+    *
+    * <p>The default implementation calls the two-argument method, so an
+    * implementation written before this method existed behaves exactly as it
+    * did.  An implementation that wraps another checker must override this
+    * method and pass the sub-type on, or the wrapped checker never sees it.
+    *
+    * @param actionInput generally the input data container for the action being
+    *                    performed - e.g., an InsertInput or RunProcessInput
+    * @param metaDataWithPermissionRules the table/process/etc that is being requested
+    *                                    by a user.
+    * @param permissionSubType what is being asked for: a
+    *                          {@link TablePermissionSubType} for a table; for a
+    *                          process, report, app or widget, the sub-type whose
+    *                          {@link PermissionSubType#getPermissionSuffix()} is
+    *                          "hasAccess".
+    * @throws QPermissionDeniedException to indicate the user does not have permission.
+    * The method should return without exception to indicate permission granted,
+    *******************************************************************************/
+   default void checkPermissionsThrowing(AbstractActionInput actionInput, MetaDataWithPermissionRules metaDataWithPermissionRules, PermissionSubType permissionSubType) throws QPermissionDeniedException
+   {
+      checkPermissionsThrowing(actionInput, metaDataWithPermissionRules);
+   }
 
 
    /***************************************************************************

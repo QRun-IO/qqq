@@ -671,8 +671,14 @@ public class PermissionsHelper
          {
             try
             {
+               ///////////////////////////////////////////////////////////////////////////////////////
+               // whether to list the object is asked as a READ of a table, and as has-access of   //
+               // anything else, whatever the level of the rules (the level names permissions; the //
+               // checker decides without them)                                                    //
+               ///////////////////////////////////////////////////////////////////////////////////////
+               PermissionSubType askedSubType = metaDataWithPermissionRules instanceof QTableMetaData ? TablePermissionSubType.READ : PrivatePermissionSubType.HAS_ACCESS;
                CustomPermissionChecker customPermissionChecker = QCodeLoader.getAdHoc(CustomPermissionChecker.class, rules.getCustomPermissionChecker());
-               customPermissionChecker.checkPermissionsThrowing(actionInput, metaDataWithPermissionRules);
+               customPermissionChecker.checkPermissionsThrowing(actionInput, metaDataWithPermissionRules, askedSubType);
                return (PermissionCheckResult.ALLOW);
             }
             catch(QPermissionDeniedException e)
@@ -793,7 +799,7 @@ public class PermissionsHelper
          // todo - avoid stack overflows if this custom checker comes back through here somehow... //
          ////////////////////////////////////////////////////////////////////////////////////////////
          CustomPermissionChecker customPermissionChecker = QCodeLoader.getAdHoc(CustomPermissionChecker.class, effectivePermissionRules.getCustomPermissionChecker());
-         customPermissionChecker.checkPermissionsThrowing(actionInput, metaDataWithPermissionRules);
+         customPermissionChecker.checkPermissionsThrowing(actionInput, metaDataWithPermissionRules, permissionSubType);
          return;
       }
 
@@ -876,8 +882,7 @@ public class PermissionsHelper
     *******************************************************************************/
    private static boolean isWriteSubType(PermissionSubType permissionSubType)
    {
-      return (permissionSubType == TablePermissionSubType.INSERT || permissionSubType == TablePermissionSubType.EDIT
-         || permissionSubType == TablePermissionSubType.DELETE || permissionSubType == PrivatePermissionSubType.WRITE);
+      return (permissionSubType != null && permissionSubType.isWrite());
    }
 
 

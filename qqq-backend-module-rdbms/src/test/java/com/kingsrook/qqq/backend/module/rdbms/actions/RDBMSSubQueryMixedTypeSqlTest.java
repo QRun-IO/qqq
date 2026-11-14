@@ -52,7 +52,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /*******************************************************************************
  ** The SQL of a mixed-type sub-query for each vendor the base strategy serves,
  ** built by the production query action and recorded instead of executed, so
- ** the MySQL forms are checked without a MySQL server.
+ ** the MySQL statements are checked without a MySQL server.
  *******************************************************************************/
 class RDBMSSubQueryMixedTypeSqlTest
 {
@@ -69,15 +69,37 @@ class RDBMSSubQueryMixedTypeSqlTest
 
 
    /*******************************************************************************
-    ** Integer and long keys against a text column, a string key against integer
-    ** and long columns, and both operators.
+    ** MySQL and Aurora MySQL keep their implicit comparison: for an integer or
+    ** long key against a text column, and a string key against integer and long
+    ** columns, these are the statements built before the cast existed, to the
+    ** byte.
+    *******************************************************************************/
+   @ParameterizedTest
+   @CsvSource({ "mysql", "aurora-mysql" })
+   void testMySqlIsUnchanged(String vendor) throws Exception
+   {
+      RecordingStrategy strategy = strategyFor(vendor);
+      assertThat(where(strategy, "ticket", QCriteriaOperator.IN, new QSubQuery("link", "recordId", new QQueryFilter().withCriteria("tag", QCriteriaOperator.EQUALS, "urgent"))))
+         .isEqualTo("(`ticket`.`id` IN (SELECT `link`.`recordId` FROM `link` AS `link` WHERE (`link`.`tag` = ?)))");
+      assertThat(where(strategy, "ledger", QCriteriaOperator.NOT_IN, new QSubQuery("link", "recordId", null)))
+         .isEqualTo("(`ledger`.`id` NOT IN (SELECT `link`.`recordId` FROM `link` AS `link` WHERE 1 = 1))");
+      assertThat(where(strategy, "asset", QCriteriaOperator.IN, new QSubQuery("ticket", "id", null)))
+         .isEqualTo("(`asset`.`id` IN (SELECT `ticket`.`id` FROM `ticket` AS `ticket` WHERE 1 = 1))");
+      assertThat(where(strategy, "asset", QCriteriaOperator.NOT_IN, new QSubQuery("ledger", "id", null)))
+         .isEqualTo("(`asset`.`id` NOT IN (SELECT `ledger`.`id` FROM `ledger` AS `ledger` WHERE 1 = 1))");
+   }
+
+
+
+   /*******************************************************************************
+    ** H2, and any other vendor on the base strategy: integer and long keys
+    ** against a text column, a string key against integer and long columns, and
+    ** both operators.
     *******************************************************************************/
    @ParameterizedTest
    @CsvSource(delimiter = '|', value = {
-      "mysql        | CONCAT(%s)",
-      "aurora-mysql | CONCAT(%s)",
-      "h2           | CAST(%s AS VARCHAR(20))",
-      "other        | CAST(%s AS VARCHAR(20))" })
+      "h2    | CAST(%s AS VARCHAR(20))",
+      "other | CAST(%s AS VARCHAR(20))" })
    void testNumberSideIsRenderedAsText(String vendor, String asText) throws Exception
    {
       RecordingStrategy strategy = strategyFor(vendor);
@@ -116,7 +138,8 @@ class RDBMSSubQueryMixedTypeSqlTest
 
    /*******************************************************************************
     ** The hook itself: a strategy that only implements the interface gets the
-    ** portable form, and the base strategy tolerates an unknown backend.
+    ** portable form, the base strategy tolerates an unknown backend, and it
+    ** returns the expression as given for the MySQL vendors.
     *******************************************************************************/
    @Test
    void testStrategyHook()
@@ -126,7 +149,9 @@ class RDBMSSubQueryMixedTypeSqlTest
       assertThat(interfaceDefault.getIntegerAsStringExpression("t.id", new RDBMSBackendMetaData().withVendor("mysql"))).isEqualTo("CAST(t.id AS VARCHAR(20))");
       assertThat(new BaseRDBMSActionStrategy().getIntegerAsStringExpression("t.id", null)).isEqualTo("CAST(t.id AS VARCHAR(20))");
       assertThat(new BaseRDBMSActionStrategy().getIntegerAsStringExpression("t.id", new RDBMSBackendMetaData())).isEqualTo("CAST(t.id AS VARCHAR(20))");
-      assertThat(new BaseRDBMSActionStrategy().getIntegerAsStringExpression("t.id", new RDBMSBackendMetaData().withVendor("mysql"))).isEqualTo("CONCAT(t.id)");
+      assertThat(new BaseRDBMSActionStrategy().getIntegerAsStringExpression("t.id", new RDBMSBackendMetaData().withVendor("mysql"))).isEqualTo("t.id");
+      assertThat(new BaseRDBMSActionStrategy().getIntegerAsStringExpression("t.id", new RDBMSBackendMetaData().withVendor("aurora-mysql"))).isEqualTo("t.id");
+      assertThat(new BaseRDBMSActionStrategy().getIntegerAsStringExpression("t.id", new RDBMSBackendMetaData().withVendor("h2"))).isEqualTo("CAST(t.id AS VARCHAR(20))");
    }
 
 

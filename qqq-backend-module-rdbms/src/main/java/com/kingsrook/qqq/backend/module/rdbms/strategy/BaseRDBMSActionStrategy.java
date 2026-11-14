@@ -1065,11 +1065,17 @@ public class BaseRDBMSActionStrategy implements RDBMSActionStrategyInterface
 
 
    /*******************************************************************************
-    ** MySQL: CONCAT of a number is its decimal text, and - unlike CAST(x AS CHAR),
-    ** whose result carries the connection's collation as firmly as a column
-    ** carries its own - it yields to the collation of the string column it is
-    ** compared with.  So the comparison can never fail with "Illegal mix of
-    ** collations", and an index on that string column stays usable.
+    ** MySQL and Aurora MySQL are left exactly as they were: the expression is
+    ** returned as given, so the statement keeps MySQL's own implicit comparison,
+    ** which serves it from the integer column's index.  That comparison is made
+    ** in floating point, so it can match wrongly in rare cases: text that is not
+    ** a number matches key 0, and a key beyond 2^53 matches its neighbours.
+    **
+    ** If MySQL is ever to compare as text here, render with CONCAT(x) rather than
+    ** CAST(x AS CHAR): the result of the cast carries the connection's collation
+    ** as firmly as a column carries its own, and fails with "Illegal mix of
+    ** collations" against a column of another collation.
+    **
     ** H2 (and anything else on this strategy) takes the portable CAST.
     *******************************************************************************/
    @Override
@@ -1077,7 +1083,7 @@ public class BaseRDBMSActionStrategy implements RDBMSActionStrategyInterface
    {
       if(backend != null && (RDBMSBackendMetaData.VENDOR_MYSQL.equals(backend.getVendor()) || RDBMSBackendMetaData.VENDOR_AURORA_MYSQL.equals(backend.getVendor())))
       {
-         return ("CONCAT(" + expression + ")");
+         return (expression);
       }
       return (RDBMSActionStrategyInterface.super.getIntegerAsStringExpression(expression, backend));
    }

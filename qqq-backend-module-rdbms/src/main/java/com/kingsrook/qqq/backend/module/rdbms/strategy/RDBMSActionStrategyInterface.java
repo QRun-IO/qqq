@@ -262,12 +262,14 @@ public interface RDBMSActionStrategyInterface
     ** comparing it with a string column.  Used where an integer field and a string
     ** field meet in one comparison (see the sub-query translation in
     ** AbstractRDBMSAction): PostgreSQL has no integer = text operator, and the
-    ** implicit comparison of MySQL and H2 converts the text to a number, which is
-    ** lossy or fails for text that is not a number.
+    ** implicit comparison of H2 fails for text that is not a number.
     **
     ** The result must be the plain decimal form (no padding, no grouping), and
     ** must never fail for any integer value.  The default is portable SQL; 20
     ** characters hold any 64-bit integer with its sign.
+    **
+    ** A strategy whose database is to keep its own implicit comparison returns
+    ** the expression unchanged (the base strategy does, for MySQL).
     *******************************************************************************/
    default String getIntegerAsStringExpression(String expression, RDBMSBackendMetaData backend)
    {

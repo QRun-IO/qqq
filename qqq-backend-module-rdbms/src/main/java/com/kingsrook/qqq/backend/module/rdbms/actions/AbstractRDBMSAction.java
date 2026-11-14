@@ -765,6 +765,7 @@ public abstract class AbstractRDBMSAction
                //   a number - and the database may evaluate it on rows that the sub-query's filter excludes.       //
                // - the string side stays a bare column, so its index stays usable.                                 //
                // fields of the same type (or any other combination) are rendered exactly as they were.             //
+               // the strategy renders it, and may leave it as it is (the base strategy does, for MySQL).           //
                ///////////////////////////////////////////////////////////////////////////////////////////////////////
                QFieldType outerType = getComparedType(field, fieldFunction);
                QFieldType innerType = innerField.getType();

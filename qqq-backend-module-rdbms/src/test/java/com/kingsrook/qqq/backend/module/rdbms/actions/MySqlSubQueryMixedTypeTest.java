@@ -29,6 +29,8 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QSubQuery;
 import com.kingsrook.qqq.backend.module.rdbms.TestUtils;
 import com.kingsrook.qqq.backend.module.rdbms.jdbc.ConnectionManager;
 import com.kingsrook.qqq.backend.module.rdbms.model.metadata.RDBMSBackendMetaData;
@@ -43,12 +45,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 
 /*******************************************************************************
- ** Opt-in: the mixed-type sub-query cases on a real MySQL 8.4, in a disposable
- ** test-owned pinned container.  The text key columns have a collation other
- ** than the connection's, which is what an upgraded database commonly has.
+ ** Opt-in: mixed-type sub-queries on a real MySQL 8.4, in a disposable
+ ** test-owned pinned container.  MySQL keeps its implicit comparison, so the
+ ** statements carry no cast; this records what that comparison returns,
+ ** including the rare rows it matches wrongly.  The text key columns have a
+ ** collation other than the connection's, which is what an upgraded database
+ ** commonly has.
  *******************************************************************************/
 @EnabledIfSystemProperty(named = "mysqlSubQueryMixedTypeTests", matches = "true")
-class MySqlSubQueryMixedTypeTest extends RDBMSSubQueryMixedTypeTest
+class MySqlSubQueryMixedTypeTest extends RDBMSSubQueryMixedTypeFixture
 {
    private static MySQLContainer mysql;
    private static String         url;
@@ -100,17 +105,6 @@ class MySqlSubQueryMixedTypeTest extends RDBMSSubQueryMixedTypeTest
 
 
    /*******************************************************************************
-    ** CONCAT, not CAST: see BaseRDBMSActionStrategy.
-    *******************************************************************************/
-   @Override
-   protected String asText(String expression)
-   {
-      return ("CONCAT(" + expression + ")");
-   }
-
-
-
-   /*******************************************************************************
     ** A collation other than the one the connection negotiates (utf8mb4_0900_ai_ci).
     *******************************************************************************/
    @Override
@@ -122,18 +116,55 @@ class MySqlSubQueryMixedTypeTest extends RDBMSSubQueryMixedTypeTest
 
 
    /*******************************************************************************
-    ** Why this dialect does not render the text with CAST(x AS CHAR), and what
-    ** the implicit comparison it replaces returned: with a text key that is not a
-    ** number, and one beyond 2^53, MySQL matched ticket 0 and the wrong ledger.
+    ** The statements are the ones built before the cast existed, and where every
+    ** text key the sub-query returns is a number within 2^53, MySQL's implicit
+    ** comparison returns the right rows, in both directions.
     *******************************************************************************/
    @Test
-   void testWhatTheCastAvoids() throws Exception
+   void testImplicitComparisonIsKept() throws Exception
+   {
+      assertThat(ids(TICKET, in(QCriteriaOperator.IN, urgentLinks(TICKET)))).containsExactly("1");
+      assertThat(lastWhere()).isEqualTo("(`mx_ticket`.`id` IN (SELECT `mx_link`.`recordid` FROM `mx_link` AS `mx_link`"
+         + " WHERE ((`mx_link`.`tag` = ?) AND (`mx_link`.`tablename` = ?)) AND (((`mx_link`.`tenant` IN (?))))))");
+      assertThat(ids(TICKET, in(QCriteriaOperator.NOT_IN, urgentLinks(TICKET)))).containsExactlyInAnyOrder("0", "2", "3");
+      assertThat(lastWhere()).startsWith("(`mx_ticket`.`id` NOT IN (SELECT `mx_link`.`recordid` FROM ");
+
+      assertThat(ids(ASSET, in(QCriteriaOperator.IN, new QSubQuery(NUMBERED, "intref", null)))).containsExactlyInAnyOrder("1", "2");
+      assertThat(lastWhere()).isEqualTo("(`mx_asset`.`id` IN (SELECT `mx_numbered`.`intref` FROM `mx_numbered` AS `mx_numbered` WHERE 1 = 1))");
+      assertThat(ids(ASSET, in(QCriteriaOperator.IN, new QSubQuery(NUMBERED, "longref", null)))).containsExactly("1");
+      assertThat(ids(ASSET, in(QCriteriaOperator.IN, urgentLinks(ASSET)))).containsExactlyInAnyOrder("1", "A-7");
+   }
+
+
+
+   /*******************************************************************************
+    ** The known cost of keeping it: the comparison is made in floating point.
+    ** Text that is not a number ('A-7') converts to 0, so ticket 0 matches a
+    ** sub-query that is not narrowed to number keys; and the ledger key 2^53 + 1
+    ** matches the link to 2^53.  Neither row should match; H2, SQLite and
+    ** PostgreSQL, which compare as text, do not return them.
+    *******************************************************************************/
+   @Test
+   void testKnownWrongMatchesOfTheImplicitComparison() throws Exception
+   {
+      assertThat(ids(TICKET, in(QCriteriaOperator.IN, urgentLinks(null)))).containsExactlyInAnyOrder("0", "1");
+      assertThat(ids(LEDGER, in(QCriteriaOperator.IN, urgentLinks(LEDGER)))).containsExactlyInAnyOrder("1", BIG_KEY);
+   }
+
+
+
+   /*******************************************************************************
+    ** What comparing as text would take on MySQL, should it opt in: CAST(x AS CHAR)
+    ** fails against a column whose collation is not the connection's, where
+    ** CONCAT(x) yields to the column and returns only the right rows.
+    *******************************************************************************/
+   @Test
+   void testTextComparisonOnMySql() throws Exception
    {
       assertThatThrownBy(() -> keys("SELECT id FROM mx_ticket WHERE CAST(id AS CHAR) IN (SELECT recordid FROM mx_link)"))
          .isInstanceOf(SQLException.class).hasMessageContaining("Illegal mix of collations");
       assertThat(keys("SELECT id FROM mx_ticket WHERE CONCAT(id) IN (SELECT recordid FROM mx_link WHERE tag = 'urgent')")).containsExactlyInAnyOrder("1", "3");
-      assertThat(keys("SELECT id FROM mx_ticket WHERE id IN (SELECT recordid FROM mx_link WHERE tag = 'urgent')")).containsExactlyInAnyOrder("0", "1", "3");
-      assertThat(keys("SELECT id FROM mx_ledger WHERE id IN (SELECT recordid FROM mx_link WHERE tablename = 'mx_ledger')")).containsExactlyInAnyOrder("1", "9007199254740993");
+      assertThat(keys("SELECT id FROM mx_ledger WHERE CONCAT(id) IN (SELECT recordid FROM mx_link WHERE tablename = 'mx_ledger')")).containsExactly("1");
    }
 
 

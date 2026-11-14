@@ -69,13 +69,15 @@ class RDBMSSubQueryMixedTypeSqlTest
 
 
    /*******************************************************************************
-    ** MySQL and Aurora MySQL keep their implicit comparison: for an integer or
-    ** long key against a text column, and a string key against integer and long
-    ** columns, these are the statements built before the cast existed, to the
-    ** byte.
+    ** The MySQL family keeps its implicit comparison: for an integer or long key
+    ** against a text column, and a string key against integer and long columns,
+    ** these are the statements built before the cast existed, to the byte.  The
+    ** family is every vendor name that contains mysql or mariadb, in any case
+    ** (MySQL itself rejects the portable cast; MariaDB would silently change to
+    ** a text comparison).
     *******************************************************************************/
    @ParameterizedTest
-   @CsvSource({ "mysql", "aurora-mysql" })
+   @CsvSource({ "mysql", "aurora-mysql", "mariadb", "MariaDB", "MySQL", "acme-mysql-8" })
    void testMySqlIsUnchanged(String vendor) throws Exception
    {
       RecordingStrategy strategy = strategyFor(vendor);
@@ -139,7 +141,7 @@ class RDBMSSubQueryMixedTypeSqlTest
    /*******************************************************************************
     ** The hook itself: a strategy that only implements the interface gets the
     ** portable form, the base strategy tolerates an unknown backend, and it
-    ** returns the expression as given for the MySQL vendors.
+    ** returns the expression as given for the MySQL family.
     *******************************************************************************/
    @Test
    void testStrategyHook()
@@ -151,6 +153,8 @@ class RDBMSSubQueryMixedTypeSqlTest
       assertThat(new BaseRDBMSActionStrategy().getIntegerAsStringExpression("t.id", new RDBMSBackendMetaData())).isEqualTo("CAST(t.id AS VARCHAR(20))");
       assertThat(new BaseRDBMSActionStrategy().getIntegerAsStringExpression("t.id", new RDBMSBackendMetaData().withVendor("mysql"))).isEqualTo("t.id");
       assertThat(new BaseRDBMSActionStrategy().getIntegerAsStringExpression("t.id", new RDBMSBackendMetaData().withVendor("aurora-mysql"))).isEqualTo("t.id");
+      assertThat(new BaseRDBMSActionStrategy().getIntegerAsStringExpression("t.id", new RDBMSBackendMetaData().withVendor("mariadb"))).isEqualTo("t.id");
+      assertThat(new BaseRDBMSActionStrategy().getIntegerAsStringExpression("t.id", new RDBMSBackendMetaData().withVendor("Acme-MySQL-8"))).isEqualTo("t.id");
       assertThat(new BaseRDBMSActionStrategy().getIntegerAsStringExpression("t.id", new RDBMSBackendMetaData().withVendor("h2"))).isEqualTo("CAST(t.id AS VARCHAR(20))");
    }
 

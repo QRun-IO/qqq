@@ -911,7 +911,7 @@ public class BaseRDBMSActionStrategy implements RDBMSActionStrategyInterface
       String product = connection.getMetaData().getDatabaseProductName();
       String vendor  = product == null ? "" : product.toLowerCase();
 
-      if(vendor.contains("mysql") || vendor.contains("mariadb"))
+      if(isMySqlFamily(product))
       {
          if(input.getImportSnapshotId().isPresent())
          {
@@ -1065,11 +1065,26 @@ public class BaseRDBMSActionStrategy implements RDBMSActionStrategyInterface
 
 
    /*******************************************************************************
-    ** MySQL and Aurora MySQL are left exactly as they were: the expression is
-    ** returned as given, so the statement keeps MySQL's own implicit comparison,
-    ** which serves it from the integer column's index.  That comparison is made
-    ** in floating point, so it can match wrongly in rare cases: text that is not
-    ** a number matches key 0, and a key beyond 2^53 matches its neighbours.
+    ** Whether a vendor or database product name is of the MySQL family (MySQL,
+    ** Aurora MySQL, MariaDB, and any name that contains one of them), in any case.
+    *******************************************************************************/
+   private static boolean isMySqlFamily(String vendorOrProductName)
+   {
+      String name = vendorOrProductName == null ? "" : vendorOrProductName.toLowerCase();
+      return (name.contains("mysql") || name.contains("mariadb"));
+   }
+
+
+
+   /*******************************************************************************
+    ** The MySQL family (see isMySqlFamily) is left exactly as it was: the
+    ** expression is returned as given, so the statement keeps the database's own
+    ** implicit comparison, which serves it from the integer column's index.  That
+    ** comparison is made in floating point, so it can match wrongly in rare cases:
+    ** text that is not a number matches key 0, and a key beyond 2^53 matches its
+    ** neighbours.  (The portable cast below is no alternative there: MySQL rejects
+    ** CAST(x AS VARCHAR(20)) as a syntax error, and MariaDB accepts it and would
+    ** silently change to a text comparison.)
     **
     ** If MySQL is ever to compare as text here, render with CONCAT(x) rather than
     ** CAST(x AS CHAR): the result of the cast carries the connection's collation
@@ -1081,7 +1096,7 @@ public class BaseRDBMSActionStrategy implements RDBMSActionStrategyInterface
    @Override
    public String getIntegerAsStringExpression(String expression, RDBMSBackendMetaData backend)
    {
-      if(backend != null && (RDBMSBackendMetaData.VENDOR_MYSQL.equals(backend.getVendor()) || RDBMSBackendMetaData.VENDOR_AURORA_MYSQL.equals(backend.getVendor())))
+      if(backend != null && isMySqlFamily(backend.getVendor()))
       {
          return (expression);
       }

@@ -1065,6 +1065,26 @@ public class BaseRDBMSActionStrategy implements RDBMSActionStrategyInterface
 
 
    /*******************************************************************************
+    ** MySQL: CONCAT of a number is its decimal text, and - unlike CAST(x AS CHAR),
+    ** whose result carries the connection's collation as firmly as a column
+    ** carries its own - it yields to the collation of the string column it is
+    ** compared with.  So the comparison can never fail with "Illegal mix of
+    ** collations", and an index on that string column stays usable.
+    ** H2 (and anything else on this strategy) takes the portable CAST.
+    *******************************************************************************/
+   @Override
+   public String getIntegerAsStringExpression(String expression, RDBMSBackendMetaData backend)
+   {
+      if(backend != null && (RDBMSBackendMetaData.VENDOR_MYSQL.equals(backend.getVendor()) || RDBMSBackendMetaData.VENDOR_AURORA_MYSQL.equals(backend.getVendor())))
+      {
+         return ("CONCAT(" + expression + ")");
+      }
+      return (RDBMSActionStrategyInterface.super.getIntegerAsStringExpression(expression, backend));
+   }
+
+
+
+   /*******************************************************************************
     ** ANSI aggregate functions used by H2 and MySQL where supported.
     *******************************************************************************/
    @Override

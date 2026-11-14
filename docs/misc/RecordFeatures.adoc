@@ -210,6 +210,18 @@ The context exposes the instance, session and transaction. Inner queries reuse
 the transaction only within the same backend; a different backend cannot share
 that transaction.
 
+The criterion's field and the selected field may differ in type in one way: an
+integer (`INTEGER` or `LONG`) on one side and a string on the other, as with a
+link table that keeps the keys of any table as text. The native SELECT compares
+them as text, by rendering the integer side with the backend strategy's
+`getIntegerAsStringExpression` (PostgreSQL and SQLite `CAST(x AS TEXT)`, MySQL
+`CONCAT(x)`, H2 `CAST(x AS VARCHAR(20))`). Text that is not a number matches no
+key and is never an error, and the string column keeps its index. The integer
+column's own index does not serve this comparison; where a small sub-query
+filters a large table, an index on the same expression restores it (PostgreSQL:
+`CREATE INDEX ... ON ticket ((CAST(id AS TEXT)))`). Fields of one type are
+compared exactly as written.
+
 Include the virtual field in the table's `searchFields` to enable default quick
 search. Its `expandSearchTerm` filter is ORed with normal text-field matches.
 Returning null means no match. After trimming, a term beginning with `#` and at

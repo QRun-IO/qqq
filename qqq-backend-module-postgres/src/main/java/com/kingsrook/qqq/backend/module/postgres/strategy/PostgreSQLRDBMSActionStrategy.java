@@ -562,6 +562,20 @@ public class PostgreSQLRDBMSActionStrategy extends BaseRDBMSActionStrategy
 
 
    /***************************************************************************
+    ** PostgreSQL has no integer = text operator; text is its native string type
+    ** (a varchar column compares with it directly, and keeps using its index).
+    ** An application that needs an index on this side can create one on the same
+    ** expression: CREATE INDEX ... ON t ((CAST(id AS TEXT))).
+    ***************************************************************************/
+   @Override
+   public String getIntegerAsStringExpression(String expression, RDBMSBackendMetaData backend)
+   {
+      return ("CAST(" + expression + " AS TEXT)");
+   }
+
+
+
+   /***************************************************************************
     ** PostgreSQL supports SELECT ... FOR UPDATE SKIP LOCKED.
     ***************************************************************************/
    @Override

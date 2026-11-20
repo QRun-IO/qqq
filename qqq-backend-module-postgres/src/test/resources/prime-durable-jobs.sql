@@ -129,7 +129,8 @@ CREATE TABLE jobs_row_error
    message      TEXT,
    retry_job_id INTEGER,
    resolved     BOOLEAN DEFAULT FALSE,
-   create_date  TIMESTAMPTZ
+   create_date  TIMESTAMPTZ,
+   modify_date  TIMESTAMPTZ
 );
 CREATE INDEX jobs_row_error_job_idx ON jobs_row_error (job_id);
 
@@ -143,7 +144,8 @@ CREATE TABLE jobs_event
    client_channel VARCHAR(250),
    pod            VARCHAR(250),
    detail         TEXT,
-   create_date    TIMESTAMPTZ
+   create_date    TIMESTAMPTZ,
+   modify_date    TIMESTAMPTZ
 );
 CREATE INDEX jobs_event_job_idx ON jobs_event (job_id);
 
@@ -155,7 +157,9 @@ CREATE TABLE jobs_worker
    heartbeat_at TIMESTAMPTZ,
    threads      INTEGER,
    draining     BOOLEAN,
-   version      VARCHAR(100)
+   version      VARCHAR(100),
+   create_date  TIMESTAMPTZ,
+   modify_date  TIMESTAMPTZ
 );
 
 CREATE TABLE kill_test_step_log
@@ -200,7 +204,8 @@ CREATE TABLE jobs_upload
    storage_reference  VARCHAR(1000),
    expires_at         TIMESTAMPTZ,
    job_id             INTEGER,
-   create_date        TIMESTAMPTZ
+   create_date        TIMESTAMPTZ,
+   modify_date        TIMESTAMPTZ
 );
 
 CREATE TABLE audit_table
@@ -228,7 +233,9 @@ CREATE TABLE audit
    record_id      INTEGER,
    message        VARCHAR(250),
    timestamp      TIMESTAMPTZ,
-   client_channel VARCHAR(100)
+   client_channel VARCHAR(100),
+   create_date    TIMESTAMPTZ,
+   modify_date    TIMESTAMPTZ
 );
 
 CREATE TABLE audit_detail
@@ -238,7 +245,9 @@ CREATE TABLE audit_detail
    message    VARCHAR(250),
    field_name VARCHAR(100),
    old_value  VARCHAR(250),
-   new_value  VARCHAR(250)
+   new_value  VARCHAR(250),
+   create_date TIMESTAMPTZ,
+   modify_date TIMESTAMPTZ
 );
 
 CREATE TABLE kill_test_signal
@@ -350,6 +359,8 @@ CREATE TABLE jobs_log
    level VARCHAR(10) NOT NULL,
    logged_at TIMESTAMP WITH TIME ZONE NOT NULL,
    phase VARCHAR(250),
-   message VARCHAR(1000)
+   message VARCHAR(1000),
+   create_date TIMESTAMP WITH TIME ZONE,
+   modify_date TIMESTAMP WITH TIME ZONE
 );
 CREATE INDEX jobs_log_cursor_idx ON jobs_log(job_id, id);

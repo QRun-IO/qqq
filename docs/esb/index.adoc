@@ -115,7 +115,24 @@ CREATE TABLE esb_processed_message
 CREATE UNIQUE INDEX esb_processed_message_uk ON esb_processed_message (trigger_name, message_id);
 CREATE INDEX esb_processed_message_processed_at_idx ON esb_processed_message (processed_at);
 --rollback DROP TABLE esb_processed_message;
+
+--changeset qqq:esb-outbox-2
+ALTER TABLE esb_outbox ADD COLUMN modify_date TIMESTAMP DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE esb_outbox SET modify_date = COALESCE(sent_at, created_at);
+--rollback ALTER TABLE esb_outbox DROP COLUMN modify_date;
+
+--changeset qqq:esb-processed-message-2
+ALTER TABLE esb_processed_message ADD COLUMN create_date TIMESTAMP DEFAULT (now() AT TIME ZONE 'UTC');
+ALTER TABLE esb_processed_message ADD COLUMN modify_date TIMESTAMP DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE esb_processed_message SET create_date = processed_at, modify_date = processed_at;
+--rollback ALTER TABLE esb_processed_message DROP COLUMN create_date, DROP COLUMN modify_date;
 ----
+
+The `-2` changesets add the standard dates (`createDate`, `modifyDate`). Run them before deploying a release whose
+`EsbOutboxTable` and `EsbProcessedMessageTable` have the two fields: the relay and the triggers read and write every
+field, so a missing column fails them. The columns are nullable with a default, so the previous release keeps working
+against the same tables while a rolling deployment finishes, and PostgreSQL adds them without rewriting the table.
+The outbox's `createDate` field is the existing `created_at` column; it is not renamed.
 
 === Single broker or HA
 

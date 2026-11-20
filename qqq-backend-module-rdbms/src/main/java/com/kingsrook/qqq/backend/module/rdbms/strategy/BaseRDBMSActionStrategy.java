@@ -23,6 +23,7 @@ package com.kingsrook.qqq.backend.module.rdbms.strategy;
 
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.sql.Connection;
 import java.sql.Date;
 import java.sql.PreparedStatement;
@@ -45,6 +46,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -87,6 +89,8 @@ public class BaseRDBMSActionStrategy implements RDBMSActionStrategyInterface
    private static final Map<RDBMSBackendMetaData, Map<String, Boolean>> MYSQL_TIME_ZONE_SUPPORT = new WeakHashMap<>();
 
    private static final int MILLIS_PER_SECOND = 1000;
+   private static final long NANOS_PER_SECOND = 1_000_000_000L;
+   private static final int  NANO_SCALE       = 9;
 
    public static final int DEFAULT_PAGE_SIZE = 2000;
    public static       int PAGE_SIZE         = DEFAULT_PAGE_SIZE;
@@ -1050,6 +1054,48 @@ public class BaseRDBMSActionStrategy implements RDBMSActionStrategyInterface
          return (ZoneOffset.UTC.equals(offset) ? "+00:00" : offset.getId());
       }
       return (zone.getId());
+   }
+
+
+
+   /*******************************************************************************
+    ** H2 and PostgreSQL have columns with and without a time zone, and convert a
+    ** zone-less parameter to a zone-aware column through the session's time zone
+    ** (which their drivers take from the JVM's).  Comparing the column's epoch
+    ** depends on neither zone: the epoch of a column with a time zone is the
+    ** instant it holds, and the epoch of a column without one is its wall clock
+    ** counted as UTC - the two ways QQQ reads them.
+    *******************************************************************************/
+   @Override
+   public String getInstantEqualsExpression(String column, Instant instant, RDBMSBackendMetaData backend, List<Serializable> params)
+   {
+      if(backend != null && (isH2(backend) || isPostgreSQL(backend)))
+      {
+         return (getEpochEqualsExpression(column, instant, params));
+      }
+      return (RDBMSActionStrategyInterface.super.getInstantEqualsExpression(column, instant, backend, params));
+   }
+
+
+
+   /*******************************************************************************
+    ** column's epoch (seconds, with its fraction) = the instant's.
+    *******************************************************************************/
+   protected String getEpochEqualsExpression(String column, Instant instant, List<Serializable> params)
+   {
+      params.add(new BigDecimal(BigInteger.valueOf(instant.getEpochSecond()).multiply(BigInteger.valueOf(NANOS_PER_SECOND)).add(BigInteger.valueOf(instant.getNano())), NANO_SCALE));
+      return ("EXTRACT(EPOCH FROM " + column + ") = ?");
+   }
+
+
+
+   /*******************************************************************************
+    ** A PostgreSQL database reached through this generic strategy (its vendor is
+    ** the JDBC sub-protocol).
+    *******************************************************************************/
+   protected boolean isPostgreSQL(RDBMSBackendMetaData backend)
+   {
+      return (backend.getVendor() != null && backend.getVendor().toLowerCase(Locale.ROOT).contains("postgres"));
    }
 
 

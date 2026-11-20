@@ -25,6 +25,19 @@ The failure response is unchanged, and the failed step's partial values, records
 secrets and audits are still discarded. This is not a rollback: values and records stored
 before the failed step are not preserved either. No API or version change.
 
+Record history (`POST /processes/GetAuditsForRecord/init`, the process named by
+`clientCapabilities.audits.processName`) is read a page at a time. A client asks for a page with
+the process values `pageSize` (audits on a page, 1 to 1000) and `skip` (audits before the page,
+default 0). The response values then hold `audits` (unchanged shape: one row per audit detail,
+its fields under `auditDetail.`; every detail of exactly the page's audits, newest first unless
+`isSortAscending`), `auditCount` (the audits the record has), `hasMore`, and the `pageSize` and
+`skip` that were used. The next page is at `skip + pageSize`. A client that sends no `pageSize`
+is answered as before: the first `limit` rows (default 1000) and `distinctCount` (the rows the
+history has) only when that limit was reached; it now also gets `hasMore`. A server without
+pages ignores `pageSize` and returns no `auditCount`, which is how a client tells. With field
+access enforced, the response no longer costs two lookups per row. Process values are not part
+of the OpenAPI document: no API or version change.
+
 The UI/UX API is `/qqq/v1` (`qqq-middleware-javalin`, `specs/v1`). It is the only API that drives a
 UI (Next today; CLI, TUI and native iOS clients later), and it is semantically versioned
 independently of QQQ's own release version.

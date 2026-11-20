@@ -58,6 +58,15 @@ import com.kingsrook.qqq.backend.core.processes.implementations.audits.GetAudits
  **    .withRecordIdType(QFieldType.STRING)
  **    .defineAll(qInstance, backendName, enricher);
  ** </pre>
+ **
+ ** The application creates the tables (QQQ creates no schema), and with them
+ ** the two indexes that reading a record's history (GetAuditsForRecordProcess)
+ ** relies on - here by field name; the columns are the ones the application
+ ** gives those fields:
+ ** - audit (auditTableId, recordId, timestamp, id): the audits of one record,
+ **   already in the order of its history, so a page of them is read without
+ **   sorting them all;
+ ** - auditDetail (auditId): the details of an audit.
  *******************************************************************************/
 public class AuditsMetaDataProvider
 {

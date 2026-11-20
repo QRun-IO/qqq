@@ -215,6 +215,19 @@ exhausting memory.
 
 == Upgrade notes from 4.0
 
+* *Standard date columns: a required schema step.* Every table core declares has `createDate` and `modifyDate`.
+  The candidate after `4.1.0-RC.33` added them to the audit tables (`audit`, `auditDetail`), the jobs kernel's
+  `jobs_event`, `jobs_row_error`, `jobs_upload`, `jobs_log` and `jobs_worker`, the three health tables, the ESB
+  outbox and processed-message tables, `redirectState`, the output delivery tables, the query statistics tables
+  and the API log tables. Your application creates these tables, so *add the columns before you deploy that
+  candidate or a later one*: core reads and writes every field of a table, and a missing column fails every read
+  and write of it (for the audit tables, every audited record change). The statements, with a backfill of
+  existing rows, are in link:standard-dates/postgresql.sql[standard-dates/postgresql.sql] and
+  link:standard-dates/mysql.sql[standard-dates/mysql.sql]. The columns are nullable with a default, so the
+  previous candidate keeps working against the migrated database during a rolling deployment. If you gave one of
+  these tables your own field sections, list the two fields in one of them. Nothing checks for the columns at
+  startup; a missing one shows as the database's unknown-column error on the first statement that touches the
+  table.
 * *Next dashboard at `/`.* `QApplicationJavalinServer` serves `qqq-frontend-next` at `/` when its jar is on the
   classpath. The BOM manages that artifact; it is not added unless you depend on it. Apps that depend only on
   `qqq-frontend-material-dashboard` keep serving it unchanged. With both jars present, Next wins unless Material is

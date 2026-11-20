@@ -22,6 +22,7 @@
 package com.kingsrook.qqq.middleware.javalin.executors;
 
 
+import java.io.Serializable;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -280,7 +281,14 @@ public class JobsExecutor extends AbstractMiddlewareExecutor<JobsInput, JobsOutp
       List<JobLogLineV1> lines = new ArrayList<>();
       for(QRecord record : records)
       {
-         lines.add(convert(record.getValues(), JobLogLineV1.class));
+         ///////////////////////////////////////////////////////////////////////////////
+         // a log line of the poll has its own fields (its time is loggedAt): not the //
+         // row's standard dates                                                      //
+         ///////////////////////////////////////////////////////////////////////////////
+         Map<String, Serializable> line = new LinkedHashMap<>(record.getValues());
+         line.remove("createDate");
+         line.remove("modifyDate");
+         lines.add(convert(line, JobLogLineV1.class));
          after = Math.max(after, record.getValueLong("id"));
       }
       if(records.size() < input.getLogLimit() + 20 && job.getValueLong("logSeq") != null)

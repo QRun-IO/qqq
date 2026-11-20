@@ -37,6 +37,7 @@ CREATE TABLE redirect_state
 (
    id INTEGER AUTO_INCREMENT PRIMARY KEY,
    create_date TIMESTAMP DEFAULT now(),
+   modify_date TIMESTAMP DEFAULT now(),
    state VARCHAR(45) NOT NULL,
    redirect_uri TEXT
 );

@@ -117,21 +117,23 @@ CREATE INDEX esb_processed_message_processed_at_idx ON esb_processed_message (pr
 --rollback DROP TABLE esb_processed_message;
 
 --changeset qqq:esb-outbox-2
-ALTER TABLE esb_outbox ADD COLUMN modify_date TIMESTAMP DEFAULT (now() AT TIME ZONE 'UTC');
-UPDATE esb_outbox SET modify_date = COALESCE(sent_at, created_at);
+ALTER TABLE esb_outbox ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE esb_outbox ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE esb_outbox SET modify_date = COALESCE(modify_date, COALESCE(sent_at, created_at), (now() AT TIME ZONE 'UTC')) WHERE modify_date IS NULL;
 --rollback ALTER TABLE esb_outbox DROP COLUMN modify_date;
 
 --changeset qqq:esb-processed-message-2
-ALTER TABLE esb_processed_message ADD COLUMN create_date TIMESTAMP DEFAULT (now() AT TIME ZONE 'UTC');
-ALTER TABLE esb_processed_message ADD COLUMN modify_date TIMESTAMP DEFAULT (now() AT TIME ZONE 'UTC');
-UPDATE esb_processed_message SET create_date = processed_at, modify_date = processed_at;
+ALTER TABLE esb_processed_message ADD COLUMN IF NOT EXISTS create_date TIMESTAMP, ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE esb_processed_message ALTER COLUMN create_date SET DEFAULT (now() AT TIME ZONE 'UTC'), ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE esb_processed_message SET create_date = COALESCE(create_date, processed_at, (now() AT TIME ZONE 'UTC')), modify_date = COALESCE(modify_date, processed_at, (now() AT TIME ZONE 'UTC')) WHERE create_date IS NULL OR modify_date IS NULL;
 --rollback ALTER TABLE esb_processed_message DROP COLUMN create_date, DROP COLUMN modify_date;
 ----
 
 The `-2` changesets add the standard dates (`createDate`, `modifyDate`). Run them before deploying a release whose
-`EsbOutboxTable` and `EsbProcessedMessageTable` have the two fields: the relay and the triggers read and write every
-field, so a missing column fails them. The columns are nullable with a default, so the previous release keeps working
-against the same tables while a rolling deployment finishes, and PostgreSQL adds them without rewriting the table.
+`EsbOutboxTable` and `EsbProcessedMessageTable` have the two fields: the ESB runtime checks the tables an application
+enabled when it starts and refuses to start, naming the missing columns, without them. The columns are added nullable
+and then given a default, so the previous release keeps working against the same tables while a rolling deployment
+finishes, PostgreSQL does not rewrite the table, and the backfill touches only rows that have no value yet.
 The outbox's `createDate` field is the existing `created_at` column; it is not renamed.
 
 === Single broker or HA

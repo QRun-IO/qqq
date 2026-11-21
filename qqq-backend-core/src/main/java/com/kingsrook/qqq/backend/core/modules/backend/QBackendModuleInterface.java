@@ -258,6 +258,23 @@ public interface QBackendModuleInterface
 
 
    /*******************************************************************************
+    ** The columns the backend's database lacks for the given fields of a table,
+    ** each as the backend names it (table.column) - asked of the database itself,
+    ** outside of any session or request.  Used once, as an application starts, to
+    ** refuse a database that was not migrated (StandardDateColumnsCheck).
+    **
+    ** The default - for a backend with no columns to ask about - is an empty list.
+    ** A table that is not there at all, or cannot be read, has no missing columns
+    ** to report either.
+    *******************************************************************************/
+   default List<String> findMissingColumns(QBackendMetaData backend, QTableMetaData table, Collection<String> fieldNames) throws QException
+   {
+      return (List.of());
+   }
+
+
+
+   /*******************************************************************************
     ** Release resources owned by this application after all request/scheduler/runtime
     ** stops and service finalizers have been attempted. Failed stops may leave work
     ** running; this hook does not extend their deadlines. Called once per

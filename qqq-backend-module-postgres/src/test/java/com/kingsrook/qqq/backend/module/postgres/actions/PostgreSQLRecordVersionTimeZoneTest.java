@@ -213,6 +213,39 @@ class PostgreSQLRecordVersionTimeZoneTest extends BaseTest
 
 
    /*******************************************************************************
+    ** The instant an insert stamps has no more digits than a column keeps
+    ** (microseconds), so the modify date the insert returns is the version the row
+    ** has: an update that carries it back, with no read in between, is accepted.
+    *******************************************************************************/
+   @ParameterizedTest(name = "column {0}")
+   @CsvSource({ "TIMESTAMP WITH TIME ZONE", "TIMESTAMP" })
+   void testTheVersionAnInsertReturnsIsAcceptedByAnImmediateUpdate(String columnType) throws Exception
+   {
+      ///////////////////////////////////////////////////////////////////////////////
+      // on a UTC host: outside UTC a column with a time zone still stores the    //
+      // dates QQQ writes shifted by the zone's offset (see the changelog), so    //
+      // there the row does not hold the instant the insert returned              //
+      ///////////////////////////////////////////////////////////////////////////////
+      TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+      ConnectionManager.resetConnectionProviders();
+      defineTable(columnType);
+
+      for(int i = 0; i < 20; i++)
+      {
+         QRecord      inserted = new InsertAction().execute(new InsertInput(TABLE_NAME).withRecord(new QRecord().withValue("name", "new"))).getRecords().get(0);
+         Serializable id       = inserted.getValue("id");
+         Instant      returned = inserted.getValueInstant("modifyDate");
+         assertThat(returned.getNano() % 1000).as("the stamped instant has whole microseconds").isZero();
+         assertThat(read(id, null).getValueInstant("modifyDate")).as("the row holds the instant the insert returned").isEqualTo(returned);
+
+         assertThat(update(id, "edited", returned, null).getErrors()).as("an update with the version the insert returned").isEmpty();
+         assertThat(read(id, null).getValueString("name")).isEqualTo("edited");
+      }
+   }
+
+
+
+   /*******************************************************************************
     ** A table whose modify date (its record version) is a column of the given type.
     *******************************************************************************/
    private void defineTable(String columnType) throws Exception

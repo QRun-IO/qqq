@@ -48,6 +48,7 @@ import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociatedRecordUpd
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociationJoin;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.FilterValidationHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.QueryStatManager;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.TableWriteCapabilities;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.ValidateRecordSecurityLockHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.listeners.RecordChangeEvent;
 import com.kingsrook.qqq.backend.core.actions.tables.listeners.RecordChangeListenerHelper;
@@ -72,6 +73,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.collaboration.RecordReferen
 import com.kingsrook.qqq.backend.core.model.metadata.fields.AdornmentType;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.Association;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.Capability;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.querystats.QueryStat;
 import com.kingsrook.qqq.backend.core.model.statusmessages.BadInputStatusMessage;
@@ -101,7 +103,7 @@ public class DeleteAction
     *******************************************************************************/
    public DeleteOutput execute(DeleteInput deleteInput) throws QException
    {
-      return execute(deleteInput, new HashSet<>());
+      return execute(deleteInput, new HashSet<>(), true);
    }
 
 
@@ -111,20 +113,22 @@ public class DeleteAction
     *******************************************************************************/
    DeleteOutput executeForAssociation(DeleteInput input, QTableMetaData parentTable, QRecord parent) throws QException
    {
-      return execute(input, new HashSet<>(Set.of(new Target(parentTable.getName(), AssociatedRecordUpdate.primaryKey(parentTable, parent)))));
+      return execute(input, new HashSet<>(Set.of(new Target(parentTable.getName(), AssociatedRecordUpdate.primaryKey(parentTable, parent)))), false);
    }
 
 
 
    /*******************************************************************************
     ** Input selection belongs to the caller, even after a failed recursive delete.
+    ** The delete a caller asks for is held to the table's capability; the deletes
+    ** an action makes as part of another write are not.
     *******************************************************************************/
-   private DeleteOutput execute(DeleteInput deleteInput, Set<Target> ancestors) throws QException
+   private DeleteOutput execute(DeleteInput deleteInput, Set<Target> ancestors, boolean isCallersOwnWrite) throws QException
    {
       boolean preview = deleteInput.getDryRun();
       try
       {
-         return (executeWithPermissionChecks(deleteInput, ancestors));
+         return (executeWithPermissionChecks(deleteInput, ancestors, isCallersOwnWrite));
       }
       catch(QException | RuntimeException | LinkageError error)
       {
@@ -138,13 +142,17 @@ public class DeleteAction
    /*******************************************************************************
     ** Native permission checks and the complete required transaction scope.
     *******************************************************************************/
-   private DeleteOutput executeWithPermissionChecks(DeleteInput deleteInput, Set<Target> ancestors) throws QException
+   private DeleteOutput executeWithPermissionChecks(DeleteInput deleteInput, Set<Target> ancestors, boolean isCallersOwnWrite) throws QException
    {
       if(deleteInput.getTableName() != null && deleteInput.getTable() != null)
       {
          if(CorePermissionEnforcer.checkTablePermissions(deleteInput, TablePermissionSubType.DELETE))
          {
             CorePermissionEnforcer.checkAssociatedWrites(deleteInput);
+         }
+         if(isCallersOwnWrite)
+         {
+            TableWriteCapabilities.checkThrowing(deleteInput, Capability.TABLE_DELETE);
          }
          if(CorePermissionEnforcer.shouldEnforceFieldAccess(deleteInput) && deleteInput.getQueryFilter() != null)
          {
@@ -275,7 +283,7 @@ public class DeleteAction
       Optional<List<QRecord>> oldRecordList      = fetchOldRecords(deleteInput, deleteInterface);
       List<QRecord>           listenerOldRecords = fetchOldRecordsForListeners(deleteInput, oldRecordList);
 
-      List<QRecord>              customizerResult              = performValidations(deleteInput, oldRecordList, deleteInput.getDryRun());
+      List<QRecord>              customizerResult              = performValidationsOfThisWrite(deleteInput, oldRecordList, deleteInput.getDryRun());
       List<QRecord>              recordsWithValidationErrors   = new ArrayList<>();
       Map<Object, QRecord>       recordsWithValidationWarnings = new LinkedHashMap<>();
 
@@ -560,6 +568,17 @@ public class DeleteAction
     *******************************************************************************/
    public List<QRecord> performValidations(DeleteInput deleteInput, Optional<List<QRecord>> oldRecordList, boolean isPreview) throws QException
    {
+      TableWriteCapabilities.checkThrowing(deleteInput, Capability.TABLE_DELETE);
+      return (performValidationsOfThisWrite(deleteInput, oldRecordList, isPreview));
+   }
+
+
+
+   /*******************************************************************************
+    ** The validations of a delete whose capability check is its caller's.
+    *******************************************************************************/
+   private List<QRecord> performValidationsOfThisWrite(DeleteInput deleteInput, Optional<List<QRecord>> oldRecordList, boolean isPreview) throws QException
+   {
       if(oldRecordList.isEmpty())
       {
          return (null);
@@ -721,7 +740,7 @@ public class DeleteAction
                DeleteInput childInput = new DeleteInput(association.getAssociatedTableName()).withPrimaryKeys(childKeys)
                   .withInputSource(input.getInputSource()).withFlags(input.getFlags()).withTransaction(input.getTransaction())
                   .withOmitDmlAudit(input.getOmitDmlAudit()).withAuditContext(input.getAuditContext());
-               DeleteOutput childOutput = new DeleteAction().execute(childInput, ancestors);
+               DeleteOutput childOutput = new DeleteAction().execute(childInput, ancestors, false);
                if(CollectionUtils.nullSafeHasContents(childOutput.getRecordsWithErrors()) || childOutput.getDeletedRecordCount() != childKeys.size())
                {
                   result.addError(associationFailure(childOutput, association.getName()));

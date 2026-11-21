@@ -57,6 +57,8 @@ import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociationJoin;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.QueryStatManager;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.RecordVersionCheck;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.RestoreWriteHelper;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.ServerSetCreateDate;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.TableWriteCapabilities;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.UniqueKeyHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.UserSuppliedValueTypes;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.ValidateContingentPossibleValuesHelper;
@@ -91,6 +93,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.fields.FieldBehavior;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.joins.JoinOn;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.Association;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.Capability;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.querystats.QueryStat;
 import com.kingsrook.qqq.backend.core.model.statusmessages.BadInputStatusMessage;
@@ -144,7 +147,7 @@ public class UpdateAction
     *******************************************************************************/
    public UpdateOutput execute(UpdateInput updateInput) throws QException
    {
-      return execute(updateInput, false);
+      return execute(updateInput, false, true);
    }
 
 
@@ -154,10 +157,21 @@ public class UpdateAction
     *******************************************************************************/
    UpdateOutput execute(UpdateInput updateInput, boolean failOnRecordErrors) throws QException
    {
+      return execute(updateInput, failOnRecordErrors, false);
+   }
+
+
+
+   /*******************************************************************************
+    ** The write a caller asks for is held to the table's capability; the updates
+    ** an action makes as part of another write are not.
+    *******************************************************************************/
+   private UpdateOutput execute(UpdateInput updateInput, boolean failOnRecordErrors, boolean isCallersOwnWrite) throws QException
+   {
       boolean preview = updateInput.getDryRun();
       try
       {
-         return (executeWithPermissionChecks(updateInput, failOnRecordErrors));
+         return (executeWithPermissionChecks(updateInput, failOnRecordErrors, isCallersOwnWrite));
       }
       catch(QException | RuntimeException | LinkageError error)
       {
@@ -171,7 +185,7 @@ public class UpdateAction
    /*******************************************************************************
     ** Native permission checks and the complete required transaction scope.
     *******************************************************************************/
-   private UpdateOutput executeWithPermissionChecks(UpdateInput updateInput, boolean failOnRecordErrors) throws QException
+   private UpdateOutput executeWithPermissionChecks(UpdateInput updateInput, boolean failOnRecordErrors, boolean isCallersOwnWrite) throws QException
    {
       CorePermissionEnforcer.checkRestoreWriteFlag(updateInput, updateInput.getFlags());
 
@@ -179,6 +193,10 @@ public class UpdateAction
       if(StringUtils.hasContent(updateInput.getTableName()) && updateInput.getTable() != null)
       {
          CorePermissionEnforcer.checkTablePermissions(updateInput, TablePermissionSubType.EDIT);
+         if(isCallersOwnWrite)
+         {
+            TableWriteCapabilities.checkThrowing(updateInput, Capability.TABLE_UPDATE);
+         }
          enforce = CorePermissionEnforcer.shouldEnforceFieldAccess(updateInput);
          if(enforce)
          {
@@ -692,10 +710,13 @@ public class UpdateAction
 
 
    /*******************************************************************************
-    **
+    ** Validate records as an update would, for a caller that shows a person what
+    ** an update will do.  A person's update that the table does not take is
+    ** refused here as it is by execute.
     *******************************************************************************/
    public void performValidations(UpdateInput updateInput, Optional<List<QRecord>> oldRecordList, boolean isPreview) throws QException
    {
+      TableWriteCapabilities.checkThrowing(updateInput, Capability.TABLE_UPDATE);
       performValidations(updateInput, oldRecordList, isPreview, false, false);
    }
 
@@ -708,6 +729,7 @@ public class UpdateAction
     *******************************************************************************/
    public void performValidations(UpdateInput input, Optional<List<QRecord>> prior, boolean preview, boolean didAlreadyRunTableCustomizer) throws QException
    {
+      TableWriteCapabilities.checkThrowing(input, Capability.TABLE_UPDATE);
       performValidations(input, prior, preview, false, didAlreadyRunTableCustomizer);
    }
 
@@ -755,6 +777,7 @@ public class UpdateAction
    private void performValidationsOfTyped(UpdateInput updateInput, Optional<List<QRecord>> oldRecordList, boolean isPreview, boolean nativePrefetch, boolean skipTableCustomizer) throws QException
    {
       QTableMetaData table = updateInput.getTable();
+      ServerSetCreateDate.removeFromAPersonsUpdate(updateInput, table);
       if(skipsCustomizers(updateInput))
       {
          ScriptExecutionIsolation.guardCustomizerSkippedUpdate(updateInput, oldRecordList);

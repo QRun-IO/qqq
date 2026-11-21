@@ -24,26 +24,35 @@ package com.kingsrook.qqq.backend.module.rdbms.actions;
 import java.io.Serializable;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 import com.kingsrook.qqq.backend.core.actions.interfaces.UpdateInterface;
+import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.RecordVersionCheck;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.UpdateActionRecordSplitHelper;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.instrumentation.StatementOperation;
 import com.kingsrook.qqq.backend.core.instrumentation.StatementTimer;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterCriteria;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateOutput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.JsonPathStorage;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
+import com.kingsrook.qqq.backend.core.model.statusmessages.RecordVersionConflictError;
 import com.kingsrook.qqq.backend.core.utils.CollectionUtils;
 import com.kingsrook.qqq.backend.core.utils.ListingHash;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
+import com.kingsrook.qqq.backend.module.rdbms.model.metadata.RDBMSBackendMetaData;
 
 
 /*******************************************************************************
@@ -241,18 +250,64 @@ public class RDBMSUpdateAction extends AbstractRDBMSAction implements UpdateInte
          if(guarded)
          {
             Serializable version = expected.get(identity);
-            sql += " AND " + fieldExpression(null, versionField) + (version == null ? " IS NULL" : " = ?");
-            if(version != null)
+            Serializable stored = version == null ? null : scrubValue(table, versionField, versionField.getType(), version);
+            if(stored instanceof Instant instant)
             {
-               values.add(scrubValue(table, versionField, versionField.getType(), version));
+               ////////////////////////////////////////////////////////////////////////////////
+               // a DATE_TIME version is compared as the instant it is: a parameter bound    //
+               // the usual (zone-less) way is converted through the session's time zone     //
+               // when the column has one, and then no row matches the version just read     //
+               ////////////////////////////////////////////////////////////////////////////////
+               sql += " AND " + getActionStrategy().getInstantEqualsExpression(fieldExpression(null, versionField), instant, (RDBMSBackendMetaData) input.getBackend(), values);
+            }
+            else
+            {
+               sql += " AND " + fieldExpression(null, versionField) + (version == null ? " IS NULL" : " = ?");
+               if(version != null)
+               {
+                  values.add(stored);
+               }
             }
          }
          int count = getActionStrategy().executeUpdateForRowCount(connection, sql, values.toArray());
          if(guarded && count == 0)
          {
-            record.addError(new com.kingsrook.qqq.backend.core.model.statusmessages.RecordVersionConflictError(null, null, null, List.of()));
+            addVersionConflict(input, table, record);
          }
          incrementStatus(input, 1);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** The guarded update matched no row: the record gets a version conflict that
+    ** carries what the row holds now (its version, who changed it and when), as the
+    ** check made before the statement does.  The row is read after the refusal; if
+    ** it cannot be read (it is gone, or the read fails) the conflict carries nothing.
+    *******************************************************************************/
+   private void addVersionConflict(UpdateInput input, QTableMetaData table, QRecord record)
+   {
+      int errorsBefore = record.getErrors().size();
+      try
+      {
+         QueryInput queryInput = new QueryInput();
+         queryInput.setTransaction(input.getTransaction());
+         queryInput.setTableName(input.getTableName());
+         queryInput.setTableMetaData(table);
+         queryInput.setInputSource(input.getInputSource());
+         queryInput.setFilter(new QQueryFilter(new QFilterCriteria(table.getPrimaryKeyField(), QCriteriaOperator.EQUALS, record.getValue(table.getPrimaryKeyField()))));
+         List<QRecord> rows = new QueryAction().execute(queryInput).getRecords();
+         RecordVersionCheck.checkAtWrite(input, record, rows.isEmpty() ? null : rows.get(0));
+      }
+      catch(Exception e)
+      {
+         LOG.debug("Could not read the current version of a record after a version conflict", e);
+      }
+
+      if(record.getErrors().size() == errorsBefore)
+      {
+         record.addError(new RecordVersionConflictError(null, null, null, List.of()));
       }
    }
 

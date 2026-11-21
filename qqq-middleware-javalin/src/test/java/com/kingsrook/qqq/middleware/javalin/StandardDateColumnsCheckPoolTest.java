@@ -63,6 +63,10 @@ class StandardDateColumnsCheckPoolTest
    @Test
    void testOnePoolPerBackendAfterStartAndNoneAfterStop() throws Exception
    {
+      /////////////////////////////////////////////////////////////////////////////////
+      // starting a server sets process-wide state that other tests read: put it back //
+      /////////////////////////////////////////////////////////////////////////////////
+      boolean sessionCookieHttpOnly = QJavalinImplementation.getSessionCookieHttpOnly();
       try(Connection keepAlive = DriverManager.getConnection(URL, "sa", ""); Statement statement = keepAlive.createStatement())
       {
          statement.execute("CREATE TABLE `audit` (`id` BIGINT AUTO_INCREMENT PRIMARY KEY, `auditTableId` INT, `auditUserId` INT, `recordId` INT, `message` VARCHAR(250), `timestamp` TIMESTAMP, `createDate` TIMESTAMP, `modifyDate` TIMESTAMP)");
@@ -120,6 +124,7 @@ class StandardDateColumnsCheckPoolTest
       finally
       {
          ConnectionManager.resetConnectionProviders();
+         QJavalinImplementation.setSessionCookieHttpOnly(sessionCookieHttpOnly);
       }
    }
 }

@@ -58,6 +58,7 @@ import com.kingsrook.qqq.backend.core.actions.tables.helpers.QueryStatManager;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.RecordVersionCheck;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.RestoreWriteHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.UniqueKeyHelper;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.UserSuppliedValueTypes;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.ValidateContingentPossibleValuesHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.ValidateRecordSecurityLockHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.listeners.RecordChangeEvent;
@@ -229,6 +230,15 @@ public class UpdateAction
       table = TableMetaDataPersonalizerAction.execute(updateInput);
       updateInput.setTableMetaData(table);
       TransactionalRecordChangeScope.verifyTarget(updateInput);
+
+      //////////////////////////////////////////////////////////////////////////////////
+      // a record a person sent carries what the request carried (a key from a path  //
+      // is text). give its values the types of their fields before anything looks   //
+      // at them: the old-record fetch, the version check, the validations and the   //
+      // customizers all see the record as a java caller would have built it.        //
+      //////////////////////////////////////////////////////////////////////////////////
+      UserSuppliedValueTypes.apply(updateInput, table, updateInput.getRecords());
+      UserSuppliedValueTypes.applyToExpectedVersions(updateInput, table);
 
       //////////////////////////////////////////////////////
       // load the backend module and its update interface //
@@ -666,6 +676,12 @@ public class UpdateAction
    private void performValidations(UpdateInput updateInput, Optional<List<QRecord>> oldRecordList, boolean isPreview, boolean nativePrefetch, boolean skipTableCustomizer) throws QException
    {
       QTableMetaData table = updateInput.getTable();
+
+      ///////////////////////////////////////////////////////////////////////////////////
+      // for a caller that validates without executing (a preview): the same typing   //
+      // of a person's values that execute does first (a second pass changes nothing) //
+      ///////////////////////////////////////////////////////////////////////////////////
+      UserSuppliedValueTypes.apply(updateInput, table, updateInput.getRecords());
       if(skipsCustomizers(updateInput))
       {
          ScriptExecutionIsolation.guardCustomizerSkippedUpdate(updateInput, oldRecordList);

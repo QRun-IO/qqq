@@ -23,6 +23,7 @@ package com.kingsrook.qqq.backend.core.actions.values;
 
 import java.io.Serializable;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -86,7 +87,7 @@ public class ValueBehaviorApplier
       Instant outerApplicationInstant = APPLICATION_INSTANT.get();
       if(action == Action.INSERT || action == Action.UPDATE)
       {
-         APPLICATION_INSTANT.set(Instant.now());
+         APPLICATION_INSTANT.set(now());
       }
 
       try
@@ -117,7 +118,22 @@ public class ValueBehaviorApplier
    public static Instant getApplicationInstant()
    {
       Instant applicationInstant = APPLICATION_INSTANT.get();
-      return (applicationInstant == null ? Instant.now() : applicationInstant);
+      return (applicationInstant == null ? now() : applicationInstant);
+   }
+
+
+
+   /*******************************************************************************
+    ** The clock, to the microsecond.  A JVM's clock can be finer (nanoseconds),
+    ** but microseconds are the finest a PostgreSQL or MySQL date-time column keeps
+    ** and what an H2 one keeps by default, and a database rounds what it is given.
+    ** A date that had more digits than its column would not equal the value read
+    ** back - and a table's modify date is its record version, so the version an
+    ** insert returned would not be the row's version.
+    *******************************************************************************/
+   private static Instant now()
+   {
+      return (Instant.now().truncatedTo(ChronoUnit.MICROS));
    }
 
 

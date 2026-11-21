@@ -21,12 +21,20 @@
 package com.kingsrook.qqq.esb.runtime;
 
 
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.instances.QRuntimeServiceInterface;
+import com.kingsrook.qqq.backend.core.instances.StandardDateColumnsCheck;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.realtime.RealtimeBus;
 import com.kingsrook.qqq.esb.connection.EsbConnectionManager;
+import com.kingsrook.qqq.esb.outbox.EsbMessageDedupe;
+import com.kingsrook.qqq.esb.outbox.EsbOutbox;
 import com.kingsrook.qqq.esb.outbox.EsbOutboxRelay;
+import com.kingsrook.qqq.esb.outbox.EsbOutboxTable;
+import com.kingsrook.qqq.esb.outbox.EsbProcessedMessageTable;
 
 
 /*******************************************************************************
@@ -61,6 +69,22 @@ public class EsbRuntimeService implements QRuntimeServiceInterface
    public void start(QInstance qInstance) throws QException
    {
       instance = qInstance;
+
+      ///////////////////////////////////////////////////////////////////////////
+      // the outbox and processed-message tables an application enabled have   //
+      // their standard date columns, or the runtime does not start (a relay   //
+      // or a trigger that cannot write its table would fail on every message) //
+      ///////////////////////////////////////////////////////////////////////////
+      Map<String, List<String>> standardDateFields = new LinkedHashMap<>();
+      if(EsbOutbox.getEnabledConfig(qInstance) != null)
+      {
+         standardDateFields.put(EsbOutbox.getEnabledConfig(qInstance).getTableName(), List.of(EsbOutboxTable.FIELD_MODIFY_DATE));
+      }
+      if(EsbMessageDedupe.getEnabledConfig(qInstance) != null)
+      {
+         standardDateFields.put(EsbMessageDedupe.getEnabledConfig(qInstance).getTableName(), List.of(EsbProcessedMessageTable.FIELD_CREATE_DATE, EsbProcessedMessageTable.FIELD_MODIFY_DATE));
+      }
+      StandardDateColumnsCheck.verify(qInstance, standardDateFields);
 
       /////////////////////////////////////////////////////////////////////
       // the outbox relay runs on every node (claims make that safe), so  //

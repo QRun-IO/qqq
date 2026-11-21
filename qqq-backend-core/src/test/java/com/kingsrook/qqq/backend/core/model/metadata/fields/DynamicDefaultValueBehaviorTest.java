@@ -23,6 +23,7 @@ package com.kingsrook.qqq.backend.core.model.metadata.fields;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Set;
 import com.kingsrook.qqq.backend.core.BaseTest;
@@ -108,8 +109,30 @@ class DynamicDefaultValueBehaviorTest extends BaseTest
       assertEquals(createDate, record.getValue("createDate"));
       assertThat((Instant) record.getValue("modifyDate")).isAfter(createDate);
 
-      Instant before = Instant.now();
+      Instant before = Instant.now().truncatedTo(ChronoUnit.MICROS);
       assertThat(ValueBehaviorApplier.getApplicationInstant()).isAfterOrEqualTo(before);
+   }
+
+
+
+   /*******************************************************************************
+    ** The instant QQQ stamps is whole microseconds - what a date-time column
+    ** keeps - so the value an insert returns equals the value read back.
+    *******************************************************************************/
+   @Test
+   void testStampedInstantsAreWholeMicroseconds()
+   {
+      QInstance      qInstance = QContext.getQInstance();
+      QTableMetaData table     = qInstance.getTable(TestUtils.TABLE_NAME_PERSON_MEMORY);
+
+      for(int i = 0; i < 500; i++)
+      {
+         QRecord record = new QRecord().withValue("id", 1);
+         ValueBehaviorApplier.applyFieldBehaviors(ValueBehaviorApplier.Action.INSERT, qInstance, table, List.of(record), null);
+         assertEquals(0, ((Instant) record.getValue("createDate")).getNano() % 1000);
+         assertEquals(0, ((Instant) record.getValue("modifyDate")).getNano() % 1000);
+         assertEquals(0, ValueBehaviorApplier.getApplicationInstant().getNano() % 1000);
+      }
    }
 
 

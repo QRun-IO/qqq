@@ -412,6 +412,68 @@ public class RDBMSBackendModule implements QBackendModuleInterface
 
 
    /*******************************************************************************
+    ** Ask the database which of a table's columns are missing: a statement that
+    ** selects the column and returns no rows is refused when the column is not
+    ** there.  A table that cannot be selected from at all (it is not there, or the
+    ** application may not read it) reports nothing: that is not a missing column.
+    ** A backend whose connection depends on a variant cannot be asked without one.
+    *******************************************************************************/
+   @Override
+   public List<String> findMissingColumns(QBackendMetaData backend, QTableMetaData table, Collection<String> fieldNames) throws QException
+   {
+      List<String> rs = new ArrayList<>();
+      if(!(backend instanceof RDBMSBackendMetaData rdbmsBackend) || Boolean.TRUE.equals(backend.getUsesVariants()))
+      {
+         return (rs);
+      }
+
+      try(Connection connection = ConnectionManager.getConnection(rdbmsBackend))
+      {
+         String quote     = rdbmsBackend.getActionStrategy().getIdentifierQuoteString();
+         String tableName = AbstractRDBMSAction.getTableName(table);
+         if(!canSelect(connection, "1", quote + tableName + quote))
+         {
+            return (rs);
+         }
+
+         for(String fieldName : fieldNames)
+         {
+            String column = AbstractRDBMSAction.getColumnName(table.getField(fieldName));
+            if(!canSelect(connection, quote + column + quote, quote + tableName + quote))
+            {
+               rs.add(tableName + "." + column);
+            }
+         }
+      }
+      catch(SQLException e)
+      {
+         throw new QException("Error checking the columns of table " + table.getName() + ": " + e.getMessage(), e);
+      }
+
+      return (rs);
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether the database accepts a statement that selects the expression from
+    ** the table (it returns no rows).
+    *******************************************************************************/
+   private static boolean canSelect(Connection connection, String expression, String table)
+   {
+      try(Statement statement = connection.createStatement(); ResultSet ignored = statement.executeQuery("SELECT " + expression + " FROM " + table + " WHERE 1 = 0"))
+      {
+         return (true);
+      }
+      catch(SQLException e)
+      {
+         return (false);
+      }
+   }
+
+
+
+   /*******************************************************************************
     ** Advance each table's key sequence past its largest key, per vendor:
     ** - postgres: setval on the column's serial/identity sequence.
     ** - h2: ALTER TABLE ... RESTART WITH max+1 on an identity column.

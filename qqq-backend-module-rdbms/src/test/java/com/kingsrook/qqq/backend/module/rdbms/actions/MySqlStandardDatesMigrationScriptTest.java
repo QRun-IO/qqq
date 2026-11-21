@@ -32,6 +32,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
+import com.kingsrook.qqq.backend.module.rdbms.RDBMSBackendModule;
+import com.kingsrook.qqq.backend.module.rdbms.jdbc.ConnectionManager;
+import com.kingsrook.qqq.backend.module.rdbms.model.metadata.RDBMSBackendMetaData;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -108,6 +114,23 @@ class MySqlStandardDatesMigrationScriptTest
             migrate.execute(sql);
          }
 
+         /////////////////////////////////////////////////////////////////////////////////
+         // the columns keep microseconds, as the dates QQQ stamps have: a whole-second //
+         // column would round, and the value an insert returns would not be the row's  //
+         /////////////////////////////////////////////////////////////////////////////////
+         assertThat(scalar(apply, "SELECT MIN(DATETIME_PRECISION) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'audit' AND COLUMN_NAME IN ('create_date', 'modify_date')")).isEqualTo(6);
+         apply.execute("INSERT INTO audit (audit_table_id, record_id, message, `timestamp`, create_date, modify_date) VALUES (1, 'microseconds', 'm', '2026-01-01 00:03:00', '2026-01-01 00:03:00.123456', '2026-01-01 00:03:00.123456')");
+         assertThat(scalar(apply, "SELECT COUNT(*) FROM audit WHERE record_id = 'microseconds' AND modify_date = '2026-01-01 00:03:00.123456' AND MICROSECOND(create_date) = 123456")).isEqualTo(1);
+
+         //////////////////////////////////////////////////////////////////////////////////
+         // after each backfill the script prints what is left of the table and where   //
+         // the next range starts, so a table larger than one range cannot pass for done //
+         //////////////////////////////////////////////////////////////////////////////////
+         String auditRemaining = script.stream().filter(sql -> sql.startsWith("SELECT 'audit' AS table_checked")).findFirst().orElseThrow();
+         assertThat(script.indexOf(auditRemaining)).isEqualTo(script.indexOf(auditUpdate) + 1);
+         assertThat(scalar(apply, "SELECT rows_still_without_dates FROM (" + auditRemaining + ") remaining")).isEqualTo(2);
+         assertThat(scalar(apply, "SELECT next_range_starts_at FROM (" + auditRemaining + ") remaining")).isEqualTo(1);
+
          ///////////////////////////////////////////////////////////////////////////////
          // without the script's isolation statement: while the backfill is open, an //
          // audit insert waits for it and is refused                                 //
@@ -130,6 +153,7 @@ class MySqlStandardDatesMigrationScriptTest
 
          assertThat(scalar(apply, "SELECT COUNT(*) FROM audit WHERE record_id IN ('1', '2') AND create_date = `timestamp` AND modify_date = `timestamp`")).isEqualTo(2);
          assertThat(scalar(apply, "SELECT COUNT(*) FROM audit WHERE record_id = 'previous-release' AND create_date IS NOT NULL AND modify_date IS NOT NULL")).isEqualTo(1);
+         assertThat(scalar(apply, "SELECT rows_still_without_dates FROM (" + auditRemaining + ") remaining")).isZero();
 
          ////////////////////////////////////////////////////////////////////////////
          // the backfill can be repeated: it touches only rows that have no value //
@@ -138,6 +162,43 @@ class MySqlStandardDatesMigrationScriptTest
          migrate.execute(auditUpdate);
          migration.commit();
          assertThat(scalar(apply, "SELECT COUNT(*) FROM audit WHERE record_id = '1' AND create_date = '2026-05-05 05:05:05'")).isEqualTo(1);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** The startup check on MySQL: a column that is not there is reported (MySQL's
+    ** SQLState for an unknown column), and nothing is once the script's audit
+    ** block has run.
+    *******************************************************************************/
+   @Test
+   void testStartupCheckNamesTheMissingColumnsOnMySql() throws Exception
+   {
+      List<String> script = statements(Files.readString(Path.of("..", "docs", "migration", "standard-dates", "mysql.sql")));
+      RDBMSBackendMetaData backend = new RDBMSBackendMetaData().withName("mysql").withVendor(RDBMSBackendMetaData.VENDOR_MYSQL).withUsername(mysql.getUsername()).withPassword(mysql.getPassword());
+      backend.setJdbcUrl(mysql.getJdbcUrl().replaceAll("/[^/?]+(\\?.*)?$", "/standard_dates_check") + "?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&useSSL=false&allowPublicKeyRetrieval=true");
+      QTableMetaData audit = new QTableMetaData().withName("audit").withBackendName("mysql").withPrimaryKeyField("id")
+         .withField(new QFieldMetaData("id", QFieldType.LONG))
+         .withField(new QFieldMetaData("createDate", QFieldType.DATE_TIME).withBackendName("create_date"))
+         .withField(new QFieldMetaData("modifyDate", QFieldType.DATE_TIME).withBackendName("modify_date"));
+
+      try(Connection connection = connect(); Statement statement = connection.createStatement())
+      {
+         statement.execute("CREATE DATABASE standard_dates_check");
+         statement.execute("CREATE TABLE standard_dates_check.audit (id BIGINT AUTO_INCREMENT PRIMARY KEY, message VARCHAR(250), `timestamp` TIMESTAMP NULL)");
+         assertThat(new RDBMSBackendModule().findMissingColumns(backend, audit, List.of("createDate", "modifyDate"))).containsExactly("audit.create_date", "audit.modify_date");
+
+         statement.execute("USE standard_dates_check");
+         for(String sql : script.stream().filter(sql -> sql.startsWith("ALTER TABLE audit ")).toList())
+         {
+            statement.execute(sql);
+         }
+         assertThat(new RDBMSBackendModule().findMissingColumns(backend, audit, List.of("createDate", "modifyDate"))).isEmpty();
+      }
+      finally
+      {
+         ConnectionManager.closeConnectionProviders();
       }
    }
 

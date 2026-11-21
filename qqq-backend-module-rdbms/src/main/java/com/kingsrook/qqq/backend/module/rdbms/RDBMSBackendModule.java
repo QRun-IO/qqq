@@ -87,6 +87,17 @@ public class RDBMSBackendModule implements QBackendModuleInterface
 {
    private static final QLogger LOG = QLogger.getLogger(RDBMSBackendModule.class);
 
+   ///////////////////////////////////////////////////////////////////////////////////
+   // how long one statement of findMissingColumns may take, and the SQLStates    //
+   // that mean "there is no such column" (42703 on PostgreSQL, 42S22 on MySQL    //
+   // and H2) and "there is no such table" (42P01 on PostgreSQL, 42S02 on MySQL   //
+   // and H2)                                                                      //
+   ///////////////////////////////////////////////////////////////////////////////////
+   static final int COLUMN_PROBE_TIMEOUT_SECONDS = 5;
+
+   private static final Set<String> UNDEFINED_COLUMN_SQL_STATES = Set.of("42703", "42S22");
+   private static final Set<String> UNDEFINED_TABLE_SQL_STATES  = Set.of("42P01", "42S02");
+
    public static final String NAME = "rdbms";
 
    static
@@ -413,9 +424,16 @@ public class RDBMSBackendModule implements QBackendModuleInterface
 
    /*******************************************************************************
     ** Ask the database which of a table's columns are missing: a statement that
-    ** selects the column and returns no rows is refused when the column is not
-    ** there.  A table that cannot be selected from at all (it is not there, or the
-    ** application may not read it) reports nothing: that is not a missing column.
+    ** selects the column and returns no rows is refused, with the SQLState for an
+    ** undefined column, when the column is not there.  Nothing else is read as
+    ** "missing":
+    ** - a table that is not there at all (the SQLState for an undefined table) has
+    **   no missing columns;
+    ** - any other refusal (the account may not read the table or the column, the
+    **   table is locked, the statement timed out) is logged once, with the table's
+    **   name and the SQLState, as "could not check", and reports nothing;
+    ** - a database that cannot be reached is an exception.
+    ** Each statement gives up after COLUMN_PROBE_TIMEOUT_SECONDS (not configurable).
     ** A backend whose connection depends on a variant cannot be asked without one.
     *******************************************************************************/
    @Override
@@ -427,27 +445,53 @@ public class RDBMSBackendModule implements QBackendModuleInterface
          return (rs);
       }
 
-      try(Connection connection = ConnectionManager.getConnection(rdbmsBackend))
+      Connection connection;
+      try
+      {
+         connection = ConnectionManager.getConnection(rdbmsBackend);
+      }
+      catch(SQLException e)
+      {
+         throw new QException("Could not connect to the database of backend " + backend.getName() + " to check its columns: " + e.getMessage(), e);
+      }
+
+      try(connection)
       {
          String quote     = rdbmsBackend.getActionStrategy().getIdentifierQuoteString();
          String tableName = AbstractRDBMSAction.getTableName(table);
-         if(!canSelect(connection, "1", quote + tableName + quote))
+         String sqlState  = probe(connection, "1", quote + tableName + quote);
+         if(sqlState != null)
          {
+            if(!UNDEFINED_TABLE_SQL_STATES.contains(sqlState))
+            {
+               LOG.warn("Could not check a table for its standard date columns as the application started: the database refused to read it.", logPair("tableName", tableName), logPair("sqlState", sqlState));
+            }
             return (rs);
          }
 
          for(String fieldName : fieldNames)
          {
             String column = AbstractRDBMSAction.getColumnName(table.getField(fieldName));
-            if(!canSelect(connection, quote + column + quote, quote + tableName + quote))
+            sqlState = probe(connection, quote + column + quote, quote + tableName + quote);
+            if(sqlState == null)
+            {
+               continue;
+            }
+
+            if(UNDEFINED_COLUMN_SQL_STATES.contains(sqlState))
             {
                rs.add(tableName + "." + column);
+            }
+            else
+            {
+               LOG.warn("Could not check a table for its standard date columns as the application started: the database refused to read a column.", logPair("tableName", tableName), logPair("columnName", column), logPair("sqlState", sqlState));
+               return (rs);
             }
          }
       }
       catch(SQLException e)
       {
-         throw new QException("Error checking the columns of table " + table.getName() + ": " + e.getMessage(), e);
+         LOG.warn("Error closing the connection used to check a table's columns", e, logPair("tableName", table.getName()));
       }
 
       return (rs);
@@ -456,18 +500,23 @@ public class RDBMSBackendModule implements QBackendModuleInterface
 
 
    /*******************************************************************************
-    ** Whether the database accepts a statement that selects the expression from
-    ** the table (it returns no rows).
+    ** Ask the database to select the expression from the table (no rows come
+    ** back).  Null when it accepted; otherwise the SQLState of its refusal ("" when
+    ** the driver gave none).
     *******************************************************************************/
-   private static boolean canSelect(Connection connection, String expression, String table)
+   private static String probe(Connection connection, String expression, String table)
    {
-      try(Statement statement = connection.createStatement(); ResultSet ignored = statement.executeQuery("SELECT " + expression + " FROM " + table + " WHERE 1 = 0"))
+      try(Statement statement = connection.createStatement())
       {
-         return (true);
+         statement.setQueryTimeout(COLUMN_PROBE_TIMEOUT_SECONDS);
+         try(ResultSet ignored = statement.executeQuery("SELECT " + expression + " FROM " + table + " WHERE 1 = 0"))
+         {
+            return (null);
+         }
       }
       catch(SQLException e)
       {
-         return (false);
+         return (e.getSQLState() == null ? "" : e.getSQLState());
       }
    }
 

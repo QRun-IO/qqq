@@ -233,6 +233,13 @@ exhausting memory.
    caller's own write is not stored although it reported success and the commit returned normally. Job status
    transitions roll back, job events and logs are dropped, workers cannot register, health results, API logs and
    query statistics stop, and OAuth2 sign-in fails where a redirect-state table is used.
+** *What the check does not cover.* It never refuses to start for these, and says so in the log where it can: a
+   table on a backend that is not a database; a backend that uses variants (never checked: there is no variant to
+   connect with when the application starts); a table the database does not have; a table or column the
+   application's account cannot read, or a table locked by another session (logged at `WARN` as not checked, with
+   the table's name and the SQLState); a database that cannot be reached when the application starts (logged once
+   per backend at `WARN` that the check was skipped). For any of these, run the scripts before you rely on the
+   absence of a refusal.
 ** *Write-once audit tables.* If your application refuses `UPDATE` on `audit` and `audit_detail`, it cannot run
    their two backfills: add the two columns with the default in the `ADD COLUMN` and omit those `UPDATE`s, as the
    scripts describe, and commit the audit tables as their own step.

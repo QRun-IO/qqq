@@ -22,9 +22,13 @@ package com.kingsrook.qqq.backend.core.instances;
 
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import com.kingsrook.qqq.backend.core.context.CapturedContext;
+import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.metadata.QBackendMetaData;
@@ -49,9 +53,11 @@ import static com.kingsrook.qqq.backend.core.logging.LogUtils.logPair;
  **
  ** Only a table the instance has is checked, and only on a backend that has
  ** columns to ask about (QBackendModuleInterface.findMissingColumns): a table
- ** on a memory or an API backend is not looked at.  A database that cannot be
- ** asked when the application starts (it is unreachable, or the table is not
- ** there at all) is not a finding of this check.
+ ** on a memory or an API backend is not looked at, and neither is one on a
+ ** backend that needs a variant to connect.  A database that cannot be reached
+ ** when the application starts, a table that is not there at all, and a table
+ ** the backend could not check (its account may not read it, it is locked) are
+ ** not findings of this check: each is logged, none is a refusal.
  *******************************************************************************/
 public final class StandardDateColumnsCheck
 {
@@ -105,6 +111,51 @@ public final class StandardDateColumnsCheck
 
 
    /*******************************************************************************
+    ** Ask each table's backend which of its columns are missing.  A backend whose
+    ** database cannot be reached is asked once: its other tables are skipped (each
+    ** would wait out the same connection timeout while nothing listens), and one
+    ** line says that the check did not happen for it.
+    *******************************************************************************/
+   private static List<String> findMissingColumns(QInstance instance, Map<String, List<String>> fieldNamesByTableName)
+   {
+      List<String> missingColumns     = new ArrayList<>();
+      Set<String>  backendsNotReached = new HashSet<>();
+      for(Map.Entry<String, List<String>> entry : fieldNamesByTableName.entrySet())
+      {
+         QTableMetaData table = instance.getTable(entry.getKey());
+         if(table == null || table.getFields() == null)
+         {
+            continue;
+         }
+
+         QBackendMetaData backend    = instance.getBackend(table.getBackendName());
+         List<String>     fieldNames = entry.getValue().stream().filter(table.getFields()::containsKey).toList();
+         if(backend == null || fieldNames.isEmpty() || backendsNotReached.contains(backend.getName()))
+         {
+            continue;
+         }
+
+         try
+         {
+            missingColumns.addAll(new QBackendModuleDispatcher().getQBackendModule(backend).findMissingColumns(backend, table, fieldNames));
+         }
+         catch(Exception e)
+         {
+            /////////////////////////////////////////////////////////////////////////////
+            // an unreachable database is another failure, with its own signals: it   //
+            // is not a finding that a column is missing, so it is not a refusal      //
+            /////////////////////////////////////////////////////////////////////////////
+            backendsNotReached.add(backend.getName());
+            LOG.warn("The standard date column check was SKIPPED for a backend: its database could not be reached as the application started. "
+               + "If that database has not been migrated (" + MIGRATION_SCRIPTS + "), audits will be lost silently and other writes of QQQ's own tables will fail.", e, logPair("backendName", backend.getName()));
+         }
+      }
+      return (missingColumns);
+   }
+
+
+
+   /*******************************************************************************
     ** Refuse (by throwing) when a table of the instance that gained a standard
     ** date field has no column for it.  Called once as the application starts.
     *******************************************************************************/
@@ -121,35 +172,13 @@ public final class StandardDateColumnsCheck
     *******************************************************************************/
    public static void verify(QInstance instance, Map<String, List<String>> fieldNamesByTableName) throws QException
    {
+      /////////////////////////////////////////////////////////////////////////////////
+      // in the instance's own context: a backend keeps its connections per instance, //
+      // so asked from a thread with no instance it would open (and leave open) a     //
+      // second pool beside the one the application then uses                         //
+      /////////////////////////////////////////////////////////////////////////////////
       List<String> missingColumns = new ArrayList<>();
-      for(Map.Entry<String, List<String>> entry : fieldNamesByTableName.entrySet())
-      {
-         QTableMetaData table = instance.getTable(entry.getKey());
-         if(table == null || table.getFields() == null)
-         {
-            continue;
-         }
-
-         QBackendMetaData backend    = instance.getBackend(table.getBackendName());
-         List<String>     fieldNames = entry.getValue().stream().filter(table.getFields()::containsKey).toList();
-         if(backend == null || fieldNames.isEmpty())
-         {
-            continue;
-         }
-
-         try
-         {
-            missingColumns.addAll(new QBackendModuleDispatcher().getQBackendModule(backend).findMissingColumns(backend, table, fieldNames));
-         }
-         catch(Exception e)
-         {
-            ///////////////////////////////////////////////////////////////////////////////
-            // the database could not be asked: that is another failure, with its own   //
-            // signals - it is not a finding that a column is missing                   //
-            ///////////////////////////////////////////////////////////////////////////////
-            LOG.warn("Could not check a table for its standard date columns as the application starts", e, logPair("tableName", table.getName()));
-         }
-      }
+      QContext.withTemporaryContext(new CapturedContext(instance, null), () -> missingColumns.addAll(findMissingColumns(instance, fieldNamesByTableName)));
 
       if(!missingColumns.isEmpty())
       {

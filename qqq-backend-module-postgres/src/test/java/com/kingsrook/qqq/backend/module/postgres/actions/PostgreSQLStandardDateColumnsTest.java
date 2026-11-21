@@ -27,11 +27,17 @@ import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.instances.StandardDateColumnsCheck;
 import com.kingsrook.qqq.backend.core.jobs.DurableJobsMetaDataProvider;
+import com.kingsrook.qqq.backend.core.logging.CollectedLogMessage;
+import com.kingsrook.qqq.backend.core.logging.QCollectingLogger;
+import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.audits.AuditsMetaDataProvider;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
+import com.kingsrook.qqq.backend.core.modules.backend.QBackendModuleDispatcher;
 import com.kingsrook.qqq.backend.module.postgres.BaseTest;
 import com.kingsrook.qqq.backend.module.postgres.TestUtils;
+import com.kingsrook.qqq.backend.module.postgres.model.metadata.PostgreSQLBackendMetaData;
+import com.kingsrook.qqq.backend.module.rdbms.RDBMSBackendModule;
 import com.kingsrook.qqq.backend.module.rdbms.jdbc.ConnectionManager;
 import com.kingsrook.qqq.backend.module.rdbms.jdbc.QueryManager;
 import com.kingsrook.qqq.backend.module.rdbms.model.metadata.RDBMSTableBackendDetails;
@@ -96,6 +102,104 @@ class PostgreSQLStandardDateColumnsTest extends BaseTest
       assertThatThrownBy(() -> StandardDateColumnsCheck.verify(instance))
          .hasMessageContaining("audit_detail.modify_date")
          .satisfies(e -> assertThat(e.getMessage()).doesNotContain("audit_detail.create_date", "audit.create_date", "audit.modify_date"));
+   }
+
+
+
+   /*******************************************************************************
+    ** Only "there is no such column" is read as missing.  An account that may not
+    ** read a table that was not migrated is not told "migrated": the table is
+    ** logged, by name and SQLState, as not checked - and that is not a refusal.
+    *******************************************************************************/
+   @Test
+   void testATableTheAccountMayNotReadIsLoggedAsNotCheckedAndIsNotARefusal() throws Exception
+   {
+      QInstance instance = defineAuditTables(false);
+      execute("DROP ROLE IF EXISTS standard_dates_no_select");
+      execute("CREATE ROLE standard_dates_no_select LOGIN PASSWORD 'standard_dates'");
+
+      List<CollectedLogMessage> logged = findMissingColumnsAs("standard_dates_no_select", instance, List.of());
+      assertThat(logged).hasSize(1);
+      assertThat(logged.get(0).getMessage()).contains("Could not check", "audit", "42501");
+   }
+
+
+
+   /*******************************************************************************
+    ** An account with SELECT on only the columns the table had before, on a table
+    ** that WAS migrated: the refusal to read the new column is not "undefined
+    ** column", so the table is not reported as lacking it.
+    *******************************************************************************/
+   @Test
+   void testAColumnTheAccountMayNotReadIsNotReportedAsMissing() throws Exception
+   {
+      QInstance instance = defineAuditTables(true);
+      execute("DROP ROLE IF EXISTS standard_dates_old_columns");
+      execute("CREATE ROLE standard_dates_old_columns LOGIN PASSWORD 'standard_dates'");
+      execute("GRANT SELECT (id, message) ON audit TO standard_dates_old_columns");
+
+      List<CollectedLogMessage> logged = findMissingColumnsAs("standard_dates_old_columns", instance, List.of());
+      assertThat(logged).hasSize(1);
+      assertThat(logged.get(0).getMessage()).contains("Could not check", "audit", "create_date", "42501");
+   }
+
+
+
+   /*******************************************************************************
+    ** A table another session holds locked: the question gives up after its
+    ** timeout and the table is logged as not checked, instead of the application
+    ** waiting, with nothing listening, for the lock.
+    *******************************************************************************/
+   @Test
+   void testALockedTableIsLoggedAsNotCheckedAfterTheTimeout() throws Exception
+   {
+      QInstance instance = defineAuditTables(false);
+      try(Connection locker = new ConnectionManager().getConnection(TestUtils.defineBackend()))
+      {
+         locker.setAutoCommit(false);
+         QueryManager.executeUpdate(locker, "LOCK TABLE audit IN ACCESS EXCLUSIVE MODE");
+
+         long                      start  = System.currentTimeMillis();
+         List<CollectedLogMessage> logged = findMissingColumnsAs(null, instance, List.of());
+         assertThat(System.currentTimeMillis() - start).isBetween(4_000L, 20_000L);
+         assertThat(logged).hasSize(1);
+         assertThat(logged.get(0).getMessage()).contains("Could not check", "audit", "57014");
+         locker.rollback();
+      }
+
+      ////////////////////////////////////////////////////////////////////////////
+      // once it can be asked, the same table is reported for what it lacks    //
+      ////////////////////////////////////////////////////////////////////////////
+      assertThat(findMissingColumnsAs(null, instance, List.of("audit.create_date", "audit.modify_date"))).isEmpty();
+   }
+
+
+
+   /*******************************************************************************
+    ** Ask the database about the audit table's two new columns, as the given role
+    ** (null: the test's own), and return what the backend module logged.
+    *******************************************************************************/
+   private List<CollectedLogMessage> findMissingColumnsAs(String role, QInstance instance, List<String> expectedMissingColumns) throws Exception
+   {
+      PostgreSQLBackendMetaData backend = TestUtils.defineBackend();
+      if(role != null)
+      {
+         backend.setName(role);
+         backend.setUsername(role);
+         backend.setPassword("standard_dates");
+      }
+
+      QCollectingLogger collectingLogger = QLogger.activateCollectingLoggerForClass(RDBMSBackendModule.class);
+      try
+      {
+         List<String> missing = new QBackendModuleDispatcher().getQBackendModule(backend).findMissingColumns(backend, instance.getTable(AuditsMetaDataProvider.TABLE_NAME_AUDIT), List.of("createDate", "modifyDate"));
+         assertThat(missing).isEqualTo(expectedMissingColumns);
+         return (List.copyOf(collectingLogger.getCollectedMessages()));
+      }
+      finally
+      {
+         QLogger.deactivateCollectingLoggerForClass(RDBMSBackendModule.class);
+      }
    }
 
 

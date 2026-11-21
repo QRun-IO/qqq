@@ -27,12 +27,19 @@ import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.instances.StandardDateColumnsCheck;
 import com.kingsrook.qqq.backend.core.jobs.DurableJobsMetaDataProvider;
+import com.kingsrook.qqq.backend.core.logging.QCollectingLogger;
+import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.audits.AuditsMetaDataProvider;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
+import com.kingsrook.qqq.backend.core.model.metadata.authentication.AuthScope;
+import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.module.rdbms.TestUtils;
+import com.kingsrook.qqq.backend.module.rdbms.jdbc.C3P0PooledConnectionProvider;
 import com.kingsrook.qqq.backend.module.rdbms.jdbc.ConnectionManager;
 import com.kingsrook.qqq.backend.module.rdbms.jdbc.QueryManager;
+import com.kingsrook.qqq.backend.module.rdbms.model.metadata.ConnectionPoolSettings;
+import com.kingsrook.qqq.backend.module.rdbms.model.metadata.RDBMSBackendMetaData;
 import com.kingsrook.qqq.backend.module.rdbms.model.metadata.RDBMSTableBackendDetails;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -107,6 +114,45 @@ class StandardDateColumnsTest extends RDBMSActionTest
       assertThatThrownBy(() -> StandardDateColumnsCheck.verify(instance))
          .hasMessageContaining("audit_detail.modify_date")
          .satisfies(e -> assertThat(e.getMessage()).doesNotContain("audit_detail.create_date", "audit.create_date", "audit.modify_date"));
+   }
+
+
+
+   /*******************************************************************************
+    ** A database that cannot be reached: the check waits for it once, not once per
+    ** table (seven of this instance's tables are on that backend, and each attempt
+    ** waits out the pool's checkout timeout while nothing listens), says once that
+    ** it was skipped, and does not refuse.
+    *******************************************************************************/
+   @Test
+   void testAnUnreachableDatabaseIsAskedOnceAndIsNotARefusal() throws Exception
+   {
+      int       checkoutTimeoutSeconds = 2;
+      QInstance instance               = new QInstance();
+      RDBMSBackendMetaData unreachable = new RDBMSBackendMetaData().withName("unreachable").withVendor(RDBMSBackendMetaData.VENDOR_H2)
+         .withUsername("sa").withPassword("").withConnectionPoolSettings(new ConnectionPoolSettings().withCheckoutTimeoutSeconds(checkoutTimeoutSeconds));
+      unreachable.setJdbcUrl("jdbc:h2:tcp://127.0.0.1:1/~/standard-dates-unreachable");
+      unreachable.setConnectionProvider(new QCodeReference(C3P0PooledConnectionProvider.class));
+      instance.addBackend(unreachable);
+      instance.registerAuthenticationProvider(AuthScope.instanceDefault(), TestUtils.defineAuthentication());
+      new AuditsMetaDataProvider().defineAll(instance, "unreachable", null);
+      new DurableJobsMetaDataProvider().defineAll(instance, "unreachable", null);
+
+      QCollectingLogger collectingLogger = QLogger.activateCollectingLoggerForClass(StandardDateColumnsCheck.class);
+      try
+      {
+         long start = System.currentTimeMillis();
+         assertThatCode(() -> StandardDateColumnsCheck.verify(instance)).doesNotThrowAnyException();
+         assertThat(System.currentTimeMillis() - start).as("one checkout timeout, not one per table").isLessThan(3 * checkoutTimeoutSeconds * 1000L);
+
+         assertThat(collectingLogger.getCollectedMessages()).hasSize(1);
+         assertThat(collectingLogger.getCollectedMessages().get(0).getMessage()).contains("SKIPPED", "could not be reached", "unreachable");
+      }
+      finally
+      {
+         QLogger.deactivateCollectingLoggerForClass(StandardDateColumnsCheck.class);
+         ConnectionManager.closeConnectionProviders(instance);
+      }
    }
 
 

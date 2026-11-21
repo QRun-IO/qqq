@@ -23,15 +23,20 @@ package com.kingsrook.qqq.backend.core.actions.tables.helpers;
 
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import com.kingsrook.qqq.backend.core.context.QContext;
+import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
+import com.kingsrook.qqq.backend.core.exceptions.QValueException;
 import com.kingsrook.qqq.backend.core.model.actions.AbstractTableActionInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
 import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput;
@@ -41,6 +46,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.Association;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.statusmessages.BadInputStatusMessage;
+import com.kingsrook.qqq.backend.core.model.statusmessages.QErrorMessage;
 import com.kingsrook.qqq.backend.core.utils.CollectionUtils;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import com.kingsrook.qqq.backend.core.utils.ValueUtils;
@@ -61,16 +67,30 @@ import com.kingsrook.qqq.backend.core.utils.ValueUtils;
  ** write made in Java and missed it for the same write made over HTTP.
  **
  ** So the insert and update actions call this first, for every write whose
- ** input source is {@link QInputSource#USER} (every route that takes a write
- ** from a person sets it): the primary key first, then every other value that
- ** is text, a number or a boolean, and the same for the associated records
- ** the record carries. After it, such a record is as a Java caller would have
- ** built it, however it arrived.
+ ** input source is {@link QInputSource#USER}: the primary key first, then
+ ** every other value that is text, a number or a boolean, and the same for the
+ ** associated records the record carries. After it, such a record is as a
+ ** Java caller would have built it, however it arrived.
+ **
+ ** The rules, by type of field:
+ **
+ ** - blank text is no value (null) for every type that is not text;
+ ** - a whole number, a decimal, a date, a time and a date-time are read as
+ **   {@link ValueUtils} reads them; a JSON number with a fraction becomes the
+ **   decimal that was written, and a date-time keeps microseconds, which is
+ **   what a database keeps;
+ ** - a boolean is true for {@code true}, {@code yes}, {@code y} and 1, false
+ **   for {@code false}, {@code no}, {@code n} and 0, in text of any case or as
+ **   a number; nothing else is a boolean.
  **
  ** A value that cannot be given the type of its field (text in a number
- ** field) is not passed on: it is taken out of the record, and the record
- ** gets a {@link BadInputStatusMessage} that names the field and does not
- ** repeat the value. A record with an error is not stored.
+ ** field) refuses its record: the record gets a {@link BadInputStatusMessage}
+ ** that names the field and does not repeat the value, and {@link #apply}
+ ** returns it. The actions hold a refused record out of everything that
+ ** follows - validations, customizers, the backend - and put it back among the
+ ** records they return, so the refusal does not depend on a customizer
+ ** keeping the record's errors or on the backend checking types. The value is
+ ** left in the record as it came.
  **
  ** What is left as it is: a value of a field the table does not have, a BLOB,
  ** a value that is already of its field's type, and a value that is none of
@@ -95,19 +115,26 @@ public final class UserSuppliedValueTypes
     ** @param input the insert or update the records belong to
     ** @param table the table as this action uses it
     ** @param records the records being written (changed in place)
+    ** @return the records that were refused (the same objects, in their order);
+    ** empty for a write that is not a person's
     *******************************************************************************/
-   public static void apply(AbstractTableActionInput input, QTableMetaData table, List<QRecord> records)
+   public static List<QRecord> apply(AbstractTableActionInput input, QTableMetaData table, List<QRecord> records)
    {
+      List<QRecord> refused = new ArrayList<>();
       if(input == null || input.getInputSource() != QInputSource.USER || table == null)
       {
-         return;
+         return (refused);
       }
 
       Set<QRecord> seen = Collections.newSetFromMap(new IdentityHashMap<>());
       for(QRecord record : CollectionUtils.nonNullList(records))
       {
-         apply(table, record, seen);
+         if(!apply(table, record, seen))
+         {
+            refused.add(record);
+         }
       }
+      return (refused);
    }
 
 
@@ -115,14 +142,25 @@ public final class UserSuppliedValueTypes
    /*******************************************************************************
     ** Give the versions a person's update expects (primary key to the version
     ** read) the types of the key and of the version field, as the records'
-    ** own keys were. A key that is no key of the table names no record, and is
-    ** left out: the record that carried it was refused with it. A version that
-    ** is no version of the table refuses the record it was sent for.
+    ** own keys were.
+    **
+    ** A version check a person asked for never goes away silently. A version
+    ** that is no version of the table refuses the record it was sent for. A key
+    ** that is no key of the table, and a version that is no version sent for a
+    ** record this update does not hold, refuse the whole update - unless the
+    ** record that carried the key was itself refused for it.
+    **
+    ** A version is compared exactly as it was sent: it is not cut to
+    ** microseconds as a value being stored is.
     **
     ** @param input the update
     ** @param table the table as this action uses it
+    ** @param refused the records {@link #apply} refused; records refused here
+    ** are added to it
+    ** @throws QBadRequestException for an expected version that belongs to no
+    ** record of the update
     *******************************************************************************/
-   public static void applyToExpectedVersions(UpdateInput input, QTableMetaData table)
+   public static void applyToExpectedVersions(UpdateInput input, QTableMetaData table, List<QRecord> refused) throws QBadRequestException
    {
       Map<Serializable, Serializable> expected = input == null ? null : input.getExpectedVersions();
       if(expected == null || expected.isEmpty() || input.getInputSource() != QInputSource.USER || table == null || table.getFields() == null)
@@ -146,6 +184,10 @@ public final class UserSuppliedValueTypes
          }
          catch(RuntimeException e)
          {
+            if(refused.stream().noneMatch(record -> Objects.equals(String.valueOf(record.getValue(key.getName())), String.valueOf(entry.getKey()))))
+            {
+               throw (new QBadRequestException("A version was expected for a record whose key is not a key of " + label(table) + "."));
+            }
             continue;
          }
 
@@ -156,12 +198,9 @@ public final class UserSuppliedValueTypes
          }
          catch(RuntimeException e)
          {
-            for(QRecord record : CollectionUtils.nonNullList(input.getRecords()))
+            if(!refuseRecordsOfKey(input, key, typedKey, refused))
             {
-               if(record != null && Objects.equals(typedKey, record.getValue(key.getName())))
-               {
-                  record.addError(new BadInputStatusMessage("The version this change was made from is not valid."));
-               }
+               throw (new QBadRequestException("A version that is not valid was expected for a record this update does not hold."));
             }
             continue;
          }
@@ -181,29 +220,122 @@ public final class UserSuppliedValueTypes
 
 
    /*******************************************************************************
-    ** One record, and the associated records it carries.
+    ** Refuse the records of an update that have this key, for the version that
+    ** was expected of them.
+    **
+    ** @return whether the update holds such a record
     *******************************************************************************/
-   private static void apply(QTableMetaData table, QRecord record, Set<QRecord> seen)
+   private static boolean refuseRecordsOfKey(UpdateInput input, QFieldMetaData key, Serializable typedKey, List<QRecord> refused)
+   {
+      boolean found = false;
+      for(QRecord record : CollectionUtils.nonNullList(input.getRecords()))
+      {
+         if(record != null && Objects.equals(typedKey, record.getValue(key.getName())))
+         {
+            found = true;
+            addErrorOnce(record, "The version this change was made from is not valid.");
+            if(refused.stream().noneMatch(other -> other == record))
+            {
+               refused.add(record);
+            }
+         }
+      }
+      return (found);
+   }
+
+
+
+   /*******************************************************************************
+    ** The records that were not refused, in their order.
+    **
+    ** @param records the records that came in
+    ** @param refused the refused ones among them
+    *******************************************************************************/
+   public static List<QRecord> without(List<QRecord> records, List<QRecord> refused)
+   {
+      Set<QRecord> out = Collections.newSetFromMap(new IdentityHashMap<>());
+      out.addAll(refused);
+      List<QRecord> accepted = new ArrayList<>();
+      for(QRecord record : CollectionUtils.nonNullList(records))
+      {
+         if(!out.contains(record))
+         {
+            accepted.add(record);
+         }
+      }
+      return (accepted);
+   }
+
+
+
+   /*******************************************************************************
+    ** Put the refused records back among the records an action is returning:
+    ** each at the place it had among the records that came in, when the action
+    ** returned one record for each record it was given; after them otherwise
+    ** (a customizer may return any list).
+    **
+    ** @param records the records that came in, refused ones included
+    ** @param refused the refused ones
+    ** @param written what the action is returning for the others
+    *******************************************************************************/
+   public static List<QRecord> withRefused(List<QRecord> records, List<QRecord> refused, List<QRecord> written)
+   {
+      List<QRecord> rest   = new ArrayList<>(CollectionUtils.nonNullList(written));
+      List<QRecord> result = new ArrayList<>();
+      if(rest.size() != CollectionUtils.nonNullList(records).size() - refused.size())
+      {
+         result.addAll(rest);
+         result.addAll(refused);
+         return (result);
+      }
+
+      Set<QRecord> out = Collections.newSetFromMap(new IdentityHashMap<>());
+      out.addAll(refused);
+      int next = 0;
+      for(QRecord record : records)
+      {
+         if(out.contains(record))
+         {
+            result.add(record);
+         }
+         else
+         {
+            result.add(rest.get(next));
+            next++;
+         }
+      }
+      return (result);
+   }
+
+
+
+   /*******************************************************************************
+    ** One record, and the associated records it carries.
+    **
+    ** @return false when the record, or a record it carries, was refused
+    *******************************************************************************/
+   private static boolean apply(QTableMetaData table, QRecord record, Set<QRecord> seen)
    {
       if(record == null || record.getValues() == null || !seen.add(record))
       {
-         return;
+         return (true);
       }
 
       /////////////////////////////////////////////////////////////////////////
       // the primary key first: it is what a record is matched to its stored //
       // row by, and on an update route it is always text (from the path)    //
       /////////////////////////////////////////////////////////////////////////
-      String primaryKey = table.getPrimaryKeyField();
+      boolean accepted   = true;
+      String  primaryKey = table.getPrimaryKeyField();
       if(primaryKey != null && record.getValues().containsKey(primaryKey))
       {
-         apply(table, record, primaryKey);
+         accepted = apply(table, record, primaryKey);
       }
       for(String fieldName : new ArrayList<>(record.getValues().keySet()))
       {
-         if(!fieldName.equals(primaryKey))
+         if(!fieldName.equals(primaryKey) && !apply(table, record, fieldName))
          {
-            apply(table, record, fieldName);
+            accepted = false;
          }
       }
 
@@ -214,24 +346,34 @@ public final class UserSuppliedValueTypes
          {
             for(QRecord associated : CollectionUtils.nonNullList(entry.getValue()))
             {
-               apply(associatedTable, associated, seen);
+               if(!apply(associatedTable, associated, seen))
+               {
+                  ////////////////////////////////////////////////////////////////
+                  // a record is not written without a record it was sent with //
+                  ////////////////////////////////////////////////////////////////
+                  accepted = false;
+                  addErrorOnce(record, "A record of " + entry.getKey() + " that was sent with it was refused.");
+               }
             }
          }
       }
+      return (accepted);
    }
 
 
 
    /*******************************************************************************
     ** One value.
+    **
+    ** @return false when the value cannot be given the type of its field
     *******************************************************************************/
-   private static void apply(QTableMetaData table, QRecord record, String fieldName)
+   private static boolean apply(QTableMetaData table, QRecord record, String fieldName)
    {
       QFieldMetaData field = table.getFields() == null ? null : table.getFields().get(fieldName);
       Serializable   value = record.getValue(fieldName);
       if(field == null)
       {
-         return;
+         return (true);
       }
 
       try
@@ -239,16 +381,24 @@ public final class UserSuppliedValueTypes
          Serializable typed = typedIfScalar(table, field, value);
          if(typed != value)
          {
-            record.setValue(fieldName, typed);
+            ///////////////////////////////////////////////////////////////////////////
+            // a date-time being stored keeps microseconds: what a database keeps, //
+            // so what this write returns is what a read returns after it          //
+            ///////////////////////////////////////////////////////////////////////////
+            record.setValue(fieldName, typed instanceof Instant instant ? instant.truncatedTo(ChronoUnit.MICROS) : typed);
          }
+         return (true);
       }
       catch(RuntimeException e)
       {
-         //////////////////////////////////////////////////////////////////////////
-         // the value is not repeated: it may be one the application keeps safe //
-         //////////////////////////////////////////////////////////////////////////
-         record.removeValue(fieldName);
-         record.addError(new BadInputStatusMessage(refusal(field)));
+         ////////////////////////////////////////////////////////////////////////////////
+         // the message does not repeat the value: it may be one the application      //
+         // keeps safe. the value stays in the record as it came: the record is held //
+         // out of the write, and if it ever were not, a backend would fail on it as //
+         // it did before rather than store the record without the value.            //
+         ////////////////////////////////////////////////////////////////////////////////
+         addErrorOnce(record, refusal(field));
+         return (false);
       }
    }
 
@@ -256,21 +406,75 @@ public final class UserSuppliedValueTypes
 
    /*******************************************************************************
     ** The value as the type of its field, when it is text, a number or a
-    ** boolean and the field is not a BLOB; otherwise the value as it is. A JSON
-    ** number with a fraction is a double by the time it gets here; it becomes
-    ** the decimal a person wrote (19.99), not the binary fraction nearest to it.
+    ** boolean and the field is not a BLOB; otherwise the value as it is.
     *******************************************************************************/
    private static Serializable typedIfScalar(QTableMetaData table, QFieldMetaData field, Serializable value)
    {
-      if(field.getType() == null || field.getType() == QFieldType.BLOB || !(value instanceof String || value instanceof Number || value instanceof Boolean))
+      QFieldType type = field.getType();
+      if(type == null || type == QFieldType.BLOB || !(value instanceof String || value instanceof Number || value instanceof Boolean))
       {
          return (value);
       }
-      if(field.getType() == QFieldType.DECIMAL && (value instanceof Double || value instanceof Float))
+      if(type == QFieldType.STRING || type == QFieldType.TEXT || type == QFieldType.HTML || type == QFieldType.PASSWORD)
+      {
+         return (ValueUtils.getValueAsFieldType(table, field, value));
+      }
+
+      //////////////////////////////////////////////////////////////////////////////////
+      // blank text is no value for a type that is not text, whatever the type would //
+      // make of it (ValueUtils reads blank text as the boolean false)               //
+      //////////////////////////////////////////////////////////////////////////////////
+      if(value instanceof String text && !StringUtils.hasContent(text))
+      {
+         return (null);
+      }
+      if(type == QFieldType.BOOLEAN)
+      {
+         return (ValueUtils.withFieldConversionContext(table, field, () -> typedBoolean(value)));
+      }
+
+      /////////////////////////////////////////////////////////////////////////////////////
+      // a json number with a fraction is a double by the time it gets here; it becomes //
+      // the decimal a person wrote (19.99), not the binary fraction nearest to it      //
+      /////////////////////////////////////////////////////////////////////////////////////
+      if(type == QFieldType.DECIMAL && (value instanceof Double || value instanceof Float))
       {
          return (new BigDecimal(String.valueOf(value)));
       }
       return (ValueUtils.getValueAsFieldType(table, field, value));
+   }
+
+
+
+   /*******************************************************************************
+    ** A boolean, from the forms QQQ's own clients and loaders write one in:
+    ** true and false (what a form and JSON send), yes and no (what a record
+    ** screen shows, and ValueUtils reads), y and n (what the bulk load reads as
+    ** a boolean column), and 1 and 0, as text or as a number. ValueUtils reads
+    ** every other text as false; here it is refused, so that "maybe", or the
+    ** number 1 meant as true, is never stored as false.
+    *******************************************************************************/
+   private static Boolean typedBoolean(Serializable value)
+   {
+      if(value instanceof Boolean bool)
+      {
+         return (bool);
+      }
+      if(value instanceof Number number)
+      {
+         BigDecimal decimal = new BigDecimal(String.valueOf(number));
+         if(decimal.compareTo(BigDecimal.ZERO) == 0 || decimal.compareTo(BigDecimal.ONE) == 0)
+         {
+            return (decimal.compareTo(BigDecimal.ONE) == 0);
+         }
+         throw (new QValueException("A number that is not 0 or 1 is not a boolean."));
+      }
+      return (switch(String.valueOf(value).trim().toLowerCase(Locale.ROOT))
+      {
+         case "true", "yes", "y", "1" -> Boolean.TRUE;
+         case "false", "no", "n", "0" -> Boolean.FALSE;
+         default -> throw (new QValueException("Text that is not true or false is not a boolean."));
+      });
    }
 
 
@@ -285,11 +489,40 @@ public final class UserSuppliedValueTypes
       {
          case INTEGER, LONG -> " must be a whole number.";
          case DECIMAL -> " must be a number.";
+         case BOOLEAN -> " must be true or false.";
          case DATE -> " must be a date.";
          case TIME -> " must be a time.";
          case DATE_TIME -> " must be a date and time.";
          default -> " has a value that is not valid.";
       });
+   }
+
+
+
+   /*******************************************************************************
+    ** Add an error to a record unless it already has that one (a record may be
+    ** looked at twice: when its action executes and when it validates).
+    *******************************************************************************/
+   private static void addErrorOnce(QRecord record, String message)
+   {
+      for(QErrorMessage error : CollectionUtils.nonNullList(record.getErrors()))
+      {
+         if(error instanceof BadInputStatusMessage && message.equals(error.getMessage()))
+         {
+            return;
+         }
+      }
+      record.addError(new BadInputStatusMessage(message));
+   }
+
+
+
+   /*******************************************************************************
+    **
+    *******************************************************************************/
+   private static String label(QTableMetaData table)
+   {
+      return (StringUtils.hasContent(table.getLabel()) ? table.getLabel() : table.getName());
    }
 
 

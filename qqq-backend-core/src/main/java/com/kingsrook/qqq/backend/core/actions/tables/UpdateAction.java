@@ -237,9 +237,53 @@ public class UpdateAction
       // at them: the old-record fetch, the version check, the validations and the   //
       // customizers all see the record as a java caller would have built it.        //
       //////////////////////////////////////////////////////////////////////////////////
-      UserSuppliedValueTypes.apply(updateInput, table, updateInput.getRecords());
-      UserSuppliedValueTypes.applyToExpectedVersions(updateInput, table);
+      List<QRecord> everyRecord = updateInput.getRecords();
+      List<QRecord> refused     = UserSuppliedValueTypes.apply(updateInput, table, everyRecord);
+      UserSuppliedValueTypes.applyToExpectedVersions(updateInput, table, refused);
+      if(refused.isEmpty())
+      {
+         return (executeTyped(updateInput, table, failOnRecordErrors));
+      }
 
+      //////////////////////////////////////////////////////////////////////////////////
+      // a record with a value that is not of its field's type is held out of all    //
+      // that follows (no customizer is handed it, no backend is asked to store it)  //
+      // and is put back, with its error, among the records that are returned        //
+      //////////////////////////////////////////////////////////////////////////////////
+      if(failOnRecordErrors)
+      {
+         ReplaceAction.requireSuccessfulRecords(refused, "UPDATE");
+      }
+      List<QRecord> accepted = UserSuppliedValueTypes.without(everyRecord, refused);
+      UpdateOutput  updateOutput;
+      updateInput.setRecords(accepted);
+      try
+      {
+         if(accepted.isEmpty())
+         {
+            updateOutput = new UpdateOutput();
+            updateOutput.setRecords(new ArrayList<>());
+         }
+         else
+         {
+            updateOutput = executeTyped(updateInput, table, failOnRecordErrors);
+         }
+      }
+      finally
+      {
+         updateInput.setRecords(everyRecord);
+      }
+      updateOutput.setRecords(UserSuppliedValueTypes.withRefused(everyRecord, refused, updateOutput.getRecords()));
+      return (updateOutput);
+   }
+
+
+
+   /*******************************************************************************
+    ** The update of records whose values have the types of their fields.
+    *******************************************************************************/
+   private UpdateOutput executeTyped(UpdateInput updateInput, QTableMetaData table, boolean failOnRecordErrors) throws QException
+   {
       //////////////////////////////////////////////////////
       // load the backend module and its update interface //
       //////////////////////////////////////////////////////
@@ -675,13 +719,42 @@ public class UpdateAction
     *******************************************************************************/
    private void performValidations(UpdateInput updateInput, Optional<List<QRecord>> oldRecordList, boolean isPreview, boolean nativePrefetch, boolean skipTableCustomizer) throws QException
    {
-      QTableMetaData table = updateInput.getTable();
-
       ///////////////////////////////////////////////////////////////////////////////////
       // for a caller that validates without executing (a preview): the same typing   //
-      // of a person's values that execute does first (a second pass changes nothing) //
+      // of a person's values that execute does first (when execute already did it,   //
+      // every record here is typed and none is refused)                              //
       ///////////////////////////////////////////////////////////////////////////////////
-      UserSuppliedValueTypes.apply(updateInput, table, updateInput.getRecords());
+      List<QRecord> everyRecord = updateInput.getRecords();
+      List<QRecord> refused     = UserSuppliedValueTypes.apply(updateInput, updateInput.getTable(), everyRecord);
+      if(refused.isEmpty())
+      {
+         performValidationsOfTyped(updateInput, oldRecordList, isPreview, nativePrefetch, skipTableCustomizer);
+         return;
+      }
+
+      List<QRecord> accepted = UserSuppliedValueTypes.without(everyRecord, refused);
+      updateInput.setRecords(accepted);
+      try
+      {
+         if(!accepted.isEmpty())
+         {
+            performValidationsOfTyped(updateInput, oldRecordList, isPreview, nativePrefetch, skipTableCustomizer);
+         }
+      }
+      finally
+      {
+         updateInput.setRecords(UserSuppliedValueTypes.withRefused(everyRecord, refused, updateInput.getRecords()));
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** The validations of records whose values have the types of their fields.
+    *******************************************************************************/
+   private void performValidationsOfTyped(UpdateInput updateInput, Optional<List<QRecord>> oldRecordList, boolean isPreview, boolean nativePrefetch, boolean skipTableCustomizer) throws QException
+   {
+      QTableMetaData table = updateInput.getTable();
       if(skipsCustomizers(updateInput))
       {
          ScriptExecutionIsolation.guardCustomizerSkippedUpdate(updateInput, oldRecordList);

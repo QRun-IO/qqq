@@ -43,9 +43,12 @@ reaches the application's table customizers and validations with the types of th
 fields, whatever the request carried: the primary key from the path and the values of a
 multipart body are no longer handed over as text. A value that cannot be given the type of its
 field is answered with 400 `BAD_REQUEST` and a message that names the field and does not repeat
-the value, and nothing is stored; so is a `primaryKey` that is no key of the table and an
-`expectedVersion` that is no version of it (a key that was no key was 500). The `record.values` a write returns
-are the typed values (`"quantity": 7` where a form's `"7"` was echoed), as a read returns them.
+the value, and nothing is stored; so is a `primaryKey` that is no key of the table (it was 500)
+and an `expectedVersion` that is no version of it. A `BOOLEAN` field takes `true`, `false`,
+`yes`, `no`, `y`, `n`, `1` and `0` (text of any case, or the numbers 1 and 0); other text and
+other numbers are refused, where text was stored as false. Blank text for a field that is not
+text is no value. The `record.values` a write returns are the typed values (`"quantity": 7`
+where a form's `"7"` was echoed, a date-time to microseconds), as a read returns them.
 No change to the document: no API or version change.
 
 The UI/UX API is `/qqq/v1` (`qqq-middleware-javalin`, `specs/v1`). It is the only API that drives a

@@ -399,6 +399,7 @@ class TableWriteTypedValuesSpecV1Test extends SpecTestBase
       refused.put(Map.of("startsAt", "a-great-many"), "Starts At must be a time.");
       refused.put(Map.of("seenAt", "a-great-many"), "Seen At must be a date and time.");
       refused.put(Map.of("serial", "a-great-many"), "Serial must be a whole number.");
+      refused.put(Map.of("active", "a-great-many"), "Active must be true or false.");
       for(Map.Entry<Map<String, String>, String> entry : refused.entrySet())
       {
          MultipartBody form = Unirest.patch(getBaseUrlAndPath() + "/table/" + INTEGER_KEY + "/" + id).multiPartContent();

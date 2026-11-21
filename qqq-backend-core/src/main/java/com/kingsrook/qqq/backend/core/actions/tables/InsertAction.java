@@ -233,6 +233,58 @@ public class InsertAction extends AbstractQActionFunction<InsertInput, InsertOut
       insertInput.setTableMetaData(table);
       TransactionalRecordChangeScope.verifyTarget(insertInput);
 
+      //////////////////////////////////////////////////////////////////////////////////
+      // a record a person sent carries what the request carried (every value of a   //
+      // form is text). give its values the types of their fields before anything    //
+      // looks at them: the validations and the customizers see the record as a java //
+      // caller would have built it.                                                 //
+      //////////////////////////////////////////////////////////////////////////////////
+      List<QRecord> everyRecord = insertInput.getRecords();
+      List<QRecord> refused     = UserSuppliedValueTypes.apply(insertInput, table, everyRecord);
+      if(refused.isEmpty())
+      {
+         return (executeTyped(insertInput, table, nativeRecords, originalIdentities, failOnRecordErrors));
+      }
+
+      //////////////////////////////////////////////////////////////////////////////////
+      // a record with a value that is not of its field's type is held out of all    //
+      // that follows (no customizer is handed it, no backend is asked to store it)  //
+      // and is put back, with its error, among the records that are returned        //
+      //////////////////////////////////////////////////////////////////////////////////
+      if(failOnRecordErrors)
+      {
+         ReplaceAction.requireSuccessfulRecords(refused, "INSERT");
+      }
+      List<QRecord> accepted = UserSuppliedValueTypes.without(everyRecord, refused);
+      InsertOutput  insertOutput;
+      insertInput.setRecords(accepted);
+      try
+      {
+         if(accepted.isEmpty())
+         {
+            insertOutput = new InsertOutput();
+            insertOutput.setRecords(new ArrayList<>());
+         }
+         else
+         {
+            insertOutput = executeTyped(insertInput, table, nativeRecords, originalIdentities, failOnRecordErrors);
+         }
+      }
+      finally
+      {
+         insertInput.setRecords(everyRecord);
+      }
+      insertOutput.setRecords(UserSuppliedValueTypes.withRefused(everyRecord, refused, insertOutput.getRecords()));
+      return (insertOutput);
+   }
+
+
+
+   /*******************************************************************************
+    ** The insert of records whose values have the types of their fields.
+    *******************************************************************************/
+   private InsertOutput executeTyped(InsertInput insertInput, QTableMetaData table, List<QRecord> nativeRecords, Set<Object> originalIdentities, boolean failOnRecordErrors) throws QException
+   {
       setAutomationStatusField(insertInput);
 
       /////////////////////////////////////////////////////////////////////////
@@ -504,15 +556,42 @@ public class InsertAction extends AbstractQActionFunction<InsertInput, InsertOut
          return;
       }
 
-      QTableMetaData table = insertInput.getTable();
+      ///////////////////////////////////////////////////////////////////////////////////
+      // for a caller that validates without executing (a preview): the same typing   //
+      // of a person's values that execute does first (when execute already did it,   //
+      // every record here is typed and none is refused)                              //
+      ///////////////////////////////////////////////////////////////////////////////////
+      List<QRecord> everyRecord = insertInput.getRecords();
+      List<QRecord> refused     = UserSuppliedValueTypes.apply(insertInput, insertInput.getTable(), everyRecord);
+      if(refused.isEmpty())
+      {
+         performValidationsOfTyped(insertInput, isPreview, didAlreadyRunCustomizer);
+         return;
+      }
 
-      //////////////////////////////////////////////////////////////////////////////////
-      // a record a person sent carries what the request carried (every value of a   //
-      // form is text). give its values the types of their fields before anything    //
-      // looks at them: the validations and the customizers see the record as a java //
-      // caller would have built it.                                                 //
-      //////////////////////////////////////////////////////////////////////////////////
-      UserSuppliedValueTypes.apply(insertInput, table, insertInput.getRecords());
+      List<QRecord> accepted = UserSuppliedValueTypes.without(everyRecord, refused);
+      insertInput.setRecords(accepted);
+      try
+      {
+         if(!accepted.isEmpty())
+         {
+            performValidationsOfTyped(insertInput, isPreview, didAlreadyRunCustomizer);
+         }
+      }
+      finally
+      {
+         insertInput.setRecords(UserSuppliedValueTypes.withRefused(everyRecord, refused, insertInput.getRecords()));
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** The validations of records whose values have the types of their fields.
+    *******************************************************************************/
+   private void performValidationsOfTyped(InsertInput insertInput, boolean isPreview, boolean didAlreadyRunCustomizer) throws QException
+   {
+      QTableMetaData table = insertInput.getTable();
 
       RestoreWriteFlag restoreWriteFlag = RestoreWriteFlag.from(insertInput.getFlags());
 

@@ -27,6 +27,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -130,6 +131,26 @@ public interface RDBMSActionStrategyInterface
     ***************************************************************************/
    default void configureStatementForLargeResults(Connection connection, PreparedStatement statement) throws SQLException
    {
+   }
+
+
+
+   /*******************************************************************************
+    ** SQL that is true when a stored DATE_TIME column holds the given instant, as
+    ** QQQ reads that column - used to compare a record version.  It adds its
+    ** parameters to params.
+    **
+    ** QQQ reads a column with a time zone as the instant it holds, and a column
+    ** without one as a UTC wall clock.  An implementation for a database that has
+    ** both kinds of column must give the same answer for either, in any JVM time
+    ** zone and any session time zone.  The default compares the column with the
+    ** instant bound the way every DATE_TIME value is bound, which is right for a
+    ** column that is written and compared through the same conversion.
+    *******************************************************************************/
+   default String getInstantEqualsExpression(String column, Instant instant, RDBMSBackendMetaData backend, List<Serializable> params)
+   {
+      params.add(instant);
+      return (column + " = ?");
    }
 
 

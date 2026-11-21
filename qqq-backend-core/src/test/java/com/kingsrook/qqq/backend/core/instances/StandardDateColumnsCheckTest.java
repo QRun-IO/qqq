@@ -28,14 +28,23 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import com.kingsrook.qqq.backend.core.BaseTest;
+import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.health.HealthMetaDataProvider;
 import com.kingsrook.qqq.backend.core.jobs.DurableJobsMetaDataProvider;
+import com.kingsrook.qqq.backend.core.logging.QCollectingLogger;
+import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.audits.AuditsMetaDataProvider;
+import com.kingsrook.qqq.backend.core.model.metadata.QAuthenticationType;
 import com.kingsrook.qqq.backend.core.model.metadata.QBackendMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
+import com.kingsrook.qqq.backend.core.model.metadata.authentication.AuthScope;
+import com.kingsrook.qqq.backend.core.model.metadata.authentication.QAuthenticationMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.modules.backend.QBackendModuleDispatcher;
 import com.kingsrook.qqq.backend.core.modules.backend.QBackendModuleInterface;
+import com.kingsrook.qqq.backend.core.modules.backend.implementations.memory.MemoryBackendModule;
+import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -64,6 +73,8 @@ class StandardDateColumnsCheckTest extends BaseTest
       DatabaseModule.tablesWithoutColumns.clear();
       DatabaseModule.tablesAsked.clear();
       DatabaseModule.unreachable = false;
+      DatabaseModule.attempts = 0;
+      DatabaseModule.instancesInContext.clear();
    }
 
 
@@ -74,7 +85,12 @@ class StandardDateColumnsCheckTest extends BaseTest
    @Test
    void testTablesThatAreNotInADatabaseAreNotLookedAt() throws QException
    {
-      QInstance instance = CoreTablesStandardDatesTest.defineEveryCoreTable();
+      QInstance instance = new QInstance();
+      instance.addBackend(new QBackendMetaData().withName(DATABASE).withBackendType(MemoryBackendModule.class));
+      instance.registerAuthenticationProvider(AuthScope.instanceDefault(), new QAuthenticationMetaData().withName("anon").withType(QAuthenticationType.FULLY_ANONYMOUS));
+      new AuditsMetaDataProvider().defineAll(instance, DATABASE, null);
+      new DurableJobsMetaDataProvider().defineAll(instance, DATABASE, null);
+      new HealthMetaDataProvider().defineAll(instance, DATABASE, null);
       assertThat(instance.getTable(AuditsMetaDataProvider.TABLE_NAME_AUDIT)).isNotNull();
 
       assertThatCode(() -> StandardDateColumnsCheck.verify(instance)).doesNotThrowAnyException();
@@ -135,7 +151,44 @@ class StandardDateColumnsCheckTest extends BaseTest
       QInstance instance = defineInstanceOnTheDatabase();
       DatabaseModule.unreachable = true;
 
-      assertThatCode(() -> StandardDateColumnsCheck.verify(instance)).doesNotThrowAnyException();
+      QCollectingLogger collectingLogger = QLogger.activateCollectingLoggerForClass(StandardDateColumnsCheck.class);
+      try
+      {
+         assertThatCode(() -> StandardDateColumnsCheck.verify(instance)).doesNotThrowAnyException();
+
+         ///////////////////////////////////////////////////////////////////////////////
+         // seven of its tables are on that backend: it is asked once, not once per  //
+         // table (each attempt waits out a connection timeout), and one line says   //
+         // that the check did not happen                                            //
+         ///////////////////////////////////////////////////////////////////////////////
+         assertThat(DatabaseModule.attempts).isEqualTo(1);
+         assertThat(collectingLogger.getCollectedMessages()).hasSize(1);
+         assertThat(collectingLogger.getCollectedMessages().get(0).getLevel()).isEqualTo(Level.WARN);
+         assertThat(collectingLogger.getCollectedMessages().get(0).getMessage()).contains("SKIPPED", "could not be reached", "audits will be lost silently", DATABASE);
+      }
+      finally
+      {
+         QLogger.deactivateCollectingLoggerForClass(StandardDateColumnsCheck.class);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** The check runs in the instance's own context (a backend keeps its
+    ** connections per instance), also when the calling thread has none - as when
+    ** an application starts - and leaves the caller's context as it was.
+    *******************************************************************************/
+   @Test
+   void testTheBackendIsAskedInTheInstancesContext() throws QException
+   {
+      QInstance instance = defineInstanceOnTheDatabase();
+      QContext.clear();
+
+      StandardDateColumnsCheck.verify(instance);
+
+      assertThat(DatabaseModule.instancesInContext).isNotEmpty().allMatch(inContext -> inContext == instance);
+      assertThat(QContext.getQInstance()).isNull();
    }
 
 
@@ -163,6 +216,7 @@ class StandardDateColumnsCheckTest extends BaseTest
    {
       QInstance instance = new QInstance();
       instance.addBackend(new QBackendMetaData().withName(DATABASE).withBackendType(DatabaseModule.class));
+      instance.registerAuthenticationProvider(AuthScope.instanceDefault(), new QAuthenticationMetaData().withName("anon").withType(QAuthenticationType.FULLY_ANONYMOUS));
       new AuditsMetaDataProvider().defineAll(instance, DATABASE, null);
       new DurableJobsMetaDataProvider().defineAll(instance, DATABASE, null);
       return (instance);
@@ -177,7 +231,9 @@ class StandardDateColumnsCheckTest extends BaseTest
    {
       static final Set<String>  tablesWithoutColumns = new HashSet<>();
       static final List<String> tablesAsked          = new ArrayList<>();
+      static final List<QInstance> instancesInContext = new ArrayList<>();
       static       boolean      unreachable          = false;
+      static       int          attempts             = 0;
 
 
 
@@ -198,6 +254,8 @@ class StandardDateColumnsCheckTest extends BaseTest
       @Override
       public List<String> findMissingColumns(QBackendMetaData backend, QTableMetaData table, Collection<String> fieldNames) throws QException
       {
+         attempts++;
+         instancesInContext.add(QContext.getQInstance());
          if(unreachable)
          {
             throw (new QException("The database cannot be reached"));

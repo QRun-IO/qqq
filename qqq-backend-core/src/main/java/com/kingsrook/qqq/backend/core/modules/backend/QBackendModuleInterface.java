@@ -264,8 +264,11 @@ public interface QBackendModuleInterface
     ** refuse a database that was not migrated (StandardDateColumnsCheck).
     **
     ** The default - for a backend with no columns to ask about - is an empty list.
-    ** A table that is not there at all, or cannot be read, has no missing columns
-    ** to report either.
+    ** Only a column the database says it does not have is reported.  A table that
+    ** is not there at all has no missing columns; a table that could not be
+    ** checked (the account may not read it, it is locked, the question timed out)
+    ** is logged by the backend, by name, and reports nothing.  A database that
+    ** cannot be reached is an exception: the caller stops asking that backend.
     *******************************************************************************/
    default List<String> findMissingColumns(QBackendMetaData backend, QTableMetaData table, Collection<String> fieldNames) throws QException
    {

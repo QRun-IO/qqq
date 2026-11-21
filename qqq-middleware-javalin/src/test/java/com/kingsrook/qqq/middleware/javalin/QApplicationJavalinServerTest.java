@@ -2487,6 +2487,7 @@ class QApplicationJavalinServerTest
          }
       };
 
+      boolean sessionCookieHttpOnly = QJavalinImplementation.getSessionCookieHttpOnly();
       UnmigratedDatabaseModule.migrated = false;
       javalinServer = new QApplicationJavalinServer(application).withPort(PORT).withServeFrontendMaterialDashboard(false);
       QException refusal = assertThrows(QException.class, () -> javalinServer.start());
@@ -2495,7 +2496,14 @@ class QApplicationJavalinServerTest
 
       UnmigratedDatabaseModule.migrated = true;
       javalinServer = new QApplicationJavalinServer(application).withPort(PORT).withServeFrontendMaterialDashboard(false);
-      javalinServer.start();
+      try
+      {
+         javalinServer.start();
+      }
+      finally
+      {
+         QJavalinImplementation.setSessionCookieHttpOnly(sessionCookieHttpOnly);
+      }
    }
 
 

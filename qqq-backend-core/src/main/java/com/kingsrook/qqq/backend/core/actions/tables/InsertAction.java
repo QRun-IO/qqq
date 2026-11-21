@@ -48,6 +48,7 @@ import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociationJoin;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.QueryStatManager;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.RestoreWriteHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.UniqueKeyHelper;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.UserSuppliedValueTypes;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.ValidateContingentPossibleValuesHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.ValidateRecordSecurityLockHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.listeners.RecordChangeEvent;
@@ -504,6 +505,14 @@ public class InsertAction extends AbstractQActionFunction<InsertInput, InsertOut
       }
 
       QTableMetaData table = insertInput.getTable();
+
+      //////////////////////////////////////////////////////////////////////////////////
+      // a record a person sent carries what the request carried (every value of a   //
+      // form is text). give its values the types of their fields before anything    //
+      // looks at them: the validations and the customizers see the record as a java //
+      // caller would have built it.                                                 //
+      //////////////////////////////////////////////////////////////////////////////////
+      UserSuppliedValueTypes.apply(insertInput, table, insertInput.getRecords());
 
       RestoreWriteFlag restoreWriteFlag = RestoreWriteFlag.from(insertInput.getFlags());
 

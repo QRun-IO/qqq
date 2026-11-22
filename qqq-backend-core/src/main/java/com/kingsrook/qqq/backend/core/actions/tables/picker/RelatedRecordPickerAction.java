@@ -36,6 +36,7 @@ import com.kingsrook.qqq.backend.core.actions.tables.DeleteAction;
 import com.kingsrook.qqq.backend.core.actions.tables.GetAction;
 import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
 import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.NonEditableFields;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
@@ -500,12 +501,12 @@ public class RelatedRecordPickerAction
       // validate every row first (required fields, record locks, unique keys), //
       // so a bad row stops the whole add before anything is written            //
       ////////////////////////////////////////////////////////////////////////////
-      InsertInput validationInput = new InsertInput(child.getName()).withInputSource(QInputSource.USER);
+      InsertInput validationInput = new InsertInput(child.getName()).withInputSource(QInputSource.USER).withServerDecidedFields(fieldsThePickerDecides(resolved));
       validationInput.setRecords(rows.stream().map(QRecord::new).toList());
       new InsertAction().performValidations(validationInput, true, false);
       throwIfErrors(validationInput.getRecords());
 
-      InsertInput insertInput = new InsertInput(child.getName()).withInputSource(QInputSource.USER);
+      InsertInput insertInput = new InsertInput(child.getName()).withInputSource(QInputSource.USER).withServerDecidedFields(fieldsThePickerDecides(resolved));
       insertInput.setRecords(rows);
       try(QBackendTransaction transaction = QBackendTransaction.openFor(insertInput))
       {
@@ -677,6 +678,21 @@ public class RelatedRecordPickerAction
    {
       QTableMetaData target = resolved.getTargetTable();
       return (ValueUtils.getValueAsFieldType(target.getField(target.getPrimaryKeyField()).getType(), id));
+   }
+
+
+
+   /*******************************************************************************
+    ** A person fills in the review fields of a row and nothing else: every other
+    ** value of it is the picker's (defaults, values copied from the target, the
+    ** parent's and the target's keys).  So a field that is not editable is held
+    ** to that only where a person can have sent it.
+    *******************************************************************************/
+   private static Set<String> fieldsThePickerDecides(Resolved resolved)
+   {
+      Set<String> names = new LinkedHashSet<>(NonEditableFields.namesOf(resolved.getChildTable()));
+      names.removeAll(resolved.getReviewFieldNames());
+      return (names);
    }
 
 

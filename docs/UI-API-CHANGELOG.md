@@ -54,9 +54,20 @@ Behaviour change: a write of a table that does not have the capability for it
 `TABLE_UPDATE`, `DELETE /table/{tableName}/{primaryKey}` without `TABLE_DELETE`) is answered with
 403 and a message that says which write the table does not take; nothing is read or written and
 no customizer is called. The table's metadata has always listed its capabilities, and a client
-that offers only the writes listed there never makes such a request. An update no longer stores a
-value sent for the table's create date; the response carries the stored record as before.
+that offers only the writes listed there never makes such a request.
 No change to the document: no API or version change.
+
+Behaviour change: a write does not set a field the table's metadata says is not editable
+(`isEditable: false`). `PATCH /table/{tableName}/{primaryKey}` with a value for such a field that
+differs from the stored one is answered with 400 `BAD_REQUEST` and `<Label> cannot be changed.`
+(the value is not repeated) and nothing of the save is stored; a value equal to the stored one is
+accepted and ignored, so a client that sends a whole record back keeps working. `POST
+/table/{tableName}` with a value for such a field is answered with 400 and `<Label> cannot be
+set.`, unless the value is blank or the field's own default. The primary key, the modify date and,
+on a create, the create date are not looked at; the name of an uploaded file is still set by the
+route. Associated records in the same request are held to the same rule and refuse their parent.
+A client shows such a field read-only and does not send it. No change to the document: no API or
+version change.
 
 The UI/UX API is `/qqq/v1` (`qqq-middleware-javalin`, `specs/v1`). It is the only API that drives a
 UI (Next today; CLI, TUI and native iOS clients later), and it is semantically versioned

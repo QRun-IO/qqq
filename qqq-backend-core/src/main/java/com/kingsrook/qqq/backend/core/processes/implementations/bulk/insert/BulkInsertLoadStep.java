@@ -25,6 +25,8 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.NonEditableFields;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
@@ -63,6 +65,20 @@ public class BulkInsertLoadStep extends LoadViaInsertStep implements ProcessSumm
    protected InputSource getInputSource()
    {
       return (QInputSource.USER);
+   }
+
+
+
+   /*******************************************************************************
+    ** The transform step has held what the person's file carried to the rule
+    ** for fields that are not editable, record by record, and has then run the
+    ** table's validations and customizers on the records, which fill such fields
+    ** in.  What these records carry in them now is the server's.
+    *******************************************************************************/
+   @Override
+   protected Set<String> getServerDecidedFields(RunBackendStepInput runBackendStepInput)
+   {
+      return (NonEditableFields.namesOf(QContext.getQInstance().getTable(runBackendStepInput.getValueString(FIELD_DESTINATION_TABLE))));
    }
 
 

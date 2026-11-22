@@ -23,6 +23,7 @@ package com.kingsrook.qqq.middleware.javalin.executors.io;
 
 import java.io.Serializable;
 import java.util.Map;
+import java.util.Set;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.middleware.javalin.specs.v1.responses.components.TableVariant;
 
@@ -39,6 +40,8 @@ public class TableUpdateInput extends AbstractMiddlewareInput
    private String                    primaryKey;
    private Map<String, Serializable> recordValues;
    private QRecord record;
+
+   private Set<String> serverDecidedFields;
 
 
 
@@ -233,6 +236,39 @@ public class TableUpdateInput extends AbstractMiddlewareInput
    public TableUpdateInput withTableVariant(TableVariant tableVariant)
    {
       this.tableVariant = tableVariant;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for serverDecidedFields - the fields of the record that the route
+    ** filled in itself (the name of an uploaded file), which the write says it
+    ** decided (InsertInput and UpdateInput: serverDecidedFields).
+    *******************************************************************************/
+   public Set<String> getServerDecidedFields()
+   {
+      return (this.serverDecidedFields);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for serverDecidedFields - see getServerDecidedFields.
+    *******************************************************************************/
+   public void setServerDecidedFields(Set<String> serverDecidedFields)
+   {
+      this.serverDecidedFields = serverDecidedFields;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for serverDecidedFields - see getServerDecidedFields.
+    *******************************************************************************/
+   public TableUpdateInput withServerDecidedFields(Set<String> serverDecidedFields)
+   {
+      this.serverDecidedFields = serverDecidedFields;
       return (this);
    }
 

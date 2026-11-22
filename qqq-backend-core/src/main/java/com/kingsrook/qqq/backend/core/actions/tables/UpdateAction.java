@@ -54,10 +54,10 @@ import com.kingsrook.qqq.backend.core.actions.scripts.ScriptExecutionIsolation;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociatedRecordDiscovery;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociatedRecordUpdate;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociationJoin;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.NonEditableFields;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.QueryStatManager;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.RecordVersionCheck;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.RestoreWriteHelper;
-import com.kingsrook.qqq.backend.core.actions.tables.helpers.ServerSetCreateDate;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.TableWriteCapabilities;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.UniqueKeyHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.UserSuppliedValueTypes;
@@ -258,6 +258,14 @@ public class UpdateAction
       List<QRecord> everyRecord = updateInput.getRecords();
       List<QRecord> refused     = UserSuppliedValueTypes.apply(updateInput, table, everyRecord);
       UserSuppliedValueTypes.applyToExpectedVersions(updateInput, table, refused);
+
+      ///////////////////////////////////////////////////////////////////////////////////
+      // and a person does not change a field that is not editable: looked at here,   //
+      // once, on the record as it was sent, before this action or a customizer sets  //
+      // any field of its own.  the stored record is read for it only when a record   //
+      // carries a value for such a field.                                            //
+      ///////////////////////////////////////////////////////////////////////////////////
+      NonEditableFields.refuseOnUpdate(updateInput, table, everyRecord, Optional.empty(), refused);
       if(refused.isEmpty())
       {
          return (executeTyped(updateInput, table, failOnRecordErrors));
@@ -748,6 +756,15 @@ public class UpdateAction
       ///////////////////////////////////////////////////////////////////////////////////
       List<QRecord> everyRecord = updateInput.getRecords();
       List<QRecord> refused     = UserSuppliedValueTypes.apply(updateInput, updateInput.getTable(), everyRecord);
+      if(!nativePrefetch && !skipTableCustomizer)
+      {
+         ////////////////////////////////////////////////////////////////////////////////
+         // a preview of records that are still as a person sent them: execute has    //
+         // looked already (and has since set fields of its own), and a caller that   //
+         // has run a customizer on the records looks before it does                  //
+         ////////////////////////////////////////////////////////////////////////////////
+         NonEditableFields.refuseOnUpdate(updateInput, updateInput.getTable(), everyRecord, oldRecordList, refused);
+      }
       if(refused.isEmpty())
       {
          performValidationsOfTyped(updateInput, oldRecordList, isPreview, nativePrefetch, skipTableCustomizer);
@@ -777,7 +794,6 @@ public class UpdateAction
    private void performValidationsOfTyped(UpdateInput updateInput, Optional<List<QRecord>> oldRecordList, boolean isPreview, boolean nativePrefetch, boolean skipTableCustomizer) throws QException
    {
       QTableMetaData table = updateInput.getTable();
-      ServerSetCreateDate.removeFromAPersonsUpdate(updateInput, table);
       if(skipsCustomizers(updateInput))
       {
          ScriptExecutionIsolation.guardCustomizerSkippedUpdate(updateInput, oldRecordList);
@@ -1336,6 +1352,7 @@ public class UpdateAction
                childInput.setFlags(updateInput.getFlags());
                childInput.setTableName(association.getAssociatedTableName());
                childInput.setRecords(nextLevelUpdates);
+               childInput.setServerDecidedFields(NonEditableFields.joinFields(table, association));
                UpdateOutput childOutput = new UpdateAction().execute(childInput, failOnRecordErrors);
                copyAssociatedResults(associatedTable, childOutput.getRecords(), nextLevelUpdates, originalUpdates, privateUpdateFields);
             }
@@ -1347,6 +1364,7 @@ public class UpdateAction
                childInput.setFlags(updateInput.getFlags());
                childInput.setTableName(association.getAssociatedTableName());
                childInput.setRecords(nextLevelInserts);
+               childInput.setServerDecidedFields(NonEditableFields.joinFields(table, association));
                InsertOutput childOutput = new InsertAction().execute(childInput, failOnRecordErrors);
                copyAssociatedResults(associatedTable, childOutput.getRecords(), nextLevelInserts, originalInserts, privateInsertFields);
             }

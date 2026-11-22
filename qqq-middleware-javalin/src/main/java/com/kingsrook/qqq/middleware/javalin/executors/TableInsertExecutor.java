@@ -66,6 +66,7 @@ public class TableInsertExecutor extends AbstractMiddlewareExecutor<TableInsertI
          InsertInput insertInput = new InsertInput();
          insertInput.setTableName(input.getTableName());
          insertInput.setInputSource(QInputSource.USER);
+         insertInput.setServerDecidedFields(input.getServerDecidedFields());
 
          PermissionsHelper.checkTablePermissionThrowing(insertInput, TablePermissionSubType.INSERT);
 

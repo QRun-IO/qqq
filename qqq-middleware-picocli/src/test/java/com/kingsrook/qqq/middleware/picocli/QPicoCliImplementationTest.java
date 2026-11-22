@@ -598,6 +598,43 @@ class QPicoCliImplementationTest
 
 
    /*******************************************************************************
+    ** A field that is not editable is not set from the command line: an update
+    ** that would change it, and an insert that carries it, say so and store
+    ** nothing; an update that names the stored value is made.
+    *******************************************************************************/
+   @Test
+   public void test_tableWritesOfAFieldThatIsNotEditableAreRefused() throws Exception
+   {
+      QInstance qInstance = TestUtils.defineInstance();
+      qInstance.getTable("person").getField("email").setIsEditable(false);
+      String[] storedEmail = new String[1];
+      TestUtils.runTestSql("SELECT email FROM person WHERE id=5", (rs ->
+      {
+         assertTrue(rs.next());
+         storedEmail[0] = rs.getString(1);
+      }));
+
+      TestOutput update = testCli(qInstance, "person", "update", "--primaryKey=5", "--field-firstName=Lucy", "--field-email=forged@example.com");
+      assertThat(update.getOutput() + update.getError()).contains("Email cannot be changed.");
+      assertRowValueById("person", "first_name", "Garret", 5);
+      assertRowValueById("person", "email", storedEmail[0], 5);
+
+      TestOutput insert = testCli(qInstance, "person", "insert", "--field-firstName=Lucy", "--field-lastName=Lu", "--field-email=lucy@example.com");
+      assertThat(insert.getOutput() + insert.getError()).contains("Email cannot be set.");
+      TestUtils.runTestSql("SELECT COUNT(*) FROM person", (rs ->
+      {
+         assertTrue(rs.next());
+         assertEquals(5, rs.getInt(1));
+      }));
+
+      TestOutput sameValue = testCli(qInstance, "person", "update", "--primaryKey=5", "--field-firstName=Lucy", "--field-email=" + storedEmail[0]);
+      assertThat(sameValue.getOutput() + sameValue.getError()).doesNotContain("cannot be changed");
+      assertRowValueById("person", "first_name", "Lucy", 5);
+   }
+
+
+
+   /*******************************************************************************
     ** test running a delete without enough args
     **
     *******************************************************************************/

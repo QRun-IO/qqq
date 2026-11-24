@@ -1124,6 +1124,21 @@ public class UpdateAction
 
 
    /*******************************************************************************
+    ** What the record of an update is answered when there is no stored record
+    ** for it (none at all, or none the source of the update can read).
+    **
+    ** @param table the table of the update
+    ** @param keyValue the key the record was sent with
+    *******************************************************************************/
+   public static NotFoundStatusMessage notFoundToUpdate(QTableMetaData table, Serializable keyValue)
+   {
+      QFieldMetaData primaryKeyField = table.getField(table.getPrimaryKeyField());
+      return (new NotFoundStatusMessage("No record was found to update for " + primaryKeyField.getLabel() + " = " + ClassifiedValues.diagnostic(table, primaryKeyField.getName(), keyValue)));
+   }
+
+
+
+   /*******************************************************************************
     ** Note - the "can be accessed" part of this method name - it implies that
     ** records that you can't see because of security - that they won't be found
     ** by the query here, so it's the same to you as if they don't exist at all!
@@ -1173,7 +1188,7 @@ public class UpdateAction
          Object key = AssociatedRecordUpdate.primaryKey(table, record);
          if(!lookedUpRecords.containsKey(key))
          {
-            record.addError(new NotFoundStatusMessage("No record was found to update for " + primaryKeyField.getLabel() + " = " + ClassifiedValues.diagnostic(table, primaryKeyField.getName(), value)));
+            record.addError(notFoundToUpdate(table, value));
          }
          else if(authorizedOldRecords != null)
          {

@@ -55,6 +55,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.tables.Association;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.statusmessages.BadInputStatusMessage;
 import com.kingsrook.qqq.backend.core.model.statusmessages.FieldBadInputStatusMessage;
+import com.kingsrook.qqq.backend.core.model.statusmessages.NotFoundStatusMessage;
 import com.kingsrook.qqq.backend.core.model.statusmessages.QErrorMessage;
 import com.kingsrook.qqq.backend.core.utils.CollectionUtils;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
@@ -76,9 +77,11 @@ import com.kingsrook.qqq.backend.core.utils.ValueUtils;
  **   of the update goes on.  Values are compared as the type of the field, a
  **   date-time to the precision that is stored, text whatever its line endings.
  **   The stored record is read as the update itself reads it.  A value that
- **   cannot be compared is refused: when the stored record is not found, and
- **   when the person may not read the table or the field (so that what is
- **   answered says nothing of a value they are not shown).
+ **   cannot be compared is refused, whatever it is: when the person may not
+ **   read the table or the field (so that what is answered says nothing of a
+ **   value they are not shown).  A record that was read for and not found is
+ **   not written either: it is answered as the update answers a record it does
+ **   not find, whatever was sent for it.
  ** - an insert that carries a value for such a field is refused the same way,
  **   unless the value is the field's own default.
  **
@@ -309,17 +312,30 @@ public final class NonEditableFields
 
       if(!held.isEmpty())
       {
-         Map<Serializable, QRecord> storedByKey = storedByKey(reader, table, held, stored);
+         Optional<Map<Serializable, QRecord>> read = storedByKey(reader, table, held, stored);
          for(Map.Entry<QRecord, List<QFieldMetaData>> entry : held.entrySet())
          {
             QRecord record       = entry.getKey();
-            QRecord storedRecord = storedByKey.get(key(table, record.getValue(primaryKey)));
+            QRecord storedRecord = read.isPresent() ? read.get().get(key(table, record.getValue(primaryKey))) : null;
+            if(read.isPresent() && storedRecord == null)
+            {
+               ///////////////////////////////////////////////////////////////////////////
+               // the stored records were read as the update itself reads them, and    //
+               // there is none for this record (none for this person, or none at     //
+               // all): it is not written, and is answered as the update answers a    //
+               // record it does not find - which says nothing of what was sent       //
+               ///////////////////////////////////////////////////////////////////////////
+               addNotFoundOnce(record, UpdateAction.notFoundToUpdate(table, key(table, record.getValue(primaryKey))));
+               refused.add(record);
+               continue;
+            }
+
             for(QFieldMetaData field : entry.getValue())
             {
                ///////////////////////////////////////////////////////////////////////////
-               // a value is let through only when it is seen to be the stored one: no //
-               // stored record to compare with (none for this person, or none at all) //
-               // and no stored value this person is shown both refuse                 //
+               // a value is let through only when it is seen to be the stored one: a //
+               // person who may not read the table, and a stored value this person   //
+               // is not shown, both refuse                                            //
                ///////////////////////////////////////////////////////////////////////////
                if(storedRecord != null && storedRecord.getValues() != null && isShownTo(table, field) && storedRecord.getValues().containsKey(field.getName())
                   && isSame(table, field, record.getValue(field.getName()), storedRecord.getValue(field.getName())))
@@ -401,10 +417,11 @@ public final class NonEditableFields
     ** The stored records of these records, by key: the ones the caller has, or
     ** read as the update itself reads the records it is about to write (as the
     ** person, so they compare only with records they can read, and with the key
-    ** of each record kept whatever of it they are shown).  None, without a read,
-    ** for a person who may not read the table.
+    ** of each record kept whatever of it they are shown).  Empty, without a
+    ** read, for a person who may not read the table: nothing is compared, and
+    ** nothing is said of which records there are.
     *******************************************************************************/
-   private static Map<Serializable, QRecord> storedByKey(Reader reader, QTableMetaData table, Map<QRecord, List<QFieldMetaData>> held, Optional<List<QRecord>> stored) throws QException
+   private static Optional<Map<Serializable, QRecord>> storedByKey(Reader reader, QTableMetaData table, Map<QRecord, List<QFieldMetaData>> held, Optional<List<QRecord>> stored) throws QException
    {
       String      primaryKey = table.getPrimaryKeyField();
       UpdateInput readInput  = new UpdateInput();
@@ -413,11 +430,11 @@ public final class NonEditableFields
       readInput.setTransaction(reader.transaction());
       if(!PermissionsHelper.hasTablePermission(readInput, table.getName(), TablePermissionSubType.READ))
       {
-         return (Map.of());
+         return (Optional.empty());
       }
 
       List<QRecord> storedRecords;
-      if(stored.isPresent())
+      if(stored.isPresent() && !stored.get().isEmpty())
       {
          storedRecords = stored.get();
       }
@@ -433,7 +450,7 @@ public final class NonEditableFields
          keys.remove(null);
          if(keys.isEmpty())
          {
-            return (Map.of());
+            return (Optional.empty());
          }
 
          List<QRecord> toRead = new ArrayList<>();
@@ -454,7 +471,7 @@ public final class NonEditableFields
          }
       }
       byKey.remove(null);
-      return (byKey);
+      return (Optional.of(byKey));
    }
 
 
@@ -685,6 +702,23 @@ public final class NonEditableFields
    private static String label(QFieldMetaData field)
    {
       return (StringUtils.hasContent(field.getLabel()) ? field.getLabel() : field.getName());
+   }
+
+
+
+   /*******************************************************************************
+    ** Say a record was not found unless it says so already.
+    *******************************************************************************/
+   private static void addNotFoundOnce(QRecord record, NotFoundStatusMessage message)
+   {
+      for(QErrorMessage error : CollectionUtils.nonNullList(record.getErrors()))
+      {
+         if(error instanceof NotFoundStatusMessage)
+         {
+            return;
+         }
+      }
+      record.addError(message);
    }
 
 

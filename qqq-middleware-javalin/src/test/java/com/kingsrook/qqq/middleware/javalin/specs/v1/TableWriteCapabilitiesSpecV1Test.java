@@ -23,7 +23,9 @@ package com.kingsrook.qqq.middleware.javalin.specs.v1;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizerInterface;
@@ -33,6 +35,7 @@ import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
 import com.kingsrook.qqq.backend.core.context.CapturedContext;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.health.HealthMetaDataProvider;
 import com.kingsrook.qqq.backend.core.model.actions.tables.delete.DeleteInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
@@ -43,9 +46,15 @@ import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.DynamicDefaultValueBehavior;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
+import com.kingsrook.qqq.backend.core.model.metadata.joins.JoinOn;
+import com.kingsrook.qqq.backend.core.model.metadata.joins.JoinType;
+import com.kingsrook.qqq.backend.core.model.metadata.joins.QJoinMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.Association;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.Capability;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
+import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.model.session.QSystemUserSession;
+import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModuleCustomizerInterface;
 import com.kingsrook.qqq.middleware.javalin.TestUtils;
 import com.kingsrook.qqq.middleware.javalin.specs.AbstractEndpointSpec;
 import com.kingsrook.qqq.middleware.javalin.specs.SpecTestBase;
@@ -66,6 +75,10 @@ class TableWriteCapabilitiesSpecV1Test extends SpecTestBase
    private static final List<Capability> WRITES = List.of(Capability.TABLE_INSERT, Capability.TABLE_UPDATE, Capability.TABLE_DELETE);
 
    private static final String EVERY_WRITE = "ledgerWithEveryWrite";
+
+   private static final String WITH_HISTORY = "ledgerWithHistory";
+
+   private static final String HISTORY = "ledgerHistory";
 
    private static final AtomicInteger CUSTOMIZER_CALLS = new AtomicInteger();
 
@@ -159,6 +172,17 @@ class TableWriteCapabilitiesSpecV1Test extends SpecTestBase
          qInstance.addTable(table(without(off)).withoutCapability(off));
       }
       qInstance.addTable(table(EVERY_WRITE));
+
+      ///////////////////////////////////////////////////////////////////////////
+      // a ledger whose history takes no write from a person, and core's own  //
+      // health tables (a check takes updates, its results take no write)     //
+      ///////////////////////////////////////////////////////////////////////////
+      qInstance.addTable(table(WITH_HISTORY).withAssociation(new Association().withName("history").withAssociatedTableName(HISTORY).withJoinName("ledgerJoinHistory")));
+      qInstance.addTable(table(HISTORY).withLabel("Ledger History").withField(new QFieldMetaData("ledgerId", QFieldType.INTEGER))
+         .withoutCapabilities(Capability.TABLE_INSERT, Capability.TABLE_UPDATE, Capability.TABLE_DELETE));
+      qInstance.addJoin(new QJoinMetaData().withName("ledgerJoinHistory").withLeftTable(WITH_HISTORY).withRightTable(HISTORY).withType(JoinType.ONE_TO_MANY).withJoinOn(new JoinOn("id", "ledgerId")));
+      new HealthMetaDataProvider().defineAll(qInstance, TestUtils.BACKEND_NAME_MEMORY, null);
+      qInstance.getAuthentication().setCustomizer(new QCodeReference(MayWriteHealth.class));
       return (qInstance);
    }
 
@@ -289,6 +313,130 @@ class TableWriteCapabilitiesSpecV1Test extends SpecTestBase
 
 
 
+   /*******************************************************************************
+    ** A session that may read and write the health tables.
+    *******************************************************************************/
+   public static class MayWriteHealth implements QAuthenticationModuleCustomizerInterface
+   {
+      /***************************************************************************
+       **
+       ***************************************************************************/
+      @Override
+      public void customizeSession(QInstance instance, QSession session, Map<String, Object> context)
+      {
+         session.withPermissions("health.read", "health.write");
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Records sent with their parent are held to their own table: the history of
+    ** a ledger takes no write from a person, by itself or sent with its ledger.
+    ** A refusal is 403, it says which write the table does not take, no
+    ** customizer is called, and the ledger and every entry of its history are
+    ** what they were.  The delete of the ledger still takes its history with it.
+    *******************************************************************************/
+   @Test
+   void recordsSentWithTheirParentAreHeldToTheirOwnTable() throws Exception
+   {
+      seed(WITH_HISTORY);
+      write(HISTORY,
+         new QRecord().withValue("id", 21).withValue("ledgerId", 2).withValue("name", "opened"),
+         new QRecord().withValue("id", 22).withValue("ledgerId", 2).withValue("name", "posted"),
+         new QRecord().withValue("id", 31).withValue("ledgerId", 3).withValue("name", "opened"));
+      List<String> before = rows(WITH_HISTORY, HISTORY);
+      String       path   = getBaseUrlAndPath() + "/table/" + WITH_HISTORY;
+
+      Map<String, String> refusals = new LinkedHashMap<>();
+      refusals.put("{\"history\":[{\"id\":\"21\",\"name\":\"rewritten\"},{\"id\":\"22\"}]}", "Records of Ledger History cannot be changed.");
+      refusals.put("{\"history\":[{\"name\":\"added\"}]}", "Records cannot be added to Ledger History.");
+      refusals.put("{\"history\":[]}", "Records of Ledger History cannot be deleted.");
+      for(Map.Entry<String, String> refusal : refusals.entrySet())
+      {
+         HttpResponse<String> response = Unirest.patch(path + "/2").multiPartContent().field("name", "Changed").field("associations", refusal.getKey()).asString();
+         assertThat(response.getStatus()).as(refusal.getKey() + ": " + response.getBody()).isEqualTo(403);
+         assertThat(response.getBody()).contains(refusal.getValue());
+         assertThat(rows(WITH_HISTORY, HISTORY)).as("the ledger and its history are what they were, after " + refusal.getKey()).isEqualTo(before);
+      }
+
+      HttpResponse<String> insert = Unirest.post(path).multiPartContent().field("name", "Added").field("associations", "{\"history\":[{\"name\":\"added\"}]}").asString();
+      assertThat(insert.getStatus()).as(insert.getBody()).isEqualTo(403);
+      assertThat(insert.getBody()).contains("Records cannot be added to Ledger History.");
+      assertThat(rows(WITH_HISTORY, HISTORY)).as("no ledger was added").isEqualTo(before);
+      assertThat(CUSTOMIZER_CALLS.get()).as("no customizer was called").isZero();
+
+      HttpResponse<String> byItself = Unirest.patch(path + "/2").multiPartContent().field("name", "Changed").asString();
+      assertThat(byItself.getStatus()).as(byItself.getBody()).isEqualTo(200);
+      assertThat(rows(WITH_HISTORY)).as("a ledger by itself is the person's to change").contains("2 Changed");
+
+      HttpResponse<String> delete = Unirest.delete(path + "/2").asString();
+      assertThat(delete.getStatus()).as(delete.getBody()).isBetween(200, 204);
+      assertThat(rows(WITH_HISTORY, HISTORY)).as("the delete of a ledger takes its history with it").containsExactly("1 One", "3 Three", "31 opened");
+   }
+
+
+
+   /*******************************************************************************
+    ** The same on core's own tables: a person who may change a health check
+    ** changes it, and does not add to, change or remove its results with it.
+    *******************************************************************************/
+   @Test
+   void theResultsOfAHealthCheckAreNotWrittenWithIt() throws Exception
+   {
+      write(HealthMetaDataProvider.CHECK_TABLE, new QRecord().withValue("id", 1).withValue("name", "database").withValue("label", "Database").withValue("enabled", true).withValue("intervalSeconds", 60));
+      write(HealthMetaDataProvider.RESULT_TABLE,
+         new QRecord().withValue("id", 101).withValue("healthCheckId", 1).withValue("slot", 1L).withValue("status", "DOWN").withValue("message", "the database was down").withValue("onDemandRequestId", ""),
+         new QRecord().withValue("id", 102).withValue("healthCheckId", 1).withValue("slot", 2L).withValue("status", "UP").withValue("message", "ok").withValue("onDemandRequestId", ""));
+      List<String> before = healthRows();
+      String       path   = getBaseUrlAndPath() + "/table/" + HealthMetaDataProvider.CHECK_TABLE + "/1";
+
+      for(String results : List.of("[]", "[{\"id\":\"102\"}]", "[{\"id\":\"101\",\"status\":\"UP\"},{\"id\":\"102\"}]", "[{\"id\":\"101\"},{\"id\":\"102\"},{\"status\":\"UP\",\"message\":\"added\",\"slot\":\"9\"}]"))
+      {
+         HttpResponse<String> response = Unirest.patch(path).multiPartContent().field("intervalSeconds", "30").field("associations", "{\"results\":" + results + "}").asString();
+         assertThat(response.getStatus()).as(results + ": " + response.getBody()).isEqualTo(403);
+         assertThat(healthRows()).as("the check and its results are what they were, after " + results).isEqualTo(before);
+      }
+
+      HttpResponse<String> byItself = Unirest.patch(path).multiPartContent().field("intervalSeconds", "30").asString();
+      assertThat(byItself.getStatus()).as(byItself.getBody()).isEqualTo(200);
+      assertThat(healthRows()).as("the check by itself is the person's to change").containsExactly("check 1 30", "result 101 DOWN the database was down", "result 102 UP ok");
+   }
+
+
+
+   /***************************************************************************
+    ** The health check and its results, read as the system.
+    ***************************************************************************/
+   private List<String> healthRows() throws Exception
+   {
+      List<String> rows = new ArrayList<>();
+      QContext.withTemporaryContext(new CapturedContext(serverQInstance, new QSystemUserSession()), () ->
+      {
+         new QueryAction().execute(new QueryInput(HealthMetaDataProvider.CHECK_TABLE)).getRecords().forEach(record -> rows.add("check " + record.getValue("id") + " " + record.getValue("intervalSeconds")));
+         new QueryAction().execute(new QueryInput(HealthMetaDataProvider.RESULT_TABLE)).getRecords().forEach(record -> rows.add("result " + record.getValue("id") + " " + record.getValueString("status") + " " + record.getValueString("message")));
+      });
+      return (rows.stream().sorted().toList());
+   }
+
+
+
+   /***************************************************************************
+    ** Written by the system.
+    ***************************************************************************/
+   private void write(String tableName, QRecord... records) throws Exception
+   {
+      QContext.withTemporaryContext(new CapturedContext(serverQInstance, new QSystemUserSession()), () ->
+      {
+         InsertInput insertInput = new InsertInput(tableName);
+         insertInput.setRecords(new ArrayList<>(List.of(records)));
+         new InsertAction().execute(insertInput).getRecords().forEach(record -> assertThat(record.getErrors()).isEmpty());
+      });
+      CUSTOMIZER_CALLS.set(0);
+   }
+
+
+
    /***************************************************************************
     ** One write of each kind, as a screen makes it: a row is added, row 2 is
     ** changed, row 3 is deleted.
@@ -326,13 +474,18 @@ class TableWriteCapabilitiesSpecV1Test extends SpecTestBase
 
 
    /***************************************************************************
-    ** Every row, as "id name", read as the system.
+    ** Every row of the tables, as "id name", read as the system.
     ***************************************************************************/
-   private List<String> rows(String tableName) throws Exception
+   private List<String> rows(String... tableNames) throws Exception
    {
       List<String> rows = new ArrayList<>();
       QContext.withTemporaryContext(new CapturedContext(serverQInstance, new QSystemUserSession()), () ->
-         new QueryAction().execute(new QueryInput(tableName)).getRecords().forEach(record -> rows.add(record.getValue("id") + " " + record.getValueString("name"))));
+      {
+         for(String tableName : tableNames)
+         {
+            new QueryAction().execute(new QueryInput(tableName)).getRecords().forEach(record -> rows.add(record.getValue("id") + " " + record.getValueString("name")));
+         }
+      });
       return (rows.stream().sorted().toList());
    }
 

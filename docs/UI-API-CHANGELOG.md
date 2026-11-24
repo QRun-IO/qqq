@@ -54,7 +54,13 @@ Behaviour change: a write of a table that does not have the capability for it
 `TABLE_UPDATE`, `DELETE /table/{tableName}/{primaryKey}` without `TABLE_DELETE`) is answered with
 403 and a message that says which write the table does not take; nothing is read or written and
 no customizer is called. The table's metadata has always listed its capabilities, and a client
-that offers only the writes listed there never makes such a request. An update no longer stores a
+that offers only the writes listed there never makes such a request. The capabilities listed are
+the ones this session has: one a table personalizer takes away is not listed and its write is
+answered with 403. Records sent in `associations` are held to their own table's capabilities
+(insert for a record without a key, update for one with a key, delete for a stored record the
+association is sent without): the request is answered with 403 naming the table, and neither the
+parent nor any record under it is written. A client does not send the association of a table
+whose metadata does not list the write. An update no longer stores a
 value sent for the table's create date; the response carries the stored record as before.
 No change to the document: no API or version change.
 

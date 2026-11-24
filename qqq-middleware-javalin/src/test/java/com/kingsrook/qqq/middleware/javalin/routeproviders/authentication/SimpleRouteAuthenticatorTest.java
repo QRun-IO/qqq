@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.Map;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
+import com.kingsrook.qqq.middleware.javalin.QJavalinImplementation;
 import com.kingsrook.qqq.middleware.javalin.TestUtils;
 import io.javalin.http.Context;
 import org.junit.jupiter.api.AfterEach;
@@ -44,6 +45,7 @@ class SimpleRouteAuthenticatorTest
 {
    private SimpleRouteAuthenticator authenticator;
    private Context mockContext;
+   private QInstance previousInstance;
 
 
    /*******************************************************************************
@@ -54,7 +56,13 @@ class SimpleRouteAuthenticatorTest
    {
       authenticator = new SimpleRouteAuthenticator();
       mockContext = mock(Context.class);
-      // QInstance not needed - authenticateRequest handles it
+
+      ///////////////////////////////////////////////////////////////////////////////
+      // authenticateRequest reads the middleware's static instance: set one here, //
+      // so the test does not depend on another test having run before it         //
+      ///////////////////////////////////////////////////////////////////////////////
+      previousInstance = QJavalinImplementation.getQInstance();
+      QJavalinImplementation.setQInstance(TestUtils.defineInstance());
    }
 
 
@@ -64,6 +72,7 @@ class SimpleRouteAuthenticatorTest
    @AfterEach
    void tearDown()
    {
+      QJavalinImplementation.setQInstance(previousInstance);
       QContext.clear();
    }
 

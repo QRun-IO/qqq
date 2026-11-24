@@ -81,13 +81,18 @@ public class BulkEditLoadStep extends LoadViaUpdateStep implements ProcessSummar
     ** chose to change: nothing in them is the server's.  A bulk edit from a file
     ** loads records its transform step has already held to the rule for fields
     ** that are not editable and has then run validations and customizers on.
+    **
+    ** That is so for the table the process is of, which is the table the
+    ** transform step held the file to.  Records loaded into any other table were
+    ** held to nothing, and nothing in them is taken as the server's.
     *******************************************************************************/
    @Override
    protected Set<String> getServerDecidedFields(RunBackendStepInput runBackendStepInput)
    {
-      if(getTransformStep() instanceof BulkInsertTransformStep)
+      String destinationTable = runBackendStepInput.getValueString(FIELD_DESTINATION_TABLE);
+      if(getTransformStep() instanceof BulkInsertTransformStep && destinationTable != null && destinationTable.equals(runBackendStepInput.getTableName()))
       {
-         return (NonEditableFields.namesOf(QContext.getQInstance().getTable(runBackendStepInput.getValueString(FIELD_DESTINATION_TABLE))));
+         return (NonEditableFields.namesOf(QContext.getQInstance().getTable(destinationTable)));
       }
       return (null);
    }

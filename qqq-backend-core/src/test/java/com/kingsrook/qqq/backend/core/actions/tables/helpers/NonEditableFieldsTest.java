@@ -49,8 +49,14 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
 import com.kingsrook.qqq.backend.core.model.actions.tables.update.ConditionalUpdateInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
+import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
+import com.kingsrook.qqq.backend.core.model.metadata.layout.QIcon;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.QFieldSection;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.Tier;
 import com.kingsrook.qqq.backend.core.model.statusmessages.QErrorMessage;
 import com.kingsrook.qqq.backend.core.modules.backend.implementations.memory.MemoryRecordStore;
 import com.kingsrook.qqq.backend.core.processes.implementations.bulk.edit.BulkEditTransformStep;
@@ -400,6 +406,82 @@ class NonEditableFieldsTest extends BaseTest
       input.setInputSource(QInputSource.USER);
 
       assertThatThrownBy(() -> new ConditionalUpdateAction().execute(input)).isInstanceOf(QBadRequestException.class).hasMessage("Email cannot be changed.");
+   }
+
+
+
+   /*******************************************************************************
+    ** The stored record is found by its key whatever a person is shown of it: on
+    ** a table whose key is hidden, a changed value is refused and nothing is
+    ** stored, and the stored value sent back is accepted.
+    *******************************************************************************/
+   @Test
+   void aTableWhoseKeyIsHiddenIsHeldTheSame() throws QException
+   {
+      QInstance instance = TestUtils.defineInstance();
+      instance.addTable(new QTableMetaData().withName("hiddenKey").withLabel("Hidden Key").withBackendName(TestUtils.MEMORY_BACKEND_NAME).withPrimaryKeyField("id")
+         .withField(new QFieldMetaData("id", QFieldType.INTEGER).withIsEditable(false).withIsHidden(true))
+         .withField(new QFieldMetaData("name", QFieldType.STRING))
+         .withField(new QFieldMetaData("status", QFieldType.STRING).withLabel("Status").withIsEditable(false))
+         .withSection(new QFieldSection("identity", new QIcon().withName("badge"), Tier.T1, List.of("name", "status"))));
+      reInitInstanceInContext(instance);
+      TestUtils.insertRecords(instance.getTable("hiddenKey"), List.of(new QRecord().withValue("id", 1).withValue("name", "a").withValue("status", "NEW")));
+
+      UpdateInput changed = new UpdateInput("hiddenKey").withInputSource(QInputSource.USER);
+      changed.setRecords(new ArrayList<>(List.of(new QRecord().withValue("id", 1).withValue("name", "b").withValue("status", "PAID"))));
+      assertThat(messages(new UpdateAction().execute(changed).getRecords().get(0))).containsExactly("Status cannot be changed.");
+      assertThat(TestUtils.queryTable("hiddenKey").get(0).getValueString("status")).as("the stored value stays").isEqualTo("NEW");
+      assertThat(TestUtils.queryTable("hiddenKey").get(0).getValueString("name")).as("nothing of the record is stored").isEqualTo("a");
+
+      UpdateInput sentBack = new UpdateInput("hiddenKey").withInputSource(QInputSource.USER);
+      sentBack.setRecords(new ArrayList<>(List.of(new QRecord().withValue("id", 1).withValue("name", "b").withValue("status", "NEW"))));
+      assertThat(messages(new UpdateAction().execute(sentBack).getRecords().get(0))).isEmpty();
+      assertThat(TestUtils.queryTable("hiddenKey").get(0).getValueString("name")).isEqualTo("b");
+   }
+
+
+
+   /*******************************************************************************
+    ** A value is let through only when it is seen to be the stored one.  With no
+    ** stored record to compare with, and for a field the person is not shown, it
+    ** is refused, whatever it is: also when it is the stored value.
+    *******************************************************************************/
+   @Test
+   void aValueThatCannotBeComparedIsRefused() throws QException
+   {
+      QRecord noSuchRecord = update(QInputSource.USER, new QRecord().withValue("id", 99).withValue("firstName", "Nobody").withValue("email", "nobody@example.com"));
+      assertThat(messages(noSuchRecord)).as("no stored record").contains("Email cannot be changed.");
+
+      List<String> before = TestUtils.queryTable(TABLE).stream().map(record -> record.getValue("id") + " " + record.getValueString("firstName")).sorted().toList();
+      table().getField("email").setIsHidden(true);
+      QRecord guessed = update(QInputSource.USER, new QRecord().withValue("id", 1).withValue("firstName", "Changed").withValue("email", "wrong@example.com"));
+      QRecord stored  = update(QInputSource.USER, new QRecord().withValue("id", 1).withValue("firstName", "Changed").withValue("email", "ada@example.com"));
+      assertThat(messages(guessed)).containsExactly("Email cannot be changed.");
+      assertThat(messages(stored)).as("the stored value of a field the person is not shown is answered as any other").isEqualTo(messages(guessed));
+      assertThat(TestUtils.queryTable(TABLE).stream().map(record -> record.getValue("id") + " " + record.getValueString("firstName")).sorted().toList()).as("nothing is stored").isEqualTo(before);
+   }
+
+
+
+   /*******************************************************************************
+    ** Text is the same whatever its line endings: a form sends a line break as
+    ** CR LF, whatever is stored.  The record is stored, the field is left as it
+    ** is stored.
+    *******************************************************************************/
+   @Test
+   void textIsTheSameWhateverItsLineEndings() throws QException
+   {
+      table().getField("lastName").setIsEditable(false);
+      TestUtils.insertRecords(table(), List.of(new QRecord().withValue("id", 3).withValue("firstName", "Edsger").withValue("lastName", "line one\nline two").withValue("email", "ed@example.com")));
+
+      QRecord sentBack = update(QInputSource.USER, new QRecord().withValue("id", 3).withValue("firstName", "Changed").withValue("lastName", "line one\r\nline two"));
+      assertThat(messages(sentBack)).isEmpty();
+      QRecord now = TestUtils.queryTable(TABLE).stream().filter(record -> Integer.valueOf(3).equals(record.getValueInteger("id"))).findFirst().orElseThrow();
+      assertThat(now.getValueString("firstName")).isEqualTo("Changed");
+      assertThat(now.getValueString("lastName")).as("what is stored is left as it is").isEqualTo("line one\nline two");
+
+      QRecord changed = update(QInputSource.USER, new QRecord().withValue("id", 3).withValue("lastName", "line one\r\nline three"));
+      assertThat(messages(changed)).as("other text is a change").isNotEmpty();
    }
 
 

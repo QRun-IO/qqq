@@ -141,6 +141,7 @@ public final class FailedRows
       ///////////////////////////////////////////////////
       SystemScope.call(() -> new ConditionalUpdateAction().execute(new ConditionalUpdateInput(TABLE_ROW_ERROR)
          .withValue("retryJobId", childId)
+         .withValue("modifyDate", Instant.now())
          .withFilter(new QQueryFilter()
             .withCriteria(new QFilterCriteria("jobId", QCriteriaOperator.EQUALS, jobId))
             .withCriteria(new QFilterCriteria("resolved", QCriteriaOperator.NOT_EQUALS_OR_IS_NULL, true)))));
@@ -172,6 +173,7 @@ public final class FailedRows
          {
             SystemScope.call(() -> new ConditionalUpdateAction().execute(new ConditionalUpdateInput(TABLE_ROW_ERROR)
                .withValue("resolved", true)
+               .withValue("modifyDate", Instant.now())
                .withFilter(new QQueryFilter(new QFilterCriteria("id", QCriteriaOperator.EQUALS, error.getValueInteger("id"))))));
          }
       }

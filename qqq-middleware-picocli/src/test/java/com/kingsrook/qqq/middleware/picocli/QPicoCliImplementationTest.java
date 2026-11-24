@@ -568,6 +568,36 @@ class QPicoCliImplementationTest
 
 
    /*******************************************************************************
+    ** An insert, an update and a delete of a table that does not have the
+    ** capability for it are refused: the command line says why and no row is
+    ** added, changed or deleted.
+    *******************************************************************************/
+   @Test
+   public void test_tableWritesWithoutTheirCapabilityAreRefused() throws Exception
+   {
+      QInstance qInstance = TestUtils.defineInstance();
+      qInstance.getTable("person").withoutCapabilities(Capability.TABLE_INSERT, Capability.TABLE_UPDATE, Capability.TABLE_DELETE);
+
+      TestOutput insert = testCli(qInstance, "person", "insert", "--field-firstName=Lucy", "--field-lastName=Lu", "--field-email=lucy@kingsrook.com");
+      assertThat(insert.getError()).contains("Records cannot be added to Person.");
+
+      TestOutput update = testCli(qInstance, "person", "update", "--primaryKey=5", "--field-firstName=Lucy");
+      assertThat(update.getError()).contains("Records of Person cannot be changed.");
+      assertRowValueById("person", "first_name", "Garret", 5);
+
+      TestOutput delete = testCli(qInstance, "person", "delete", "--primaryKey", "2,4");
+      assertThat(delete.getError()).contains("Records of Person cannot be deleted.");
+
+      TestUtils.runTestSql("SELECT COUNT(*) FROM person", (rs ->
+      {
+         assertTrue(rs.next());
+         assertEquals(5, rs.getInt(1));
+      }));
+   }
+
+
+
+   /*******************************************************************************
     ** test running a delete without enough args
     **
     *******************************************************************************/

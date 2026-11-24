@@ -292,7 +292,12 @@ public class JobLogWriter
     *******************************************************************************/
    private void update(Map<String, Serializable> values, QBackendTransaction transaction) throws QException
    {
-      new ConditionalUpdateAction().execute(new ConditionalUpdateInput(TABLE_JOB).withValues(values)
+      ///////////////////////////////////////////////////////////////////
+      // a progress write moves the job's modifyDate, in its statement //
+      ///////////////////////////////////////////////////////////////////
+      Map<String, Serializable> valuesToSet = new LinkedHashMap<>(values);
+      valuesToSet.putIfAbsent("modifyDate", Instant.now());
+      new ConditionalUpdateAction().execute(new ConditionalUpdateInput(TABLE_JOB).withValues(valuesToSet)
          .withFilter(new QQueryFilter(new QFilterCriteria("id", QCriteriaOperator.EQUALS, jobId))).withTransaction(transaction));
    }
 }

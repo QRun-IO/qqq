@@ -39,4 +39,20 @@ public interface InputSource
     *******************************************************************************/
    boolean shouldValidateRequiredFields();
 
+
+
+   /*******************************************************************************
+    ** Whether a write with this source is one a person makes (a request, a form,
+    ** a file they load), as opposed to one the application's own code makes.
+    **
+    ** A person's write is held to what a table says may be done to it: see
+    ** {@link com.kingsrook.qqq.backend.core.actions.tables.helpers.TableWriteCapabilities}.
+    ** False unless a source says otherwise: an application that defines a source
+    ** of its own that stands for a person overrides this to return true.
+    *******************************************************************************/
+   default boolean isAPerson()
+   {
+      return (false);
+   }
+
 }

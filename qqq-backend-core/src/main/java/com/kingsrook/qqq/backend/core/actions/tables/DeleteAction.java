@@ -120,8 +120,11 @@ public class DeleteAction
 
    /*******************************************************************************
     ** Input selection belongs to the caller, even after a failed recursive delete.
-    ** The delete a caller asks for is held to the table's capability; the deletes
-    ** an action makes as part of another write are not.
+    ** The delete a caller asks for is held to the table's capability.  The deletes
+    ** an action makes as part of another write are that action's to hold: an
+    ** update holds the stored records it is sent without before it writes, and
+    ** what a delete takes with it is the decision of the table whose record is
+    ** deleted.
     *******************************************************************************/
    private DeleteOutput execute(DeleteInput deleteInput, Set<Target> ancestors, boolean isCallersOwnWrite) throws QException
    {

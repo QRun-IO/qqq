@@ -507,8 +507,14 @@ public class EffectStore
          transaction.markRollbackOnly();
          throw (new QException("Effect review cannot replace its admitted transaction"));
       }
+      //////////////////////////////////////////////////////////////////////////////
+      // every conditional update moves the row's modifyDate, in the statement it //
+      // already runs (most callers pass the database clock they read)            //
+      //////////////////////////////////////////////////////////////////////////////
+      Map<String, Serializable> valuesToSet = new LinkedHashMap<>(values);
+      valuesToSet.putIfAbsent("modifyDate", Instant.now());
       return (SystemScope.call(() -> new ConditionalUpdateAction().execute(new ConditionalUpdateInput(TABLE_EFFECT)
-         .withValues(new LinkedHashMap<>(values)).withFilter(filter)
+         .withValues(valuesToSet).withFilter(filter)
          .withTransaction(boundTransaction == null ? transaction : boundTransaction))));
    }
 

@@ -243,8 +243,8 @@ public class TableUpdateInput extends AbstractMiddlewareInput
 
    /*******************************************************************************
     ** Getter for serverDecidedFields - the fields of the record that the route
-    ** filled in itself (the name of an uploaded file), which the write says it
-    ** decided (InsertInput and UpdateInput: serverDecidedFields).
+    ** filled in itself (the name of an uploaded file), which the update says it
+    ** decided (UpdateInput: serverDecidedFields).
     *******************************************************************************/
    public Set<String> getServerDecidedFields()
    {

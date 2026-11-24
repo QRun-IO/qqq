@@ -45,7 +45,6 @@ import com.kingsrook.qqq.backend.core.actions.permissions.TablePermissionSubType
 import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.FieldAccessHelper;
 import com.kingsrook.qqq.backend.core.actions.scripts.ScriptExecutionIsolation;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociationJoin;
-import com.kingsrook.qqq.backend.core.actions.tables.helpers.NonEditableFields;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.QueryStatManager;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.RestoreWriteHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.TableWriteCapabilities;
@@ -262,13 +261,6 @@ public class InsertAction extends AbstractQActionFunction<InsertInput, InsertOut
       //////////////////////////////////////////////////////////////////////////////////
       List<QRecord> everyRecord = insertInput.getRecords();
       List<QRecord> refused     = UserSuppliedValueTypes.apply(insertInput, table, everyRecord);
-
-      ///////////////////////////////////////////////////////////////////////////////////
-      // and a person does not set a field that is not editable: looked at here, once, //
-      // on the record as it was sent, before this action or a customizer fills in    //
-      // any field of its own                                                         //
-      ///////////////////////////////////////////////////////////////////////////////////
-      NonEditableFields.refuseOnInsert(insertInput, table, everyRecord, refused);
       if(refused.isEmpty())
       {
          return (executeTyped(insertInput, table, nativeRecords, originalIdentities, failOnRecordErrors));
@@ -319,7 +311,7 @@ public class InsertAction extends AbstractQActionFunction<InsertInput, InsertOut
       // run standard validators (as a preview - e.g., telling customizers  //
       // not to cause side effects - for a dry run, which then stops here). //
       /////////////////////////////////////////////////////////////////////////
-      performValidationsOfThisWrite(insertInput, insertInput.getDryRun(), false, false);
+      performValidationsOfThisWrite(insertInput, insertInput.getDryRun(), false);
       if(insertInput.getDryRun())
       {
          if(nativeRecords != null)
@@ -592,20 +584,15 @@ public class InsertAction extends AbstractQActionFunction<InsertInput, InsertOut
          insertInput.setTableMetaData(TableMetaDataPersonalizerAction.execute(insertInput));
          TableWriteCapabilities.checkRecordsSentWithThrowing(insertInput, insertInput.getTable(), insertInput.getRecords());
       }
-      performValidationsOfThisWrite(insertInput, isPreview, didAlreadyRunCustomizer, !didAlreadyRunCustomizer);
+      performValidationsOfThisWrite(insertInput, isPreview, didAlreadyRunCustomizer);
    }
 
 
 
    /*******************************************************************************
     ** The validations of an insert whose capability check is its caller's.
-    **
-    ** @param areRecordsAsSent whether the records are still as a person sent
-    ** them, so that this is the place to refuse a value for a field that is not
-    ** editable.  False when execute has done so already (it has since set fields
-    ** of its own), and for a caller that has run a customizer on the records.
     *******************************************************************************/
-   private void performValidationsOfThisWrite(InsertInput insertInput, boolean isPreview, boolean didAlreadyRunCustomizer, boolean areRecordsAsSent) throws QException
+   private void performValidationsOfThisWrite(InsertInput insertInput, boolean isPreview, boolean didAlreadyRunCustomizer) throws QException
    {
       if(CollectionUtils.nullSafeIsEmpty(insertInput.getRecords()))
       {
@@ -619,10 +606,6 @@ public class InsertAction extends AbstractQActionFunction<InsertInput, InsertOut
       ///////////////////////////////////////////////////////////////////////////////////
       List<QRecord> everyRecord = insertInput.getRecords();
       List<QRecord> refused     = UserSuppliedValueTypes.apply(insertInput, insertInput.getTable(), everyRecord);
-      if(areRecordsAsSent)
-      {
-         NonEditableFields.refuseOnInsert(insertInput, insertInput.getTable(), everyRecord, refused);
-      }
       if(refused.isEmpty())
       {
          performValidationsOfTyped(insertInput, isPreview, didAlreadyRunCustomizer);
@@ -836,7 +819,6 @@ public class InsertAction extends AbstractQActionFunction<InsertInput, InsertOut
             nextLevelInsertInput.setTransaction(insertInput.getTransaction());
             nextLevelInsertInput.setTableName(association.getAssociatedTableName());
             nextLevelInsertInput.setRecords(nextLevelInserts);
-            nextLevelInsertInput.setServerDecidedFields(NonEditableFields.joinFields(table, association));
             InsertOutput nextLevelInsertOutput = new InsertAction().execute(nextLevelInsertInput, failOnRecordErrors);
 
             ///////////////////////////////////////////////////////////////////////////////////////

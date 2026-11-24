@@ -23,6 +23,7 @@ package com.kingsrook.qqq.middleware.javalin.specs.v1;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
@@ -50,10 +51,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 
 /*******************************************************************************
- ** The table routes do not let a person set a field that is not editable: a
- ** save that would change one, and a create that carries one, are answered
- ** with 400 and a message that names the field and does not repeat the value,
- ** and nothing is stored; a save that sends the stored value back is stored.
+ ** The table routes do not let a person change a field that is not editable:
+ ** a save that would change one is answered with 400 and a message that names
+ ** the field and does not repeat the value, and nothing is stored; a save that
+ ** sends the stored value back is stored.  A create is not held to it: the
+ ** record is created with the values it is given.
  *******************************************************************************/
 class NonEditableFieldsSpecV1Test extends SpecTestBase
 {
@@ -95,13 +97,16 @@ class NonEditableFieldsSpecV1Test extends SpecTestBase
 
 
    /***************************************************************************
-    ** The standard instance, with a table whose status is not editable.
+    ** The standard instance, with a table whose status is not editable; the
+    ** owner and the species of a pet are not editable either.
     ***************************************************************************/
    @Override
    protected QInstance defineQInstance() throws QException
    {
       QInstance qInstance = TestUtils.defineInstance();
       qInstance.getTable(TestUtils.TABLE_NAME_PERSON).getField("photoFileName").setIsEditable(false);
+      qInstance.getTable(TestUtils.TABLE_NAME_PET).getField("ownerPersonId").setIsEditable(false);
+      qInstance.getTable(TestUtils.TABLE_NAME_PET).getField("species").setIsEditable(false);
       qInstance.addTable(new QTableMetaData()
          .withName(TABLE)
          .withLabel("Ledger")
@@ -202,26 +207,80 @@ class NonEditableFieldsSpecV1Test extends SpecTestBase
 
 
    /*******************************************************************************
-    ** A create that carries a status is answered with 400 and nothing is added;
-    ** one that carries none, or the field's own default, is stored.
+    ** A create that carries a status is stored with it; one that carries none
+    ** gets the field's default.  The create date is the server's, whatever is
+    ** sent.  The record that was created is then held to the rule: a save that
+    ** would change its status is refused.
     *******************************************************************************/
    @Test
-   void aCreateThatCarriesAFieldThatIsNotEditableIsRefused() throws Exception
+   void aCreateThatCarriesAFieldThatIsNotEditableIsStored() throws Exception
    {
       seed();
 
-      HttpResponse<String> refused = Unirest.post(getBaseUrlAndPath() + "/table/" + TABLE)
-         .multiPartContent().field("name", "Two").field("status", "FORGED").asString();
-      assertThat(refused.getStatus()).as(refused.getBody()).isEqualTo(400);
-      assertThat(refused.getBody()).contains("Status cannot be set.").doesNotContain("FORGED");
-      assertThat(rows()).containsExactly("1 One OPEN");
-
-      HttpResponse<String> without = Unirest.post(getBaseUrlAndPath() + "/table/" + TABLE).multiPartContent().field("name", "Two").asString();
+      HttpResponse<String> withAStatus = Unirest.post(getBaseUrlAndPath() + "/table/" + TABLE)
+         .multiPartContent().field("name", "Two").field("status", "PAID").field("createDate", "2001-01-01T00:00:00Z").asString();
+      assertThat(withAStatus.getStatus()).as(withAStatus.getBody()).isEqualTo(200);
+      HttpResponse<String> without = Unirest.post(getBaseUrlAndPath() + "/table/" + TABLE).multiPartContent().field("name", "Three").asString();
       assertThat(without.getStatus()).as(without.getBody()).isEqualTo(200);
-      HttpResponse<String> withTheDefault = Unirest.post(getBaseUrlAndPath() + "/table/" + TABLE)
-         .multiPartContent().field("name", "Three").field("status", "NEW").field("createDate", "2001-01-01T00:00:00Z").asString();
-      assertThat(withTheDefault.getStatus()).as(withTheDefault.getBody()).isEqualTo(200);
-      assertThat(rows()).containsExactly("1 One OPEN", "2 Two NEW", "3 Three NEW");
+      assertThat(rows()).containsExactly("1 One OPEN", "2 Two PAID", "3 Three NEW");
+      assertThat(stored()).as("the server sets the create date of an insert").allSatisfy(record -> assertThat(record.getValueInstant("createDate")).isAfter(Instant.parse("2020-01-01T00:00:00Z")));
+
+      assertASaveIsRefused(TABLE, 2, "status", "CHANGED", "Status cannot be changed.");
+      assertThat(rows()).containsExactly("1 One OPEN", "2 Two PAID", "3 Three NEW");
+   }
+
+
+
+   /*******************************************************************************
+    ** A pet is created with its owner named in the request, as a screen that
+    ** adds a pet to a person sends it; and a pet sent with a new person is
+    ** created with the species it carries, and that person as its owner.  The
+    ** owner of a pet is not changed afterwards.
+    *******************************************************************************/
+   @Test
+   void aChildIsCreatedWithItsLinkToItsParentAndTheLinkIsNotChangedAfterwards() throws Exception
+   {
+      HttpResponse<String> created = Unirest.post(getBaseUrlAndPath() + "/table/pet")
+         .multiPartContent().field("name", "Rex").field("species", "dog").field("ownerPersonId", "4").asString();
+      assertThat(created.getStatus()).as(created.getBody()).isEqualTo(200);
+      int petId = JsonUtils.toJSONObject(created.getBody()).getJSONObject("record").getJSONObject("values").getInt("id");
+      assertThat(pets()).contains(petId + " Rex dog 4");
+
+      HttpResponse<String> withItsParent = Unirest.post(getBaseUrlAndPath() + "/table/person")
+         .header("X-QQQ-Association-Format", "record-v1")
+         .field("firstName", "Pet").field("lastName", "Owner").field("email", "pet.owner@example.com")
+         .field("associations", """
+            {"pets": [{"values": {"name": "Fido", "species": "cat"}}]}""")
+         .asString();
+      assertThat(withItsParent.getStatus()).as(withItsParent.getBody()).isEqualTo(200);
+      int personId = JsonUtils.toJSONObject(withItsParent.getBody()).getJSONObject("record").getJSONObject("values").getInt("id");
+      assertThat(pets()).anyMatch(pet -> pet.endsWith(" Fido cat " + personId));
+
+      assertASaveIsRefused("pet", petId, "ownerPersonId", "5", "cannot be changed.");
+      assertThat(pets()).contains(petId + " Rex dog 4");
+   }
+
+
+
+   /*******************************************************************************
+    ** A copy is a create that carries the values of the record it was made from,
+    ** the ones that are not editable among them: it is stored with them.  The
+    ** copy is then held to the rule as any other record.
+    *******************************************************************************/
+   @Test
+   void aCopyIsCreatedWithTheValuesOfItsSource() throws Exception
+   {
+      seed();
+      QRecord source = stored().get(0);
+
+      HttpResponse<String> copy = Unirest.post(getBaseUrlAndPath() + "/table/" + TABLE).multiPartContent()
+         .field("name", source.getValueString("name")).field("status", source.getValueString("status"))
+         .field("createDate", source.getValueInstant("createDate").toString()).field("modifyDate", source.getValueInstant("modifyDate").toString()).asString();
+      assertThat(copy.getStatus()).as(copy.getBody()).isEqualTo(200);
+      assertThat(rows()).containsExactly("1 One OPEN", "2 One OPEN");
+
+      assertASaveIsRefused(TABLE, 2, "status", "CHANGED", "Status cannot be changed.");
+      assertThat(rows()).containsExactly("1 One OPEN", "2 One OPEN");
    }
 
 
@@ -229,7 +288,8 @@ class NonEditableFieldsSpecV1Test extends SpecTestBase
    /*******************************************************************************
     ** The name of an uploaded file is put in its field by the route: an upload
     ** is stored with its name though the file name field is not editable, on a
-    ** create and on a save; and a person still cannot send a name for it.
+    ** create and on a save; and a person still cannot change the name by
+    ** sending one.
     *******************************************************************************/
    @Test
    void anUploadSetsItsFileNameAndAPersonDoesNot() throws Exception
@@ -267,7 +327,35 @@ class NonEditableFieldsSpecV1Test extends SpecTestBase
 
 
    /***************************************************************************
-    ** One row, written by the system, with a status a person could not give it.
+    ** A save of one field that is not editable is answered with 400 and a
+    ** message that says so, without the value that was sent.
+    ***************************************************************************/
+   private void assertASaveIsRefused(String table, int id, String field, String value, String message)
+   {
+      HttpResponse<String> refused = Unirest.patch(getBaseUrlAndPath() + "/table/" + table + "/" + id).multiPartContent().field(field, value).asString();
+      assertThat(refused.getStatus()).as(refused.getBody()).isEqualTo(400);
+      assertThat(refused.getBody()).contains(message);
+      assertThat(JsonUtils.toJSONObject(refused.getBody()).getJSONArray("fieldErrors").getJSONObject(0).getString("field")).isEqualTo(field);
+   }
+
+
+
+   /***************************************************************************
+    ** Every pet, as "id name species owner", read as the system.
+    ***************************************************************************/
+   private List<String> pets() throws Exception
+   {
+      List<String> pets = new ArrayList<>();
+      QContext.withTemporaryContext(new CapturedContext(serverQInstance, new QSystemUserSession()), () ->
+         new QueryAction().execute(new QueryInput(TestUtils.TABLE_NAME_PET)).getRecords()
+            .forEach(record -> pets.add(record.getValue("id") + " " + record.getValueString("name") + " " + record.getValueString("species") + " " + record.getValue("ownerPersonId"))));
+      return (pets);
+   }
+
+
+
+   /***************************************************************************
+    ** One row, written by the system.
     ***************************************************************************/
    private void seed() throws Exception
    {

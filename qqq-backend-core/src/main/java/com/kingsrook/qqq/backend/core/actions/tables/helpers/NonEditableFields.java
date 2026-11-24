@@ -46,7 +46,6 @@ import com.kingsrook.qqq.backend.core.actions.tables.UpdateAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.model.actions.tables.InputSource;
-import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.DynamicDefaultValueBehavior;
@@ -63,36 +62,35 @@ import com.kingsrook.qqq.backend.core.utils.ValueUtils;
 
 
 /*******************************************************************************
- ** A field a table says is not editable is not set by a person.
+ ** A field a table says is not editable is not changed by a person.
  **
- ** A person's write (an input whose source says it is a person's, as
- ** QInputSource.USER is) is held to that here, for the write actions, so that
- ** it holds wherever such a write is made:
+ ** A person's update (an input whose source says it is a person's, as
+ ** QInputSource.USER is) is held to that here, for the update actions, so that
+ ** it holds wherever such an update is made.  An update that carries, for a
+ ** field that is not editable, a value that differs from the stored one is
+ ** refused: the record gets a bad-input error that names the field and does
+ ** not repeat the value, and is not written.  A value equal to the stored one
+ ** is not an attempt to change it (a client may send a whole record back): it
+ ** is taken out of the record and the rest of the update goes on.  Values are
+ ** compared as the type of the field, a date-time to the precision that is
+ ** stored, text whatever its line endings.  The stored record is read as the
+ ** update itself reads it.  A value that cannot be compared is refused,
+ ** whatever it is: when the person may not read the table or the field (so
+ ** that what is answered says nothing of a value they are not shown).  A
+ ** record that was read for and not found is not written either: it is
+ ** answered as the update answers a record it does not find, whatever was
+ ** sent for it.
  **
- ** - an update that carries, for a field that is not editable, a value that
- **   differs from the stored one is refused: the record gets a bad-input error
- **   that names the field and does not repeat the value, and is not written.
- **   A value equal to the stored one is not an attempt to change it (a client
- **   may send a whole record back): it is taken out of the record and the rest
- **   of the update goes on.  Values are compared as the type of the field, a
- **   date-time to the precision that is stored, text whatever its line endings.
- **   The stored record is read as the update itself reads it.  A value that
- **   cannot be compared is refused, whatever it is: when the person may not
- **   read the table or the field (so that what is answered says nothing of a
- **   value they are not shown).  A record that was read for and not found is
- **   not written either: it is answered as the update answers a record it does
- **   not find, whatever was sent for it.
- ** - an insert that carries a value for such a field is refused the same way,
- **   unless the value is the field's own default.
+ ** Not held to it: the primary key (it names the record); the modify date,
+ ** which the server sets on the update whatever was sent; and the fields the
+ ** code making the update says it decided itself (UpdateInput:
+ ** serverDecidedFields).  An update by the system is not looked at.
  **
- ** Not held to it: the primary key (it names the record); a field whose value
- ** the server sets on this write whatever was sent (the modify date, and on an
- ** insert the create date); and the fields the code making the write says it
- ** decided itself (InsertInput and UpdateInput: serverDecidedFields).  A write
- ** by the system is not looked at.
+ ** An insert is not looked at either: a record that is being created is given
+ ** its values, also for a field that is not editable.
  **
- ** Records sent with their parent are looked at with it: a parent is not
- ** written without a record that was refused.
+ ** Records sent with their parent that are updates themselves are looked at
+ ** with it: a parent is not written without a record that was refused.
  *******************************************************************************/
 public final class NonEditableFields
 {
@@ -128,34 +126,6 @@ public final class NonEditableFields
          }
       }
       return (names);
-   }
-
-
-
-   /*******************************************************************************
-    ** Refuse the records of a person's insert that carry a value for a field
-    ** that is not editable.
-    **
-    ** @param input the insert
-    ** @param table the table as the action uses it
-    ** @param records the records being inserted, with their values typed
-    ** @param refused the records already refused; records refused here are added
-    *******************************************************************************/
-   public static void refuseOnInsert(InsertInput input, QTableMetaData table, List<QRecord> records, List<QRecord> refused) throws QException
-   {
-      if(table == null || !TableWriteCapabilities.isAPersonsWrite(input))
-      {
-         return;
-      }
-
-      Set<QRecord> out = identitySet(refused);
-      for(QRecord record : CollectionUtils.nonNullList(records))
-      {
-         if(record != null && !out.contains(record) && !insertIsAccepted(table, record, nonNull(input.getServerDecidedFields())))
-         {
-            refused.add(record);
-         }
-      }
    }
 
 
@@ -201,7 +171,7 @@ public final class NonEditableFields
     *******************************************************************************/
    public static boolean isHeldOnUpdate(QTableMetaData table, QFieldMetaData field)
    {
-      return (isHeld(table, field, Set.of(), false, false));
+      return (isHeld(table, field, Set.of(), false));
    }
 
 
@@ -230,59 +200,8 @@ public final class NonEditableFields
 
 
    /*******************************************************************************
-    ** One record of an insert, and the records sent with it.
-    *******************************************************************************/
-   private static boolean insertIsAccepted(QTableMetaData table, QRecord record, Set<String> serverDecided) throws QException
-   {
-      boolean accepted = true;
-      if(record.getValues() != null)
-      {
-         for(String fieldName : new ArrayList<>(record.getValues().keySet()))
-         {
-            QFieldMetaData field = table.getFields() == null ? null : table.getFields().get(fieldName);
-            if(!isHeld(table, field, serverDecided, true, false))
-            {
-               continue;
-            }
-
-            Serializable value = record.getValue(fieldName);
-            if(isNoValue(value) || isSame(table, field, value, field.getDefaultValue()))
-            {
-               continue;
-            }
-
-            addErrorOnce(record, new FieldBadInputStatusMessage(field.getName(), label(field) + " cannot be set."));
-            accepted = false;
-         }
-      }
-
-      for(Map.Entry<String, List<QRecord>> entry : CollectionUtils.nonNullMap(record.getAssociatedRecords()).entrySet())
-      {
-         Association association = association(table, entry.getKey());
-         if(association == null)
-         {
-            continue;
-         }
-
-         QTableMetaData associatedTable = QContext.getQInstance().getTable(association.getAssociatedTableName());
-         Set<String>    joinFields      = joinFields(table, association);
-         for(QRecord associated : CollectionUtils.nonNullList(entry.getValue()))
-         {
-            if(associated != null && associatedTable != null && !insertIsAccepted(associatedTable, associated, joinFields))
-            {
-               addErrorOnce(record, "A record of " + entry.getKey() + " that was sent with it was refused.");
-               accepted = false;
-            }
-         }
-      }
-      return (accepted);
-   }
-
-
-
-   /*******************************************************************************
     ** The records of an update (of one table) that are refused, with the
-    ** records sent with them looked at too.
+    ** records sent with them that are updates looked at too.
     *******************************************************************************/
    private static List<QRecord> updatesRefused(Reader reader, QTableMetaData table, List<QRecord> records, Set<String> serverDecided, Optional<List<QRecord>> stored) throws QException
    {
@@ -299,7 +218,7 @@ public final class NonEditableFields
          for(String fieldName : record.getValues() == null ? List.<String>of() : new ArrayList<>(record.getValues().keySet()))
          {
             QFieldMetaData field = table.getFields() == null ? null : table.getFields().get(fieldName);
-            if(isHeld(table, field, serverDecided, false, reader.keepsModifyDate()))
+            if(isHeld(table, field, serverDecided, reader.keepsModifyDate()))
             {
                fields.add(field);
             }
@@ -352,9 +271,9 @@ public final class NonEditableFields
       }
 
       ///////////////////////////////////////////////////////////////////////////////
-      // the records sent with these: one with a key is an update of its own     //
-      // table, one without is an insert; a record is not written without a      //
-      // record that was sent with it                                             //
+      // the records sent with these: one with a key is an update of its own       //
+      // table, and a record is not written without it; one without a key is an    //
+      // insert, which is not looked at                                            //
       ///////////////////////////////////////////////////////////////////////////////
       for(Association association : CollectionUtils.nonNullList(table.getAssociations()))
       {
@@ -376,15 +295,10 @@ public final class NonEditableFields
                   continue;
                }
 
-               parentOf.put(associated, record);
                if(associatedTable.getPrimaryKeyField() != null && associated.getValue(associatedTable.getPrimaryKeyField()) != null)
                {
+                  parentOf.put(associated, record);
                   updates.add(associated);
-               }
-               else if(!insertIsAccepted(associatedTable, associated, joinFields))
-               {
-                  addErrorOnce(record, "A record of " + association.getName() + " that was sent with it was refused.");
-                  refused.add(record);
                }
             }
          }
@@ -496,26 +410,19 @@ public final class NonEditableFields
 
 
    /*******************************************************************************
-    ** Is a value sent for this field one a person may not set?
+    ** Is a value sent for this field one a person's update may not change?
     **
-    ** @param isInsert on an insert the server sets the create date whatever
-    ** was sent, so what was sent for it sets nothing
     ** @param keepsModifyDate an update that was told not to set the modify date
     ** stores the one it is sent
     *******************************************************************************/
-   private static boolean isHeld(QTableMetaData table, QFieldMetaData field, Set<String> serverDecided, boolean isInsert, boolean keepsModifyDate)
+   private static boolean isHeld(QTableMetaData table, QFieldMetaData field, Set<String> serverDecided, boolean keepsModifyDate)
    {
       if(field == null || field.getIsEditable() || field.getName().equals(table.getPrimaryKeyField()) || serverDecided.contains(field.getName()))
       {
          return (false);
       }
 
-      DynamicDefaultValueBehavior behavior = field.getBehaviorOnlyIfSet(DynamicDefaultValueBehavior.class);
-      if(behavior == DynamicDefaultValueBehavior.MODIFY_DATE && !keepsModifyDate)
-      {
-         return (false);
-      }
-      return (!(behavior == DynamicDefaultValueBehavior.CREATE_DATE && isInsert));
+      return (field.getBehaviorOnlyIfSet(DynamicDefaultValueBehavior.class) != DynamicDefaultValueBehavior.MODIFY_DATE || keepsModifyDate);
    }
 
 
@@ -635,23 +542,6 @@ public final class NonEditableFields
       {
          return (null);
       }
-   }
-
-
-
-   /*******************************************************************************
-    **
-    *******************************************************************************/
-   private static Association association(QTableMetaData table, String name)
-   {
-      for(Association association : CollectionUtils.nonNullList(table.getAssociations()))
-      {
-         if(name != null && name.equals(association.getName()))
-         {
-            return (association);
-         }
-      }
-      return (null);
    }
 
 

@@ -157,7 +157,6 @@ public class TableInsertSpecV1 extends AbstractEndpointSpec<TableInsertInput, Ta
       record.setTableName(tableName);
       QJavalinImplementation.setRecordValuesForInsertOrUpdate(context, QContext.getQInstance().getTable(tableName), record, insertInput);
       input.setRecord(record);
-      input.setServerDecidedFields(insertInput.getServerDecidedFields());
       return (input);
    }
 

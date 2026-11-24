@@ -567,10 +567,10 @@ public class UpdateInput extends AbstractTableActionInput
 
    /*******************************************************************************
     ** Getter for serverDecidedFields - the names of the fields whose values, in
-    ** this input's records, were decided by the code that makes this write and
-    ** not sent by the person it is made for.  A person's write does not set a
-    ** field that is not editable (NonEditableFields); a field named here is not
-    ** held to that.  Code that writes for a person names here exactly the fields
+    ** this input's records, were decided by the code that makes this update and
+    ** not sent by the person it is made for.  A person's update does not change
+    ** a field that is not editable (NonEditableFields); a field named here is not
+    ** held to that.  Code that updates for a person names here exactly the fields
     ** it filled in itself.
     *******************************************************************************/
    public Set<String> getServerDecidedFields()

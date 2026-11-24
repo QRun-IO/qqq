@@ -65,7 +65,7 @@ public class StoreSavedViewProcess implements BackendStep
    //////////////////////////////////////////////////////////////////////////////////////
    // a person names a view; which table it is of, whose it is and what it holds are   //
    // put in the record by this process, from the screen the view was saved on and    //
-   // from the session.  they are not editable, so the write, which is made for the   //
+   // from the session.  they are not editable, so the update, which is made for the   //
    // person, says that this process decided them.                                    //
    //////////////////////////////////////////////////////////////////////////////////////
    private static final Set<String> FIELDS_THIS_PROCESS_DECIDES = Set.of("viewJson", "tableName", "userId");
@@ -115,7 +115,6 @@ public class StoreSavedViewProcess implements BackendStep
             InsertInput input = new InsertInput();
             input.setTableName(SavedView.TABLE_NAME);
             input.setInputSource(QInputSource.USER);
-            input.setServerDecidedFields(FIELDS_THIS_PROCESS_DECIDES);
             input.setRecords(List.of(qRecord));
 
             PermissionsHelper.checkTablePermissionThrowing(input, TablePermissionSubType.INSERT);

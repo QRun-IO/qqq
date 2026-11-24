@@ -22,7 +22,6 @@ package com.kingsrook.qqq.backend.core.actions.tables.helpers;
 
 
 import java.util.List;
-import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
 import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.DynamicDefaultValueBehavior;
@@ -36,7 +35,7 @@ import com.kingsrook.qqq.backend.core.utils.CollectionUtils;
  ** inserted, whatever the insert carried for it.  An update left the field as
  ** it was sent, so an update could change it.
  **
- ** A person's update (an input whose source is QInputSource.USER) does not set
+ ** A person's update (an input whose source says it is a person's) does not set
  ** a create date that the table says is not editable: what was sent for it is
  ** taken out before a customizer sees the record or it is stored.  It is taken
  ** out, not refused, as the value an insert carries is: a client that sends a
@@ -59,7 +58,7 @@ public final class ServerSetCreateDate
     *******************************************************************************/
    public static void removeFromAPersonsUpdate(UpdateInput input, QTableMetaData table)
    {
-      if(input == null || table == null || input.getInputSource() != QInputSource.USER)
+      if(table == null || !TableWriteCapabilities.isAPersonsWrite(input))
       {
          return;
       }

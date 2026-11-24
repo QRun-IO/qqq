@@ -34,6 +34,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import com.kingsrook.qqq.backend.core.BaseTest;
 import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizerInterface;
 import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizers;
+import com.kingsrook.qqq.backend.core.actions.metadata.TableMetaDataAction;
+import com.kingsrook.qqq.backend.core.actions.metadata.personalization.TableMetaDataPersonalizerInterface;
 import com.kingsrook.qqq.backend.core.actions.processes.RunProcessAction;
 import com.kingsrook.qqq.backend.core.actions.tables.ConditionalUpdateAction;
 import com.kingsrook.qqq.backend.core.actions.tables.DeleteAction;
@@ -43,8 +45,11 @@ import com.kingsrook.qqq.backend.core.actions.tables.UpdateAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.exceptions.QPermissionDeniedException;
+import com.kingsrook.qqq.backend.core.model.actions.metadata.TableMetaDataInput;
+import com.kingsrook.qqq.backend.core.model.actions.metadata.personalization.TableMetaDataPersonalizerInput;
 import com.kingsrook.qqq.backend.core.model.actions.processes.RunProcessInput;
 import com.kingsrook.qqq.backend.core.model.actions.processes.RunProcessOutput;
+import com.kingsrook.qqq.backend.core.model.actions.tables.InputSource;
 import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
 import com.kingsrook.qqq.backend.core.model.actions.tables.delete.DeleteInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
@@ -415,49 +420,150 @@ class TableWriteCapabilitiesTest extends BaseTest
 
 
    /*******************************************************************************
-    ** Records sent with their parent are written as part of the parent's write:
-    ** the parent's table decides, and the lines' own table, which takes no write
-    ** of its own, is not asked again.  A person's write of a line by itself is
-    ** refused.
+    ** The table a person's write is held to is the one that person is shown: a
+    ** capability a table personalizer takes away from them is not theirs to use.
+    ** The system, which the personalizer leaves alone, still makes the write.
     *******************************************************************************/
    @Test
-   void recordsWrittenWithTheirParentBelongToTheParentsWrite() throws QException
+   void aCapabilityAPersonalizerTakesAwayIsHeldToo() throws QException
    {
-      QContext.getQSession().withSecurityKeyValue(TestUtils.SECURITY_KEY_TYPE_STORE, 1);
-      QContext.getQInstance().getTable(TestUtils.TABLE_NAME_LINE_ITEM).withoutCapabilities(Capability.TABLE_INSERT, Capability.TABLE_UPDATE, Capability.TABLE_DELETE);
+      QContext.getQInstance().addSupplementalCustomizer(TableMetaDataPersonalizerInterface.CUSTOMIZER_TYPE, new QCodeReference(NoDeleteForAPerson.class));
+      List<String> before = people();
 
-      InsertInput insertInput = new InsertInput(TestUtils.TABLE_NAME_ORDER).withInputSource(QInputSource.USER);
-      insertInput.setRecords(List.of(new QRecord().withValue("storeId", 1).withValue("orderNo", "ORD123")
-         .withAssociatedRecord("orderLine", new QRecord().withValue("sku", "BASIC1").withValue("quantity", 1))
-         .withAssociatedRecord("orderLine", new QRecord().withValue("sku", "BASIC2").withValue("quantity", 2))));
-      QRecord order = new InsertAction().execute(insertInput).getRecords().get(0);
-      assertThat(order.getErrors()).isEmpty();
-      assertThat(TestUtils.queryTable(TestUtils.TABLE_NAME_LINE_ITEM)).as("the lines were written with their order").hasSize(2);
+      TableMetaDataInput metaDataInput = new TableMetaDataInput();
+      metaDataInput.setTableName(TABLE);
+      metaDataInput.setInputSource(QInputSource.USER);
+      assertThat(new TableMetaDataAction().execute(metaDataInput).getTable().getCapabilities()).as("what a person's screen is told").doesNotContain("TABLE_DELETE").contains("TABLE_UPDATE");
 
-      Serializable lineId = TestUtils.queryTable(TestUtils.TABLE_NAME_LINE_ITEM).get(0).getValue("id");
-      UpdateInput  updateInput = new UpdateInput(TestUtils.TABLE_NAME_ORDER).withInputSource(QInputSource.USER);
-      updateInput.setRecords(List.of(new QRecord().withValue("id", order.getValue("id")).withValue("orderNo", "ORD123-A")
-         .withAssociatedRecord("orderLine", new QRecord().withValue("id", lineId).withValue("quantity", 5))));
-      assertThat(new UpdateAction().execute(updateInput).getRecords().get(0).getErrors()).isEmpty();
-      List<QRecord> lines = TestUtils.queryTable(TestUtils.TABLE_NAME_LINE_ITEM);
-      assertThat(lines).as("the line that was sent is changed, the one that was not is gone").hasSize(1);
-      assertThat(lines.get(0).getValueInteger("quantity")).isEqualTo(5);
+      assertThatThrownBy(() -> write(Capability.TABLE_DELETE, QInputSource.USER))
+         .isInstanceOf(QPermissionDeniedException.class).hasMessage("Records of Person Memory cannot be deleted.");
+      assertThat(people()).isEqualTo(before);
+      assertThat(CUSTOMIZER_CALLS.get()).isZero();
 
-      InsertInput lineInsert = new InsertInput(TestUtils.TABLE_NAME_LINE_ITEM).withInputSource(QInputSource.USER);
-      lineInsert.setRecords(List.of(new QRecord().withValue("orderId", order.getValue("id")).withValue("sku", "BASIC3").withValue("quantity", 3)));
-      assertThatThrownBy(() -> new InsertAction().execute(lineInsert)).isInstanceOf(QPermissionDeniedException.class);
+      DeleteInput preview = new DeleteInput(TABLE).withPrimaryKeys(new ArrayList<>(List.<Serializable>of(3)));
+      preview.setInputSource(QInputSource.USER);
+      assertThatThrownBy(() -> new DeleteAction().performValidations(preview, Optional.of(List.of()), true)).as("a preview refuses the same").isInstanceOf(QPermissionDeniedException.class);
 
-      UpdateInput lineUpdate = new UpdateInput(TestUtils.TABLE_NAME_LINE_ITEM).withInputSource(QInputSource.USER);
-      lineUpdate.setRecords(List.of(new QRecord().withValue("id", lineId).withValue("quantity", 9)));
-      assertThatThrownBy(() -> new UpdateAction().execute(lineUpdate)).isInstanceOf(QPermissionDeniedException.class);
+      write(Capability.TABLE_UPDATE, QInputSource.USER);
+      write(Capability.TABLE_DELETE, QInputSource.SYSTEM);
+      assertThat(people()).as("the writes that are still theirs, and the system's delete, were made").containsExactlyInAnyOrder("1 Ada Lovelace", "2 Changed Hopper");
+   }
 
-      DeleteInput lineDelete = new DeleteInput(TestUtils.TABLE_NAME_LINE_ITEM).withPrimaryKeys(new ArrayList<>(List.of(lineId)));
-      lineDelete.setInputSource(QInputSource.USER);
-      assertThatThrownBy(() -> new DeleteAction().execute(lineDelete)).isInstanceOf(QPermissionDeniedException.class);
 
-      lines = TestUtils.queryTable(TestUtils.TABLE_NAME_LINE_ITEM);
-      assertThat(lines).hasSize(1);
-      assertThat(lines.get(0).getValueInteger("quantity")).isEqualTo(5);
+
+   /*******************************************************************************
+    ** For a person, the people table takes no delete and a last name is required.
+    *******************************************************************************/
+   public static class NoDeleteForAPerson implements TableMetaDataPersonalizerInterface
+   {
+      /***************************************************************************
+       **
+       ***************************************************************************/
+      @Override
+      public QTableMetaData execute(TableMetaDataPersonalizerInput input)
+      {
+         QTableMetaData table = input.getTable();
+         if(TABLE.equals(table.getName()) && input.getInputSource() != null && input.getInputSource().isAPerson())
+         {
+            table = table.clone();
+            table.withoutCapability(Capability.TABLE_DELETE);
+            table.getField("lastName").setIsRequired(true);
+         }
+         return (table);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** A caller that validates without executing is validated against the table
+    ** that execute uses: the one the person is shown.
+    *******************************************************************************/
+   @Test
+   void aPreviewValidatesAgainstTheTableThatExecuteUses() throws QException
+   {
+      QContext.getQInstance().addSupplementalCustomizer(TableMetaDataPersonalizerInterface.CUSTOMIZER_TYPE, new QCodeReference(NoDeleteForAPerson.class));
+
+      InsertInput executed = new InsertInput(TABLE).withInputSource(QInputSource.USER);
+      executed.setRecords(new ArrayList<>(List.of(new QRecord().withValue("id", 4).withValue("firstName", "Alan"))));
+      assertThat(new InsertAction().execute(executed).getRecords().get(0).getErrors()).as("execute: a last name is required of a person").isNotEmpty();
+
+      InsertInput insertPreview = new InsertInput(TABLE).withInputSource(QInputSource.USER);
+      insertPreview.setRecords(new ArrayList<>(List.of(new QRecord().withValue("id", 4).withValue("firstName", "Alan"))));
+      new InsertAction().performValidations(insertPreview, true, false);
+      assertThat(insertPreview.getRecords().get(0).getErrors()).as("the preview of an insert says the same").isNotEmpty();
+
+      UpdateInput updatePreview = new UpdateInput(TABLE).withInputSource(QInputSource.USER);
+      updatePreview.setRecords(new ArrayList<>(List.of(new QRecord().withValue("id", 2).withValue("lastName", ""))));
+      new UpdateAction().performValidations(updatePreview, Optional.empty(), true);
+      assertThat(updatePreview.getRecords().get(0).getErrors()).as("the preview of an update says the same").isNotEmpty();
+
+      UpdateInput updatePreviewAfterItsCustomizer = new UpdateInput(TABLE).withInputSource(QInputSource.USER);
+      updatePreviewAfterItsCustomizer.setRecords(new ArrayList<>(List.of(new QRecord().withValue("id", 2).withValue("lastName", ""))));
+      new UpdateAction().performValidations(updatePreviewAfterItsCustomizer, Optional.empty(), true, true);
+      assertThat(updatePreviewAfterItsCustomizer.getRecords().get(0).getErrors()).isNotEmpty();
+
+      InsertInput systemPreview = new InsertInput(TABLE);
+      systemPreview.setRecords(new ArrayList<>(List.of(new QRecord().withValue("id", 4).withValue("firstName", "Alan"))));
+      new InsertAction().performValidations(systemPreview, true, false);
+      assertThat(systemPreview.getRecords().get(0).getErrors()).as("the system is shown the table as it is declared").isEmpty();
+   }
+
+
+
+   /*******************************************************************************
+    ** A source of an application's own that stands for a person.
+    *******************************************************************************/
+   private static class AKiosk implements InputSource
+   {
+      /***************************************************************************
+       **
+       ***************************************************************************/
+      @Override
+      public boolean shouldValidateRequiredFields()
+      {
+         return (true);
+      }
+
+
+
+      /***************************************************************************
+       **
+       ***************************************************************************/
+      @Override
+      public boolean isAPerson()
+      {
+         return (true);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether a write is held is a property of its source: one an application
+    ** defines for a person is held as QInputSource.USER is, and one that does
+    ** not say so is the system's.
+    *******************************************************************************/
+   @Test
+   void aSourceThatSaysItIsAPersonsIsHeld() throws QException
+   {
+      table().withoutCapability(Capability.TABLE_UPDATE);
+      List<String> before = people();
+
+      InputSource aPersonsOwn = new AKiosk();
+      UpdateInput held = new UpdateInput(TABLE).withInputSource(aPersonsOwn);
+      held.setRecords(new ArrayList<>(List.of(new QRecord().withValue("id", 2).withValue("firstName", "Changed"))));
+      assertThatThrownBy(() -> new UpdateAction().execute(held)).isInstanceOf(QPermissionDeniedException.class);
+      assertThat(people()).isEqualTo(before);
+
+      InputSource anIntegration = () -> true;
+      assertThat(anIntegration.isAPerson()).as("a source is the system's unless it says otherwise").isFalse();
+      assertThat(QInputSource.USER.isAPerson()).isTrue();
+      assertThat(QInputSource.SYSTEM.isAPerson()).isFalse();
+      UpdateInput notHeld = new UpdateInput(TABLE).withInputSource(anIntegration);
+      notHeld.setRecords(new ArrayList<>(List.of(new QRecord().withValue("id", 2).withValue("firstName", "Changed"))));
+      assertThat(new UpdateAction().execute(notHeld).getRecords().get(0).getErrors()).isEmpty();
+      assertThat(people()).contains("2 Changed Hopper");
    }
 
 

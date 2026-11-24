@@ -22,7 +22,6 @@ package com.kingsrook.qqq.backend.core.model.metadata.fields;
 
 
 import java.io.Serializable;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import com.kingsrook.qqq.backend.core.actions.values.ValueBehaviorApplier;
@@ -168,7 +167,11 @@ public enum DynamicDefaultValueBehavior implements FieldBehavior<DynamicDefaultV
    {
       if(QFieldType.DATE_TIME.equals(field.getType()))
       {
-         return (Instant.now());
+         ///////////////////////////////////////////////////////////////////////////////
+         // the one instant of the insert or update being applied, so a new record's //
+         // create date and modify date are the same value                           //
+         ///////////////////////////////////////////////////////////////////////////////
+         return (ValueBehaviorApplier.getApplicationInstant());
       }
       else if(QFieldType.DATE.equals(field.getType()))
       {

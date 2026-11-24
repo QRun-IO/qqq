@@ -74,11 +74,20 @@ public class BulkInsertLoadStep extends LoadViaInsertStep implements ProcessSumm
     ** for fields that are not editable, record by record, and has then run the
     ** table's validations and customizers on the records, which fill such fields
     ** in.  What these records carry in them now is the server's.
+    **
+    ** That is so for the table the process is of, which is the table the
+    ** transform step held the file to.  Records loaded into any other table were
+    ** held to nothing, and nothing in them is taken as the server's.
     *******************************************************************************/
    @Override
    protected Set<String> getServerDecidedFields(RunBackendStepInput runBackendStepInput)
    {
-      return (NonEditableFields.namesOf(QContext.getQInstance().getTable(runBackendStepInput.getValueString(FIELD_DESTINATION_TABLE))));
+      String destinationTable = runBackendStepInput.getValueString(FIELD_DESTINATION_TABLE);
+      if(destinationTable == null || !destinationTable.equals(runBackendStepInput.getTableName()))
+      {
+         return (null);
+      }
+      return (NonEditableFields.namesOf(QContext.getQInstance().getTable(destinationTable)));
    }
 
 

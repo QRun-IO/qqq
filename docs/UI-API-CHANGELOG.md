@@ -72,7 +72,16 @@ accepted and ignored, so a client that sends a whole record back keeps working. 
 set.`, unless the value is blank or the field's own default. The primary key, the modify date and,
 on a create, the create date are not looked at; the name of an uploaded file is still set by the
 route. Associated records in the same request are held to the same rule and refuse their parent.
-A client shows such a field read-only and does not send it. No change to the document: no API or
+Text is compared whatever its line endings (a form sends a line break as CR LF). A value that
+cannot be compared is answered with the same 400, whatever it is: for a record the session cannot
+read, a table it may not read, and a field it is not shown. A client shows such a field read-only
+and does not send it.
+Behaviour change: `POST /processes/{processName}/init` and `POST
+/processes/{processName}/{processUUID}/step/{stepName}` answer with their error response (`type`
+`ERROR`, `Process input [destinationTable] is configured by the server and cannot be supplied by
+a user.`) to a request whose `values` carry `sourceTable` or `destinationTable`, for a process built on the streamed
+ETL process (the bulk insert, edit and delete of a table among them): the tables of such a process
+are declared by the process. The values are still in the process state a response carries. No change to the document: no API or
 version change.
 
 The UI/UX API is `/qqq/v1` (`qqq-middleware-javalin`, `specs/v1`). It is the only API that drives a

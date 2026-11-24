@@ -38,16 +38,15 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import com.kingsrook.qqq.backend.core.actions.QBackendTransaction;
-import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
+import com.kingsrook.qqq.backend.core.actions.permissions.PermissionsHelper;
+import com.kingsrook.qqq.backend.core.actions.permissions.TablePermissionSubType;
+import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.FieldAccessHelper;
+import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.FieldAccessTier;
+import com.kingsrook.qqq.backend.core.actions.tables.UpdateAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.model.actions.tables.InputSource;
-import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
 import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
-import com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator;
-import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterCriteria;
-import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
-import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.DynamicDefaultValueBehavior;
@@ -65,9 +64,9 @@ import com.kingsrook.qqq.backend.core.utils.ValueUtils;
 /*******************************************************************************
  ** A field a table says is not editable is not set by a person.
  **
- ** A person's write (an input whose source is QInputSource.USER) is held to
- ** that here, for the write actions, so that it holds wherever such a write is
- ** made:
+ ** A person's write (an input whose source says it is a person's, as
+ ** QInputSource.USER is) is held to that here, for the write actions, so that
+ ** it holds wherever such a write is made:
  **
  ** - an update that carries, for a field that is not editable, a value that
  **   differs from the stored one is refused: the record gets a bad-input error
@@ -75,7 +74,11 @@ import com.kingsrook.qqq.backend.core.utils.ValueUtils;
  **   A value equal to the stored one is not an attempt to change it (a client
  **   may send a whole record back): it is taken out of the record and the rest
  **   of the update goes on.  Values are compared as the type of the field, a
- **   date-time to the precision that is stored.
+ **   date-time to the precision that is stored, text whatever its line endings.
+ **   The stored record is read as the update itself reads it.  A value that
+ **   cannot be compared is refused: when the stored record is not found, and
+ **   when the person may not read the table or the field (so that what is
+ **   answered says nothing of a value they are not shown).
  ** - an insert that carries a value for such a field is refused the same way,
  **   unless the value is the field's own default.
  **
@@ -137,7 +140,7 @@ public final class NonEditableFields
     *******************************************************************************/
    public static void refuseOnInsert(InsertInput input, QTableMetaData table, List<QRecord> records, List<QRecord> refused) throws QException
    {
-      if(input == null || table == null || input.getInputSource() != QInputSource.USER)
+      if(table == null || !TableWriteCapabilities.isAPersonsWrite(input))
       {
          return;
       }
@@ -168,7 +171,7 @@ public final class NonEditableFields
     *******************************************************************************/
    public static void refuseOnUpdate(UpdateInput input, QTableMetaData table, List<QRecord> records, Optional<List<QRecord>> stored, List<QRecord> refused) throws QException
    {
-      if(input == null || table == null || input.getInputSource() != QInputSource.USER)
+      if(table == null || !TableWriteCapabilities.isAPersonsWrite(input))
       {
          return;
       }
@@ -311,18 +314,15 @@ public final class NonEditableFields
          {
             QRecord record       = entry.getKey();
             QRecord storedRecord = storedByKey.get(key(table, record.getValue(primaryKey)));
-            if(storedRecord == null)
-            {
-               ///////////////////////////////////////////////////////////////////////
-               // no such record for this person: the action says so, as it always //
-               // has; nothing here to compare with                                 //
-               ///////////////////////////////////////////////////////////////////////
-               continue;
-            }
-
             for(QFieldMetaData field : entry.getValue())
             {
-               if(storedRecord.getValues().containsKey(field.getName()) && isSame(table, field, record.getValue(field.getName()), storedRecord.getValue(field.getName())))
+               ///////////////////////////////////////////////////////////////////////////
+               // a value is let through only when it is seen to be the stored one: no //
+               // stored record to compare with (none for this person, or none at all) //
+               // and no stored value this person is shown both refuse                 //
+               ///////////////////////////////////////////////////////////////////////////
+               if(storedRecord != null && storedRecord.getValues() != null && isShownTo(table, field) && storedRecord.getValues().containsKey(field.getName())
+                  && isSame(table, field, record.getValue(field.getName()), storedRecord.getValue(field.getName())))
                {
                   record.removeValue(field.getName());
                }
@@ -399,12 +399,23 @@ public final class NonEditableFields
 
    /*******************************************************************************
     ** The stored records of these records, by key: the ones the caller has, or
-    ** read as the write is being made (so a person compares only with records
-    ** they can read).
+    ** read as the update itself reads the records it is about to write (as the
+    ** person, so they compare only with records they can read, and with the key
+    ** of each record kept whatever of it they are shown).  None, without a read,
+    ** for a person who may not read the table.
     *******************************************************************************/
    private static Map<Serializable, QRecord> storedByKey(Reader reader, QTableMetaData table, Map<QRecord, List<QFieldMetaData>> held, Optional<List<QRecord>> stored) throws QException
    {
-      String        primaryKey = table.getPrimaryKeyField();
+      String      primaryKey = table.getPrimaryKeyField();
+      UpdateInput readInput  = new UpdateInput();
+      readInput.setTableMetaData(table);
+      readInput.setInputSource(reader.inputSource());
+      readInput.setTransaction(reader.transaction());
+      if(!PermissionsHelper.hasTablePermission(readInput, table.getName(), TablePermissionSubType.READ))
+      {
+         return (Map.of());
+      }
+
       List<QRecord> storedRecords;
       if(stored.isPresent())
       {
@@ -425,12 +436,13 @@ public final class NonEditableFields
             return (Map.of());
          }
 
-         QueryInput queryInput = new QueryInput(table.getName())
-            .withFilter(new QQueryFilter(new QFilterCriteria(primaryKey, QCriteriaOperator.IN, new ArrayList<>(keys))))
-            .withShouldFetchHeavyFields(heavy)
-            .withTransaction(reader.transaction());
-         queryInput.setInputSource(reader.inputSource());
-         storedRecords = new QueryAction().execute(queryInput).getRecords();
+         List<QRecord> toRead = new ArrayList<>();
+         for(Serializable key : keys)
+         {
+            toRead.add(new QRecord().withValue(primaryKey, key));
+         }
+         readInput.setRecords(toRead);
+         storedRecords = UpdateAction.storedRecordsOf(readInput, heavy);
       }
 
       Map<Serializable, QRecord> byKey = new HashMap<>();
@@ -438,11 +450,30 @@ public final class NonEditableFields
       {
          if(storedRecord != null && storedRecord.getValues() != null)
          {
-            byKey.put(key(table, storedRecord.getValue(primaryKey)), storedRecord);
+            byKey.put(key(table, storedKeyOf(table, storedRecord)), storedRecord);
          }
       }
       byKey.remove(null);
       return (byKey);
+   }
+
+
+
+   /*******************************************************************************
+    ** The key of a stored record: the one the read kept for it (a record read as
+    ** the update reads it carries its key whatever of its values the person is
+    ** shown), or its value of the key field.
+    *******************************************************************************/
+   private static Serializable storedKeyOf(QTableMetaData table, QRecord storedRecord)
+   {
+      try
+      {
+         return (storedRecord.resolvePrimaryKey(table));
+      }
+      catch(QException e)
+      {
+         return (storedRecord.getValue(table.getPrimaryKeyField()));
+      }
    }
 
 
@@ -473,9 +504,22 @@ public final class NonEditableFields
 
 
    /*******************************************************************************
+    ** Is the value of this field one the person of this session is shown?  A
+    ** hidden field, and one a field security lock keeps from them (in part or
+    ** whole), is not: what they send for it is not compared with what is stored.
+    *******************************************************************************/
+   private static boolean isShownTo(QTableMetaData table, QFieldMetaData field)
+   {
+      return (!field.getIsHidden() && FieldAccessHelper.getTier(table, field.getName()) == FieldAccessTier.FULL);
+   }
+
+
+
+   /*******************************************************************************
     ** Are these the same value of this field?  Compared as the type of the
-    ** field; a date-time and a time to the precision of the stored one; no
-    ** value and blank text are the same.
+    ** field; a date-time and a time to the precision of the stored one; text
+    ** whatever its line endings (a form sends a line break as CR LF, whatever
+    ** is stored); no value and blank text are the same.
     *******************************************************************************/
    static boolean isSame(QTableMetaData table, QFieldMetaData field, Serializable sent, Serializable stored)
    {
@@ -511,7 +555,21 @@ public final class NonEditableFields
       {
          return (Arrays.equals(x, y));
       }
+      if(a instanceof String x && b instanceof String y)
+      {
+         return (withOneLineEnding(x).equals(withOneLineEnding(y)));
+      }
       return (a.equals(b));
+   }
+
+
+
+   /*******************************************************************************
+    ** Text with every line break as a line feed.
+    *******************************************************************************/
+   private static String withOneLineEnding(String text)
+   {
+      return (text.indexOf('\r') < 0 ? text : text.replace("\r\n", "\n").replace('\r', '\n'));
    }
 
 

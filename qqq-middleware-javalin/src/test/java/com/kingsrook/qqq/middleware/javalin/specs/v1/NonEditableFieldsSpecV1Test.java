@@ -162,6 +162,33 @@ class NonEditableFieldsSpecV1Test extends SpecTestBase
 
 
    /*******************************************************************************
+    ** A form sends a line break in a text value as CR LF, whatever is stored: a
+    ** record whose text that is not editable has two lines is sent back whole by
+    ** a form, and is stored.
+    *******************************************************************************/
+   @Test
+   void aFormThatSendsTextOfTwoLinesBackIsStored() throws Exception
+   {
+      QContext.withTemporaryContext(new CapturedContext(serverQInstance, new QSystemUserSession()), () ->
+      {
+         InsertInput insertInput = new InsertInput(TABLE);
+         insertInput.setRecords(new ArrayList<>(List.of(new QRecord().withValue("id", 1).withValue("name", "One").withValue("status", "line one\nline two"))));
+         new InsertAction().execute(insertInput).getRecords().forEach(record -> assertThat(record.getErrors()).isEmpty());
+      });
+
+      HttpResponse<String> save = Unirest.patch(getBaseUrlAndPath() + "/table/" + TABLE + "/1")
+         .multiPartContent().field("name", "Changed").field("status", "line one\r\nline two").asString();
+      assertThat(save.getStatus()).as(save.getBody()).isEqualTo(200);
+      assertThat(rows()).as("the record is stored, the text is left as it is stored").containsExactly("1 Changed line one\nline two");
+
+      HttpResponse<String> changed = Unirest.patch(getBaseUrlAndPath() + "/table/" + TABLE + "/1")
+         .multiPartContent().field("status", "line one\r\nline three").asString();
+      assertThat(changed.getStatus()).as(changed.getBody()).isEqualTo(400);
+   }
+
+
+
+   /*******************************************************************************
     ** A create that carries a status is answered with 400 and nothing is added;
     ** one that carries none, or the field's own default, is stored.
     *******************************************************************************/

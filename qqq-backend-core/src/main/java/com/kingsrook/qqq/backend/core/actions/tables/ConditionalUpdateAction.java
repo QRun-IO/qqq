@@ -29,7 +29,6 @@ import com.kingsrook.qqq.backend.core.actions.tables.helpers.TableWriteCapabilit
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
-import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
 import com.kingsrook.qqq.backend.core.model.actions.tables.update.ConditionalUpdateInput;
 import com.kingsrook.qqq.backend.core.model.metadata.QBackendMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
@@ -68,7 +67,7 @@ public class ConditionalUpdateAction
       for(String fieldName : input.getValues().keySet())
       {
          QFieldMetaData field = table.getField(fieldName);
-         if(input.getInputSource() == QInputSource.USER && NonEditableFields.isHeldOnUpdate(table, field))
+         if(TableWriteCapabilities.isAPersonsWrite(input) && NonEditableFields.isHeldOnUpdate(table, field))
          {
             throw (new QBadRequestException(NonEditableFields.cannotBeChanged(field)));
          }

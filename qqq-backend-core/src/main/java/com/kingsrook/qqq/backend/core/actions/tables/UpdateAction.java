@@ -946,6 +946,31 @@ public class UpdateAction
     *******************************************************************************/
    private static List<QRecord> queryOldRecords(UpdateInput updateInput) throws QException
    {
+      return (queryOldRecords(updateInput, false));
+   }
+
+
+
+   /*******************************************************************************
+    ** The stored records of the records of an update, read as the update itself
+    ** reads them before it writes: by key, as the source of the update, and with
+    ** the key of each kept, whatever of the record that source is shown.
+    **
+    ** @param updateInput its table, source, transaction and records (their keys)
+    ** @param fetchHeavyFields whether the heavy fields are read too
+    *******************************************************************************/
+   public static List<QRecord> storedRecordsOf(UpdateInput updateInput, boolean fetchHeavyFields) throws QException
+   {
+      return (queryOldRecords(updateInput, fetchHeavyFields));
+   }
+
+
+
+   /*******************************************************************************
+    **
+    *******************************************************************************/
+   private static List<QRecord> queryOldRecords(UpdateInput updateInput, boolean fetchHeavyFields) throws QException
+   {
       String             primaryKeyField   = updateInput.getTable().getPrimaryKeyField();
       List<Serializable> pkeysBeingUpdated = CollectionUtils.nonNullList(updateInput.getRecords()).stream().map(r -> r.getValue(primaryKeyField)).toList();
 
@@ -954,6 +979,7 @@ public class UpdateAction
       queryInput.setTableName(updateInput.getTableName());
       queryInput.setTableMetaData(updateInput.getTable());
       queryInput.setInputSource(updateInput.getInputSource());
+      queryInput.setShouldFetchHeavyFields(fetchHeavyFields);
       queryInput.setFilter(new QQueryFilter(new QFilterCriteria(primaryKeyField, QCriteriaOperator.IN, pkeysBeingUpdated)));
       // todo - need a limit?  what if too many??
       QueryOutput queryOutput = new QueryAction().executeForDml(queryInput);

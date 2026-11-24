@@ -140,6 +140,19 @@ class NonEditableFieldsSpecV1Test extends SpecTestBase
       assertThat(createDate.getStatus()).as(createDate.getBody()).isEqualTo(400);
       assertThat(createDate.getBody()).contains("Create Date cannot be changed.").doesNotContain("2001");
       assertThat(rows()).isEqualTo(before);
+
+      /////////////////////////////////////////////////////////////////////////////
+      // a record that is not there is answered as not found, the same with a   //
+      // value for such a field as without one                                  //
+      /////////////////////////////////////////////////////////////////////////////
+      HttpResponse<String> notThere = Unirest.patch(getBaseUrlAndPath() + "/table/" + TABLE + "/99")
+         .multiPartContent().field("name", "Changed").field("status", "FORGED").asString();
+      HttpResponse<String> notThereWithout = Unirest.patch(getBaseUrlAndPath() + "/table/" + TABLE + "/99")
+         .multiPartContent().field("name", "Changed").asString();
+      assertThat(notThere.getStatus()).as(notThere.getBody()).isEqualTo(404);
+      assertThat(notThere.getBody()).doesNotContain("FORGED").doesNotContain("cannot be changed");
+      assertThat(notThereWithout.getStatus()).as(notThereWithout.getBody()).isEqualTo(404);
+      assertThat(rows()).isEqualTo(before);
    }
 
 

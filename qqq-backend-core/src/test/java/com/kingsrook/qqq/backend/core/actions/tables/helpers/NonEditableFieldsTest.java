@@ -57,6 +57,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.layout.QIcon;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QFieldSection;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.Tier;
+import com.kingsrook.qqq.backend.core.model.statusmessages.NotFoundStatusMessage;
 import com.kingsrook.qqq.backend.core.model.statusmessages.QErrorMessage;
 import com.kingsrook.qqq.backend.core.modules.backend.implementations.memory.MemoryRecordStore;
 import com.kingsrook.qqq.backend.core.processes.implementations.bulk.edit.BulkEditTransformStep;
@@ -442,16 +443,30 @@ class NonEditableFieldsTest extends BaseTest
 
 
    /*******************************************************************************
-    ** A value is let through only when it is seen to be the stored one.  With no
-    ** stored record to compare with, and for a field the person is not shown, it
-    ** is refused, whatever it is: also when it is the stored value.
+    ** A record there is no stored record for is not written, and is answered as
+    ** the update answers a record it does not find: the same with a value for a
+    ** field that is not editable as without one.
+    *******************************************************************************/
+   @Test
+   void aRecordThatIsNotFoundIsAnsweredAsNotFound() throws QException
+   {
+      QRecord withoutSuchAValue = update(QInputSource.USER, new QRecord().withValue("id", 99).withValue("firstName", "Nobody"));
+      QRecord withSuchAValue    = update(QInputSource.USER, new QRecord().withValue("id", 99).withValue("firstName", "Nobody").withValue("email", "nobody@example.com"));
+      assertThat(withSuchAValue.getErrors()).singleElement().isInstanceOf(NotFoundStatusMessage.class);
+      assertThat(messages(withSuchAValue)).containsExactly("No record was found to update for Id = 99").isEqualTo(messages(withoutSuchAValue));
+      assertThat(TestUtils.queryTable(TABLE)).as("nothing is stored").extracting(record -> record.getValueInteger("id")).containsExactlyInAnyOrder(1, 2);
+   }
+
+
+
+   /*******************************************************************************
+    ** A value is let through only when it is seen to be the stored one.  For a
+    ** field the person is not shown it is refused, whatever it is: also when it
+    ** is the stored value.
     *******************************************************************************/
    @Test
    void aValueThatCannotBeComparedIsRefused() throws QException
    {
-      QRecord noSuchRecord = update(QInputSource.USER, new QRecord().withValue("id", 99).withValue("firstName", "Nobody").withValue("email", "nobody@example.com"));
-      assertThat(messages(noSuchRecord)).as("no stored record").contains("Email cannot be changed.");
-
       List<String> before = TestUtils.queryTable(TABLE).stream().map(record -> record.getValue("id") + " " + record.getValueString("firstName")).sorted().toList();
       table().getField("email").setIsHidden(true);
       QRecord guessed = update(QInputSource.USER, new QRecord().withValue("id", 1).withValue("firstName", "Changed").withValue("email", "wrong@example.com"));

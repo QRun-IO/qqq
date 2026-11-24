@@ -33,6 +33,8 @@ import java.util.Objects;
 import java.util.Set;
 import com.kingsrook.qqq.backend.core.actions.QBackendTransaction;
 import com.kingsrook.qqq.backend.core.actions.permissions.PermissionsHelper;
+import com.kingsrook.qqq.backend.core.actions.processes.RunProcessAction;
+import com.kingsrook.qqq.backend.core.actions.processes.ServerConfiguredProcessInputs;
 import com.kingsrook.qqq.backend.core.actions.tables.CountAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
@@ -238,6 +240,12 @@ public final class DurableJobs
    /*******************************************************************************
     ** Launch a process as a durable job, as the current session's user. Returns
     ** the job id. A launch from the assistant channel waits for confirmation.
+    **
+    ** The values of a launch do not set an input the process says the server
+    ** configures (the tables of a streamed process among them): what a launch
+    ** gives for one is left out, and what the process declares is used. A
+    ** person's values and filter are held to the field access of that person as
+    ** they are where a run of the process begins.
     *******************************************************************************/
    public static Integer launch(LaunchRequest request) throws QException
    {
@@ -278,9 +286,12 @@ public final class DurableJobs
          throw (new QBadRequestException("Process " + process.getName() + " cannot run as a background job."));
       }
 
+      Map<String, Serializable> values = ServerConfiguredProcessInputs.asDeclared(process, request.getValues());
+
       RunProcessInput permissionInput = new RunProcessInput();
       permissionInput.setProcessName(process.getName());
-      PermissionsHelper.checkProcessPermissionThrowing(permissionInput, process.getName(), request.getValues());
+      PermissionsHelper.checkProcessPermissionThrowing(permissionInput, process.getName(), values);
+      validateFieldAccess(process, request, values);
 
       DurableJobStore store     = new DurableJobStore(settings);
       boolean         assistant = isAssistant(session);
@@ -358,7 +369,7 @@ public final class DurableJobs
          .withValue("credentialScopeJson", JsonUtils.toJson(launchScope))
          .withValue("sourceType", sourceType.name())
          .withValue("sourceJson", JsonUtils.toJson(source))
-         .withValue("paramsJson", JsonUtils.toJson(paramValues(request.getValues())))
+         .withValue("paramsJson", JsonUtils.toJson(paramValues(values)))
          .withValue("idempotency", idempotency.name())
          .withValue("semantics", semantics.name())
          .withValue("chunkSize", durable != null && durable.getChunkSize() != null ? durable.getChunkSize() : settings.getDefaultChunkSize())
@@ -427,6 +438,32 @@ public final class DurableJobs
       }
       LOG.info("Launched durable job", logPair("jobId", jobId), logPair("processName", process.getName()), logPair("userId", userId), logPair("status", status), logPair("chunks", chunks.size()));
       return (jobId);
+   }
+
+
+
+   /*******************************************************************************
+    ** A job runs its process as the system, so what a person's run of the process
+    ** is held to where it begins is looked at here, when the job is launched, as
+    ** the person who launches it: the filters and the fields a bulk edit names,
+    ** when field access is enforced for them.
+    *******************************************************************************/
+   private static void validateFieldAccess(QProcessMetaData process, LaunchRequest request, Map<String, Serializable> values) throws QException
+   {
+      if(request.getInputSource() == null || !request.getInputSource().isAPerson())
+      {
+         return;
+      }
+
+      RunProcessInput input = new RunProcessInput();
+      input.setProcessName(process.getName());
+      input.setInputSource(request.getInputSource());
+      input.setValues(new LinkedHashMap<>(values));
+      if(request.getFilter() != null)
+      {
+         input.addValue("queryFilterJson", JsonUtils.toJson(request.getFilter()));
+      }
+      RunProcessAction.validateFieldAccessOfUserInput(input);
    }
 
 

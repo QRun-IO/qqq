@@ -73,9 +73,10 @@ set.`, unless the value is blank or the field's own default. The primary key, th
 on a create, the create date are not looked at; the name of an uploaded file is still set by the
 route. Associated records in the same request are held to the same rule and refuse their parent.
 Text is compared whatever its line endings (a form sends a line break as CR LF). A value that
-cannot be compared is answered with the same 400, whatever it is: for a record the session cannot
-read, a table it may not read, and a field it is not shown. A client shows such a field read-only
-and does not send it.
+cannot be compared is answered with the same 400, whatever it is: for a table the session may not
+read, and a field it is not shown. A record that does not exist, or that the session cannot read,
+is answered with 404 as it is without such a value. A client shows such a field read-only and
+does not send it.
 Behaviour change: `POST /processes/{processName}/init` and `POST
 /processes/{processName}/{processUUID}/step/{stepName}` answer with their error response (`type`
 `ERROR`, `Process input [destinationTable] is configured by the server and cannot be supplied by
@@ -83,6 +84,18 @@ a user.`) to a request whose `values` carry `sourceTable` or `destinationTable`,
 ETL process (the bulk insert, edit and delete of a table among them): the tables of such a process
 are declared by the process. The values are still in the process state a response carries. No change to the document: no API or
 version change.
+
+Behaviour change: `POST /processes/{processName}/jobs` runs the job on the tables of its process.
+What the request's `values` carry for an input the process says the server configures
+(`sourceTable` and `destinationTable` of a streamed process, the code references `extract`,
+`transform` and `load`, and any input the process declares not editable) is not used: the job is
+stored and run with what the process declares. The request is not refused for carrying them, so
+a client may send back the values a run of the process holds, as "Run in background" does (a
+launch that carried the code references of a run used to fail when the job ran). Where the
+application has a field access resolver, a launch whose `filter` (or a filter among its `values`)
+uses a field the session may not use, or whose `values` name such a field for a bulk edit, is
+answered with 403 and no job is stored, as the same values are refused by `init`. No change to
+the document: no API or version change.
 
 The UI/UX API is `/qqq/v1` (`qqq-middleware-javalin`, `specs/v1`). It is the only API that drives a
 UI (Next today; CLI, TUI and native iOS clients later), and it is semantically versioned

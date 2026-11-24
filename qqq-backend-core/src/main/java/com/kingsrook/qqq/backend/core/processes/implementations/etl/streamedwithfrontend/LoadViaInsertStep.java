@@ -22,7 +22,6 @@ package com.kingsrook.qqq.backend.core.processes.implementations.etl.streamedwit
 
 
 import java.util.Optional;
-import java.util.Set;
 import com.kingsrook.qqq.backend.core.actions.QBackendTransaction;
 import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
@@ -56,18 +55,6 @@ public class LoadViaInsertStep extends AbstractLoadStep
 
 
    /*******************************************************************************
-    ** The fields whose values, in the records this step loads, were decided by
-    ** the steps before it and not sent by the person the load is made for (see
-    ** InsertInput.getServerDecidedFields).  None, unless a subclass says so.
-    *******************************************************************************/
-   protected Set<String> getServerDecidedFields(RunBackendStepInput runBackendStepInput)
-   {
-      return (null);
-   }
-
-
-
-   /*******************************************************************************
     ** Execute the backend step - using the request as input, and the result as output.
     **
     *******************************************************************************/
@@ -78,7 +65,6 @@ public class LoadViaInsertStep extends AbstractLoadStep
       insertInput.setInputSource(getInputSource());
       insertInput.setTableName(runBackendStepInput.getValueString(FIELD_DESTINATION_TABLE));
       insertInput.setRecords(runBackendStepInput.getRecords());
-      insertInput.setServerDecidedFields(getServerDecidedFields(runBackendStepInput));
       getTransaction().ifPresent(insertInput::setTransaction);
       insertInput.setAsyncJobCallback(runBackendStepInput.getAsyncJobCallback());
 

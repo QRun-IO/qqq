@@ -1442,7 +1442,6 @@ public class UpdateAction
                childInput.setFlags(updateInput.getFlags());
                childInput.setTableName(association.getAssociatedTableName());
                childInput.setRecords(nextLevelInserts);
-               childInput.setServerDecidedFields(NonEditableFields.joinFields(table, association));
                InsertOutput childOutput = new InsertAction().execute(childInput, failOnRecordErrors);
                copyAssociatedResults(associatedTable, childOutput.getRecords(), nextLevelInserts, originalInserts, privateInsertFields);
             }

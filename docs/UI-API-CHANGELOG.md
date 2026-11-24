@@ -63,20 +63,21 @@ parent nor any record under it is written. A client does not send the associatio
 whose metadata does not list the write.
 No change to the document: no API or version change.
 
-Behaviour change: a write does not set a field the table's metadata says is not editable
-(`isEditable: false`). `PATCH /table/{tableName}/{primaryKey}` with a value for such a field that
-differs from the stored one is answered with 400 `BAD_REQUEST` and `<Label> cannot be changed.`
-(the value is not repeated) and nothing of the save is stored; a value equal to the stored one is
-accepted and ignored, so a client that sends a whole record back keeps working. `POST
-/table/{tableName}` with a value for such a field is answered with 400 and `<Label> cannot be
-set.`, unless the value is blank or the field's own default. The primary key, the modify date and,
-on a create, the create date are not looked at; the name of an uploaded file is still set by the
-route. Associated records in the same request are held to the same rule and refuse their parent.
-Text is compared whatever its line endings (a form sends a line break as CR LF). A value that
-cannot be compared is answered with the same 400, whatever it is: for a table the session may not
-read, and a field it is not shown. A record that does not exist, or that the session cannot read,
-is answered with 404 as it is without such a value. A client shows such a field read-only and
-does not send it.
+Behaviour change: a save does not change a field the table's metadata says is not editable
+(`isEditable: false`). Refused: `PATCH /table/{tableName}/{primaryKey}` with a value for such a
+field that differs from the stored one is answered with 400 `BAD_REQUEST`, `<Label> cannot be
+changed.` (the value is not repeated) and a `fieldErrors` entry that names the field, and nothing
+of the save is stored. A value that cannot be compared is answered with the same 400, whatever it
+is: for a table the session may not read, and a field it is not shown. An associated record with
+a key in the same request is held to the same rule and refuses its parent. A record that does
+not exist, or that the session cannot read, is answered with 404 as it is without such a value.
+Not refused: a value equal to the stored one, which is accepted and ignored, so a client that
+sends a whole record back keeps working (text is compared whatever its line endings: a form sends
+a line break as CR LF); the primary key and the modify date; and `POST /table/{tableName}`, which
+is not held to the rule: a create, a copy and an associated record without a key are stored with
+the values they carry for such a field, as before (the server still sets the create date and the
+modify date, and the name of an uploaded file is still set by the route). A client shows such a
+field read-only where a record is edited.
 Behaviour change: `POST /processes/{processName}/init` and `POST
 /processes/{processName}/{processUUID}/step/{stepName}` answer with their error response (`type`
 `ERROR`, `Process input [destinationTable] is configured by the server and cannot be supplied by

@@ -692,12 +692,6 @@ public class BulkInsertTransformStep extends AbstractTransformStep
       insertInput.setRecords(records);
       insertInput.setSkipUniqueKeyCheck(true);
 
-      /////////////////////////////////////////////////////////////////////////////////////////
-      // a person does not set a field that is not editable: held here to what the file   //
-      // carried, before a customizer or a validation below fills such a field in itself  //
-      /////////////////////////////////////////////////////////////////////////////////////////
-      NonEditableFields.refuseOnInsert(insertInput, table, records, new ArrayList<>());
-
       //////////////////////////////////////////////////////////////////////
       // load the pre-insert customizer and set it up, if there is one    //
       // then we'll run it based on its WhenToRun value                   //

@@ -862,19 +862,13 @@ public class QJavalinImplementation
 
    /*******************************************************************************
     ** The name of a file is put in its field by the route, from the upload, and
-    ** taken out with the file: it is not sent as a value of the record.  The
-    ** write says so, so that a file name field that is not editable is not taken
-    ** for one a person tried to set.
+    ** taken out with the file: it is not sent as a value of the record.  An
+    ** update says so, so that a file name field that is not editable is not taken
+    ** for one a person tried to change.
     *******************************************************************************/
    private static void decidedByThisRoute(AbstractTableActionInput input, String fieldName)
    {
-      if(input instanceof InsertInput insertInput)
-      {
-         Set<String> names = new HashSet<>(Objects.requireNonNullElse(insertInput.getServerDecidedFields(), Set.of()));
-         names.add(fieldName);
-         insertInput.setServerDecidedFields(names);
-      }
-      else if(input instanceof UpdateInput updateInput)
+      if(input instanceof UpdateInput updateInput)
       {
          Set<String> names = new HashSet<>(Objects.requireNonNullElse(updateInput.getServerDecidedFields(), Set.of()));
          names.add(fieldName);

@@ -70,11 +70,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 
 /*******************************************************************************
- ** A person's write does not set a field that is not editable: an update that
- ** would change one, and an insert that carries one, are refused before
- ** anything is written; a value equal to the stored one is no attempt; the
- ** system's writes, and the fields the writing code says it decided, are not
- ** held to it.
+ ** A person's update does not change a field that is not editable: an update
+ ** that would change one is refused before anything is written; a value equal
+ ** to the stored one is no attempt; the system's updates, and the fields the
+ ** updating code says it decided, are not held to it.  An insert is not held
+ ** to it: a record is created with the values it is given.
  *******************************************************************************/
 class NonEditableFieldsTest extends BaseTest
 {
@@ -248,68 +248,60 @@ class NonEditableFieldsTest extends BaseTest
 
    /*******************************************************************************
     ** A person's insert that carries a value for a field that is not editable is
-    ** refused and nothing is stored.  No value, blank text and the field's own
-    ** default are not an attempt.  The key, and the dates the server sets
-    ** whatever it is sent, are not looked at.  The system, and code that says it
-    ** decided the field, set it.
+    ** stored with it, and the table's customizer is handed it, as any other
+    ** value.  The dates the server sets are the server's, whatever is sent.  The
+    ** record that was created is then held to the rule as any other: an update
+    ** that would change the field is refused.
     *******************************************************************************/
    @Test
-   void anInsertThatCarriesAFieldThatIsNotEditableIsRefused() throws QException
+   void anInsertThatCarriesAFieldThatIsNotEditableIsStored() throws QException
    {
-      List<String> before = people();
-
-      QRecord refused = insert(QInputSource.USER, null, new QRecord().withValue("firstName", "Alan").withValue("lastName", "Turing").withValue("email", "sent@example.com"));
-      assertThat(messages(refused)).containsExactly("Email cannot be set.");
-      assertThat(messages(refused).toString()).doesNotContain("sent@");
-      assertThat(people()).isEqualTo(before);
-      assertThat(FIELDS_A_CUSTOMIZER_SAW).isEmpty();
-
-      QRecord stored = insert(QInputSource.USER, null, new QRecord().withValue("id", 3).withValue("firstName", "Alan").withValue("lastName", "Turing")
-         .withValue("email", "").withValue("createDate", "2001-01-01T00:00:00Z").withValue("modifyDate", "2001-01-01T00:00:00Z"));
+      QRecord stored = insert(QInputSource.USER, new QRecord().withValue("id", 3).withValue("firstName", "Alan").withValue("lastName", "Turing")
+         .withValue("email", "sent@example.com").withValue("createDate", "2001-01-01T00:00:00Z").withValue("modifyDate", "2001-01-01T00:00:00Z"));
       assertThat(messages(stored)).isEmpty();
-      assertThat(people()).anyMatch(person -> person.startsWith("3 Alan Turing") && !person.contains("@"));
+      assertThat(people()).contains("3 Alan Turing sent@example.com");
       assertThat(createDateOf(3)).as("the server sets the dates of an insert").isAfter(Instant.parse("2020-01-01T00:00:00Z"));
+      assertThat(FIELDS_A_CUSTOMIZER_SAW).as("the customizer is handed the value").isNotEmpty().allSatisfy(fields -> assertThat(fields).contains("email"));
 
-      table().getField("email").setDefaultValue("unknown@example.com");
-      assertThat(messages(insert(QInputSource.USER, null, new QRecord().withValue("id", 4).withValue("firstName", "Kurt").withValue("lastName", "Goedel").withValue("email", "unknown@example.com")))).isEmpty();
-      assertThat(people()).contains("4 Kurt Goedel unknown@example.com");
+      assertThat(messages(insert(QInputSource.SYSTEM, new QRecord().withValue("id", 4).withValue("firstName", "Emmy").withValue("lastName", "Noether").withValue("email", "system@example.com")))).isEmpty();
+      assertThat(people()).contains("4 Emmy Noether system@example.com");
 
-      assertThat(messages(insert(QInputSource.SYSTEM, null, new QRecord().withValue("id", 5).withValue("firstName", "Emmy").withValue("lastName", "Noether").withValue("email", "system@example.com")))).isEmpty();
-      assertThat(messages(insert(QInputSource.USER, Set.of("email"), new QRecord().withValue("id", 6).withValue("firstName", "Mary").withValue("lastName", "Somerville").withValue("email", "decided@example.com")))).isEmpty();
-      assertThat(people()).contains("5 Emmy Noether system@example.com", "6 Mary Somerville decided@example.com");
+      QRecord refused = update(QInputSource.USER, new QRecord().withValue("id", 3).withValue("firstName", "Changed").withValue("email", "forged@example.com"));
+      assertThat(messages(refused)).as("the record a person created is not changed in that field by a person").containsExactly("Email cannot be changed.");
+      assertThat(people()).contains("3 Alan Turing sent@example.com");
    }
 
 
 
    /*******************************************************************************
-    ** Records sent with their parent are held to it with the parent, before
-    ** anything is written: a line whose field that is not editable would change,
-    ** and a new line that carries one, refuse the order.  The field that joins a
-    ** line to its order is set from the order by the actions themselves, so it
-    ** may be not editable.
+    ** Records sent with their parent that are updates are held to it with the
+    ** parent, before anything is written: a line whose field that is not
+    ** editable would change refuses the order.  A new line is an insert, and is
+    ** stored with the values it carries, sent with a new order or with a stored
+    ** one.  The field that joins a line to its order is set from the order by
+    ** the actions themselves.
     *******************************************************************************/
    @Test
-   void recordsSentWithTheirParentAreHeldToItWithTheParent() throws QException
+   void recordsSentWithTheirParentAreHeldToItWhenTheyAreUpdates() throws QException
    {
       QContext.getQSession().withSecurityKeyValue(TestUtils.SECURITY_KEY_TYPE_STORE, 1);
       QTableMetaData lines = QContext.getQInstance().getTable(TestUtils.TABLE_NAME_LINE_ITEM);
       lines.getField("sku").setIsEditable(false);
       lines.getField("orderId").setIsEditable(false);
 
+      ///////////////////////////////////////////////////////////////////////////
+      // an order and a line that carries the field, created by a person       //
+      ///////////////////////////////////////////////////////////////////////////
       InsertInput withALineThatCarriesIt = new InsertInput(TestUtils.TABLE_NAME_ORDER).withInputSource(QInputSource.USER);
-      withALineThatCarriesIt.setRecords(List.of(new QRecord().withValue("storeId", 1).withValue("orderNo", "ORD1")
-         .withAssociatedRecord("orderLine", new QRecord().withValue("sku", "SENT").withValue("quantity", 1))));
-      assertThat(messages(new InsertAction().execute(withALineThatCarriesIt).getRecords().get(0))).containsExactly("A record of orderLine that was sent with it was refused.");
-      assertThat(TestUtils.queryTable(TestUtils.TABLE_NAME_ORDER)).as("the order is not written without its line").isEmpty();
-
-      ///////////////////////////////////////////////////////////////////////////
-      // an order and a line, written by the system, to change as a person     //
-      ///////////////////////////////////////////////////////////////////////////
-      InsertInput bySystem = new InsertInput(TestUtils.TABLE_NAME_ORDER);
-      bySystem.setRecords(List.of(new QRecord().withValue("storeId", 1).withValue("orderNo", "ORD2")
+      withALineThatCarriesIt.setRecords(List.of(new QRecord().withValue("storeId", 1).withValue("orderNo", "ORD2")
          .withAssociatedRecord("orderLine", new QRecord().withValue("sku", "BASIC1").withValue("quantity", 1))));
-      Serializable orderId = new InsertAction().execute(bySystem).getRecords().get(0).getValue("id");
-      Serializable lineId  = TestUtils.queryTable(TestUtils.TABLE_NAME_LINE_ITEM).get(0).getValue("id");
+      QRecord created = new InsertAction().execute(withALineThatCarriesIt).getRecords().get(0);
+      assertThat(messages(created)).isEmpty();
+      Serializable orderId = created.getValue("id");
+      assertThat(TestUtils.queryTable(TestUtils.TABLE_NAME_LINE_ITEM)).as("the line is stored with what it carried, joined to its order").singleElement()
+         .satisfies(line -> assertThat(line.getValueString("sku")).isEqualTo("BASIC1"))
+         .satisfies(line -> assertThat(line.getValue("orderId")).isEqualTo(orderId));
+      Serializable lineId = TestUtils.queryTable(TestUtils.TABLE_NAME_LINE_ITEM).get(0).getValue("id");
 
       UpdateInput changingTheLine = new UpdateInput(TestUtils.TABLE_NAME_ORDER).withInputSource(QInputSource.USER);
       changingTheLine.setRecords(List.of(new QRecord().withValue("id", orderId).withValue("orderNo", "ORD2-A")
@@ -321,20 +313,21 @@ class NonEditableFieldsTest extends BaseTest
       UpdateInput sendingTheLineBack = new UpdateInput(TestUtils.TABLE_NAME_ORDER).withInputSource(QInputSource.USER);
       sendingTheLineBack.setRecords(List.of(new QRecord().withValue("id", orderId).withValue("orderNo", "ORD2-A")
          .withAssociatedRecord("orderLine", new QRecord().withValue("id", lineId).withValue("sku", "BASIC1").withValue("orderId", orderId).withValue("quantity", 9))
-         .withAssociatedRecord("orderLine", new QRecord().withValue("quantity", 2))));
+         .withAssociatedRecord("orderLine", new QRecord().withValue("sku", "BASIC2").withValue("orderId", orderId).withValue("quantity", 2))));
       assertThat(messages(new UpdateAction().execute(sendingTheLineBack).getRecords().get(0))).isEmpty();
       assertThat(TestUtils.queryTable(TestUtils.TABLE_NAME_ORDER).get(0).getValueString("orderNo")).isEqualTo("ORD2-A");
       List<QRecord> stored = TestUtils.queryTable(TestUtils.TABLE_NAME_LINE_ITEM);
-      assertThat(stored).as("the line sent back whole is changed; the new line is joined to its order by the action").hasSize(2)
+      assertThat(stored).as("the line sent back whole is changed; the new line is stored, joined to its order").hasSize(2)
          .allSatisfy(line -> assertThat(line.getValue("orderId")).isEqualTo(orderId));
-      assertThat(stored.stream().map(line -> line.getValueInteger("quantity")).sorted().toList()).containsExactly(2, 9);
+      assertThat(stored.stream().map(line -> line.getValueString("sku") + " " + line.getValueInteger("quantity")).sorted().toList()).containsExactly("BASIC1 9", "BASIC2 2");
    }
 
 
 
    /*******************************************************************************
     ** What a screen asks before it shows a person what an update will do says
-    ** the same, with the stored records it is given or without them.
+    ** the same, with the stored records it is given or without them; and what
+    ** it asks before an insert refuses nothing for such a field.
     *******************************************************************************/
    @Test
    void aPreviewSaysTheSame() throws QException
@@ -354,7 +347,7 @@ class NonEditableFieldsTest extends BaseTest
       InsertInput insertInput = new InsertInput(TABLE).withInputSource(QInputSource.USER);
       insertInput.setRecords(new ArrayList<>(List.of(new QRecord().withValue("firstName", "Alan").withValue("lastName", "Turing").withValue("email", "sent@example.com"))));
       new InsertAction().performValidations(insertInput, true, false);
-      assertThat(messages(insertInput.getRecords().get(0))).containsExactly("Email cannot be set.");
+      assertThat(messages(insertInput.getRecords().get(0))).as("the preview of an insert refuses nothing for it").isEmpty();
    }
 
 
@@ -548,9 +541,9 @@ class NonEditableFieldsTest extends BaseTest
    /*******************************************************************************
     **
     *******************************************************************************/
-   private static QRecord insert(QInputSource source, Set<String> serverDecidedFields, QRecord record) throws QException
+   private static QRecord insert(QInputSource source, QRecord record) throws QException
    {
-      InsertInput input = new InsertInput(TABLE).withInputSource(source).withServerDecidedFields(serverDecidedFields);
+      InsertInput input = new InsertInput(TABLE).withInputSource(source);
       input.setRecords(new ArrayList<>(List.of(record)));
       return (new InsertAction().execute(input).getRecords().get(0));
    }

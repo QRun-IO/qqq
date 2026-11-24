@@ -28,17 +28,20 @@ import java.util.UUID;
 import com.kingsrook.qqq.backend.core.BaseTest;
 import com.kingsrook.qqq.backend.core.actions.processes.RunProcessAction;
 import com.kingsrook.qqq.backend.core.actions.tables.StorageAction;
+import com.kingsrook.qqq.backend.core.actions.tables.UpdateAction;
 import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
 import com.kingsrook.qqq.backend.core.model.actions.processes.RunProcessInput;
 import com.kingsrook.qqq.backend.core.model.actions.processes.RunProcessOutput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.InputSource;
 import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
 import com.kingsrook.qqq.backend.core.model.actions.tables.storage.StorageInput;
+import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
+import com.kingsrook.qqq.backend.core.model.statusmessages.QErrorMessage;
 import com.kingsrook.qqq.backend.core.processes.implementations.bulk.insert.model.BulkLoadProfileField;
 import com.kingsrook.qqq.backend.core.processes.implementations.etl.streamedwithfrontend.StreamedETLWithFrontendProcess;
 import com.kingsrook.qqq.backend.core.utils.JsonUtils;
@@ -49,14 +52,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 
 /*******************************************************************************
- ** The bulk load of a table holds what a person's file carries to that table's
- ** fields that are not editable, and its load step then takes the records as
- ** the server's.  That is so for the table the process is of.
+ ** A person's request does not name another table for the bulk load of a
+ ** table to load into.
  **
- ** A person's request does not name another table to load into.  Code that
- ** runs the process for another table (as the system) gets records that were
- ** held to nothing: nothing in them is taken as the server's, and a value for
- ** a field of that table that is not editable is refused, not stored.
+ ** The records a bulk load creates are inserts: a value a person's file
+ ** carries for a field that is not editable is stored, as any other value.
  *******************************************************************************/
 class BulkLoadIntoAnotherTableTest extends BaseTest
 {
@@ -88,30 +88,32 @@ class BulkLoadIntoAnotherTableTest extends BaseTest
 
 
    /*******************************************************************************
-    **
+    ** A person's bulk load of a table whose email is not editable stores the
+    ** email the file carries.  The person it created is then held to the rule
+    ** as any other: an update that would change the email is refused.
     *******************************************************************************/
    @Test
-   void recordsLoadedIntoAnotherTableAreNotTakenAsTheServers() throws Exception
+   void aBulkLoadStoresAValueForAFieldThatIsNotEditable() throws Exception
    {
-      reInitInstanceInContext(instanceWithAVault());
+      QInstance instance = instanceWithAVault();
+      instance.getTable(PERSON).getField("email").setIsEditable(false);
+      reInitInstanceInContext(instance);
 
-      RunProcessOutput output = load(PERSON, VAULT, QInputSource.SYSTEM);
+      RunProcessOutput output = load(PERSON, QInputSource.USER);
       assertThat(output.getException()).isEmpty();
-      assertThat(TestUtils.queryTable(VAULT)).as("the email of the vault is not editable: the file's value for it is not stored").noneMatch(record -> record.getValue("email") != null);
+      QRecord loaded = TestUtils.queryTable(PERSON).stream().filter(record -> "John".equals(record.getValueString("firstName"))).findFirst().orElseThrow();
+      assertThat(loaded.getValueString("email")).isEqualTo("john@example.com");
 
-      /////////////////////////////////////////////////////////////////////////////
-      // and into its own table, the load goes on as it did: the person's row is //
-      // stored (the email of a person is editable)                              //
-      /////////////////////////////////////////////////////////////////////////////
-      output = load(PERSON, null, QInputSource.USER);
-      assertThat(output.getException()).isEmpty();
-      assertThat(TestUtils.queryTable(PERSON)).extracting(record -> record.getValueString("email")).contains("john@example.com");
+      UpdateInput update = new UpdateInput(PERSON).withInputSource(QInputSource.USER);
+      update.setRecords(new ArrayList<>(List.of(new QRecord().withValue("id", loaded.getValue("id")).withValue("email", "forged@example.com"))));
+      assertThat(new UpdateAction().execute(update).getRecords().get(0).getErrors()).extracting(QErrorMessage::getMessage).containsExactly("Email cannot be changed.");
+      assertThat(TestUtils.queryTable(PERSON)).extracting(record -> record.getValueString("email")).contains("john@example.com").doesNotContain("forged@example.com");
    }
 
 
 
    /*******************************************************************************
-    ** The people's instance, with a vault whose email is not editable.
+    ** The people's instance, with a vault.
     *******************************************************************************/
    private static QInstance instanceWithAVault()
    {
@@ -120,7 +122,7 @@ class BulkLoadIntoAnotherTableTest extends BaseTest
          .withField(new QFieldMetaData("id", QFieldType.INTEGER).withIsEditable(false))
          .withField(new QFieldMetaData("firstName", QFieldType.STRING))
          .withField(new QFieldMetaData("lastName", QFieldType.STRING))
-         .withField(new QFieldMetaData("email", QFieldType.STRING).withIsEditable(false))
+         .withField(new QFieldMetaData("email", QFieldType.STRING))
          .withField(new QFieldMetaData("noOfShoes", QFieldType.INTEGER)));
       return (instance);
    }
@@ -130,7 +132,7 @@ class BulkLoadIntoAnotherTableTest extends BaseTest
    /*******************************************************************************
     ** Run the bulk load of a table with a file of one person, to its end.
     *******************************************************************************/
-   private static RunProcessOutput load(String processTable, String destinationTable, InputSource source) throws Exception
+   private static RunProcessOutput load(String processTable, InputSource source) throws Exception
    {
       String       storageReference = UUID.randomUUID() + ".csv";
       StorageInput storageInput     = new StorageInput(TestUtils.TABLE_NAME_MEMORY_STORAGE).withReference(storageReference);
@@ -146,10 +148,6 @@ class BulkLoadIntoAnotherTableTest extends BaseTest
       input.setInputSource(source);
       input.setProcessName(processTable + ".bulkInsert");
       input.addValue("tableName", processTable);
-      if(destinationTable != null)
-      {
-         input.addValue(StreamedETLWithFrontendProcess.FIELD_DESTINATION_TABLE, destinationTable);
-      }
 
       RunProcessOutput output      = new RunProcessAction().execute(input);
       String           processUUID = output.getProcessUUID();

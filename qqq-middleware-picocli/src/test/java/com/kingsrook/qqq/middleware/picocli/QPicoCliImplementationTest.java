@@ -598,12 +598,13 @@ class QPicoCliImplementationTest
 
 
    /*******************************************************************************
-    ** A field that is not editable is not set from the command line: an update
-    ** that would change it, and an insert that carries it, say so and store
-    ** nothing; an update that names the stored value is made.
+    ** A field that is not editable is not changed from the command line: an
+    ** update that would change it says so and stores nothing; an update that
+    ** names the stored value is made.  An insert that carries it is stored with
+    ** it.
     *******************************************************************************/
    @Test
-   public void test_tableWritesOfAFieldThatIsNotEditableAreRefused() throws Exception
+   public void test_tableUpdatesOfAFieldThatIsNotEditableAreRefusedAndInsertsAreStored() throws Exception
    {
       QInstance qInstance = TestUtils.defineInstance();
       qInstance.getTable("person").getField("email").setIsEditable(false);
@@ -620,11 +621,11 @@ class QPicoCliImplementationTest
       assertRowValueById("person", "email", storedEmail[0], 5);
 
       TestOutput insert = testCli(qInstance, "person", "insert", "--field-firstName=Lucy", "--field-lastName=Lu", "--field-email=lucy@example.com");
-      assertThat(insert.getOutput() + insert.getError()).contains("Email cannot be set.");
-      TestUtils.runTestSql("SELECT COUNT(*) FROM person", (rs ->
+      assertThat(insert.getOutput() + insert.getError()).doesNotContain("cannot be");
+      TestUtils.runTestSql("SELECT COUNT(*) FROM person WHERE first_name = 'Lucy' AND last_name = 'Lu' AND email = 'lucy@example.com'", (rs ->
       {
          assertTrue(rs.next());
-         assertEquals(5, rs.getInt(1));
+         assertEquals(1, rs.getInt(1));
       }));
 
       TestOutput sameValue = testCli(qInstance, "person", "update", "--primaryKey=5", "--field-firstName=Lucy", "--field-email=" + storedEmail[0]);

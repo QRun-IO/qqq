@@ -41,6 +41,7 @@ import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizers;
 import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
 import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
 import com.kingsrook.qqq.backend.core.actions.tables.UpdateAction;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.NonEditableFields;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.UniqueKeyHelper;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
@@ -350,6 +351,12 @@ public class BulkInsertTransformStep extends AbstractTransformStep
       UpdateInput updateInput = new UpdateInput(table.getName());
       updateInput.setInputSource(QInputSource.USER);
       updateInput.setRecords(recordsToUpdate);
+
+      /////////////////////////////////////////////////////////////////////////////////////////
+      // a person does not change a field that is not editable: held here to what the     //
+      // file carried, before a customizer or a validation below sets such a field itself //
+      /////////////////////////////////////////////////////////////////////////////////////////
+      NonEditableFields.refuseOnUpdate(updateInput, table, recordsToUpdate, Optional.of(oldRecords), new ArrayList<>());
 
       //////////////////////////////////////////////////////////////////////
       // load the pre-insert customizer and set it up, if there is one    //

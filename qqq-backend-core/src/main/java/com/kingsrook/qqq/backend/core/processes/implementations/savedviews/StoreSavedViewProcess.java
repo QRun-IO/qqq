@@ -23,6 +23,7 @@ package com.kingsrook.qqq.backend.core.processes.implementations.savedviews;
 
 import java.io.Serializable;
 import java.util.List;
+import java.util.Set;
 import com.kingsrook.qqq.backend.core.actions.ActionHelper;
 import com.kingsrook.qqq.backend.core.actions.permissions.PermissionsHelper;
 import com.kingsrook.qqq.backend.core.actions.permissions.TablePermissionSubType;
@@ -60,6 +61,14 @@ import com.kingsrook.qqq.backend.core.utils.CollectionUtils;
 public class StoreSavedViewProcess implements BackendStep
 {
    private static final QLogger LOG = QLogger.getLogger(StoreSavedViewProcess.class);
+
+   //////////////////////////////////////////////////////////////////////////////////////
+   // a person names a view; which table it is of, whose it is and what it holds are   //
+   // put in the record by this process, from the screen the view was saved on and    //
+   // from the session.  they are not editable, so the update, which is made for the   //
+   // person, says that this process decided them.                                    //
+   //////////////////////////////////////////////////////////////////////////////////////
+   private static final Set<String> FIELDS_THIS_PROCESS_DECIDES = Set.of("viewJson", "tableName", "userId");
 
 
 
@@ -118,6 +127,7 @@ public class StoreSavedViewProcess implements BackendStep
             UpdateInput input = new UpdateInput();
             input.setTableName(SavedView.TABLE_NAME);
             input.setInputSource(QInputSource.USER);
+            input.setServerDecidedFields(FIELDS_THIS_PROCESS_DECIDES);
             input.setRecords(List.of(qRecord));
 
             PermissionsHelper.checkTablePermissionThrowing(input, TablePermissionSubType.EDIT);

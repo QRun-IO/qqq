@@ -46,6 +46,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.audits.AuditLevel;
 import com.kingsrook.qqq.backend.core.model.metadata.audits.QAuditRules;
 import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.DisplayFormat;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.DynamicDefaultValueBehavior;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.joins.JoinOn;
@@ -298,6 +299,29 @@ public class DurableJobsMetaDataProvider
 
 
    /*******************************************************************************
+    ** The standard createDate: when the row was written.  QQQ sets it in the
+    ** insert.
+    *******************************************************************************/
+   private static QFieldMetaData createDate()
+   {
+      return (readOnly("createDate", QFieldType.DATE_TIME).withBehavior(DynamicDefaultValueBehavior.CREATE_DATE));
+   }
+
+
+
+   /*******************************************************************************
+    ** The standard modifyDate: when the row was last written.  QQQ sets it in every
+    ** insert and update made through its actions; the kernel's conditional updates
+    ** set it in the statement they run (see DurableJobStore).
+    *******************************************************************************/
+   private static QFieldMetaData modifyDate()
+   {
+      return (readOnly("modifyDate", QFieldType.DATE_TIME).withBehavior(DynamicDefaultValueBehavior.MODIFY_DATE));
+   }
+
+
+
+   /*******************************************************************************
     ** jobs_job: one row per durable job.
     *******************************************************************************/
    public QTableMetaData defineJobTable(String backendName)
@@ -447,9 +471,10 @@ public class DurableJobsMetaDataProvider
          .withField(readOnly("retryJobId", QFieldType.INTEGER).withLabel("Retry Job").withPossibleValueSourceName(TABLE_JOB))
          .withField(field("resolved", QFieldType.BOOLEAN).withDefaultValue(false))
          .withField(readOnly("createDate", QFieldType.DATE_TIME))
+         .withField(modifyDate())
          .withSection(new QFieldSection("identity", new QIcon("badge"), Tier.T1, List.of("id", "jobId", "chunkId", "rowNumber", "recordPk")))
          .withSection(new QFieldSection("error", "Error", new QIcon("error_outline"), Tier.T2, List.of("fieldName", "errorCode", "message", "retryJobId", "resolved")))
-         .withSection(new QFieldSection("dates", new QIcon("calendar_month"), Tier.T3, List.of("createDate"))));
+         .withSection(new QFieldSection("dates", new QIcon("calendar_month"), Tier.T3, List.of("createDate", "modifyDate"))));
    }
 
 
@@ -531,8 +556,9 @@ public class DurableJobsMetaDataProvider
          .withField(readOnly("actorUserId", QFieldType.STRING).withLabel("Actor").withMaxLength(250))
          .withField(readOnly("clientChannel", QFieldType.STRING).withMaxLength(250))
          .withField(readOnly("pod", QFieldType.STRING).withMaxLength(250))
+         .withField(modifyDate())
          .withSection(new QFieldSection("identity", new QIcon("badge"), Tier.T1, List.of("id", "jobId", "type", "createDate", "chunkId")))
-         .withSection(new QFieldSection("details", "Details", new QIcon("text_snippet"), Tier.T2, List.of("actorUserId", "clientChannel", "pod", "detail"))));
+         .withSection(new QFieldSection("details", "Details", new QIcon("text_snippet"), Tier.T2, List.of("actorUserId", "clientChannel", "pod", "detail", "modifyDate"))));
    }
 
 
@@ -558,7 +584,9 @@ public class DurableJobsMetaDataProvider
          .withField(readOnly("threads", QFieldType.INTEGER))
          .withField(readOnly("draining", QFieldType.BOOLEAN))
          .withField(readOnly("version", QFieldType.STRING).withMaxLength(100))
-         .withSection(new QFieldSection("identity", new QIcon("badge"), Tier.T1, List.of("id", "podId", "threads", "draining", "version", "startedAt", "heartbeatAt"))));
+         .withField(createDate())
+         .withField(modifyDate())
+         .withSection(new QFieldSection("identity", new QIcon("badge"), Tier.T1, List.of("id", "podId", "threads", "draining", "version", "startedAt", "heartbeatAt", "createDate", "modifyDate"))));
    }
 
 
@@ -591,8 +619,9 @@ public class DurableJobsMetaDataProvider
          .withField(readOnly("expiresAt", QFieldType.DATE_TIME))
          .withField(readOnly("jobId", QFieldType.INTEGER).withLabel("Last Job").withPossibleValueSourceName(TABLE_JOB))
          .withField(readOnly("createDate", QFieldType.DATE_TIME))
+         .withField(modifyDate())
          .withSection(new QFieldSection("identity", new QIcon("badge"), Tier.T1, List.of("id", "fileName", "userId", "sizeBytes", "contentType", "expiresAt", "jobId")))
-         .withSection(new QFieldSection("storage", "Storage", new QIcon("folder"), Tier.T2, List.of("ref", "storageTableName", "storageReference", "createDate"))));
+         .withSection(new QFieldSection("storage", "Storage", new QIcon("folder"), Tier.T2, List.of("ref", "storageTableName", "storageReference", "createDate", "modifyDate"))));
    }
 
 
@@ -619,6 +648,8 @@ public class DurableJobsMetaDataProvider
          .withField(readOnly("loggedAt", QFieldType.DATE_TIME))
          .withField(readOnly("phase", QFieldType.STRING).withMaxLength(250))
          .withField(readOnly("message", QFieldType.STRING).withMaxLength(1000))
-         .withSection(new QFieldSection("log", new QIcon("notes"), Tier.T1, List.of("id", "loggedAt", "level", "phase", "message", "jobId", "chunkId", "attempt"))));
+         .withField(createDate())
+         .withField(modifyDate())
+         .withSection(new QFieldSection("log", new QIcon("notes"), Tier.T1, List.of("id", "loggedAt", "level", "phase", "message", "jobId", "chunkId", "attempt", "createDate", "modifyDate"))));
    }
 }

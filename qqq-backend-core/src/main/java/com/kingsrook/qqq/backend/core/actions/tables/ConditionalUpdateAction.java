@@ -24,10 +24,15 @@ package com.kingsrook.qqq.backend.core.actions.tables;
 
 import java.time.Instant;
 import com.kingsrook.qqq.backend.core.actions.interfaces.ConditionalUpdateInterface;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.NonEditableFields;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.TableWriteCapabilities;
 import com.kingsrook.qqq.backend.core.context.QContext;
+import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.model.actions.tables.update.ConditionalUpdateInput;
 import com.kingsrook.qqq.backend.core.model.metadata.QBackendMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.Capability;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.modules.backend.QBackendModuleDispatcher;
 import com.kingsrook.qqq.backend.core.modules.backend.QBackendModuleInterface;
@@ -50,6 +55,7 @@ public class ConditionalUpdateAction
       {
          throw (new QException("Unrecognized table name: " + input.getTableName()));
       }
+      TableWriteCapabilities.checkThrowing(input, Capability.TABLE_UPDATE);
       if(input.getFilter() == null || !input.getFilter().hasAnyCriteria())
       {
          throw (new QException("A conditional update requires a filter with criteria."));
@@ -60,7 +66,11 @@ public class ConditionalUpdateAction
       }
       for(String fieldName : input.getValues().keySet())
       {
-         table.getField(fieldName);
+         QFieldMetaData field = table.getField(fieldName);
+         if(TableWriteCapabilities.isAPersonsWrite(input) && NonEditableFields.isHeldOnUpdate(table, field))
+         {
+            throw (new QBadRequestException(NonEditableFields.cannotBeChanged(field)));
+         }
       }
 
       return (getInterface(input.getBackend()).execute(input));

@@ -30,6 +30,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
 import com.kingsrook.qqq.backend.core.jobs.model.JobMode;
 import com.kingsrook.qqq.backend.core.jobs.model.LaunchRequest;
+import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
 import com.kingsrook.qqq.backend.core.utils.JsonUtils;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
@@ -146,7 +147,7 @@ public class ProcessJobLaunchSpecV1 extends AbstractEndpointSpec<ProcessJobLaunc
          throw (new QBadRequestException("The request body is not a JSON object."));
       }
 
-      LaunchRequest request = new LaunchRequest(getRequestParam(context, "processName"));
+      LaunchRequest request = new LaunchRequest(getRequestParam(context, "processName")).withInputSource(QInputSource.USER);
       if(body.get("values") instanceof Map<?, ?> values)
       {
          Map<String, Serializable> map = new LinkedHashMap<>();

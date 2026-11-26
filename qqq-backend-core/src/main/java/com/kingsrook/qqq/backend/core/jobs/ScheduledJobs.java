@@ -35,6 +35,7 @@ import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.jobs.model.JobStatus;
 import com.kingsrook.qqq.backend.core.jobs.model.LaunchRequest;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
+import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterCriteria;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
@@ -142,7 +143,7 @@ public final class ScheduledJobs
       Integer[] jobId = new Integer[1];
       QContext.<QException>withTemporaryContext(new CapturedContext(instance, owner), () ->
       {
-         jobId[0] = DurableJobs.launch(new LaunchRequest(process.getName()).withValues(values));
+         jobId[0] = DurableJobs.launch(new LaunchRequest(process.getName()).withValues(values).withInputSource(QInputSource.SYSTEM));
       });
       LOG.info("Scheduled process launched as a durable job", logPair("processName", process.getName()), logPair("jobId", jobId[0]));
       return (jobId[0]);

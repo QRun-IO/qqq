@@ -21,6 +21,7 @@
 package com.kingsrook.qqq.esb.outbox;
 
 
+import com.kingsrook.qqq.backend.core.model.metadata.fields.DynamicDefaultValueBehavior;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
@@ -42,6 +43,8 @@ public final class EsbProcessedMessageTable
    public static final String FIELD_TRIGGER_NAME = "triggerName";
    public static final String FIELD_MESSAGE_ID   = "messageId";
    public static final String FIELD_PROCESSED_AT = "processedAt";
+   public static final String FIELD_CREATE_DATE  = "createDate";
+   public static final String FIELD_MODIFY_DATE  = "modifyDate";
 
 
 
@@ -70,6 +73,8 @@ public final class EsbProcessedMessageTable
          .withField(new QFieldMetaData(FIELD_TRIGGER_NAME, QFieldType.STRING).withBackendName("trigger_name").withMaxLength(250))
          .withField(new QFieldMetaData(FIELD_MESSAGE_ID, QFieldType.STRING).withBackendName("message_id").withMaxLength(250))
          .withField(new QFieldMetaData(FIELD_PROCESSED_AT, QFieldType.DATE_TIME).withBackendName("processed_at"))
+         .withField(new QFieldMetaData(FIELD_CREATE_DATE, QFieldType.DATE_TIME).withBackendName("create_date").withIsEditable(false).withBehavior(DynamicDefaultValueBehavior.CREATE_DATE))
+         .withField(new QFieldMetaData(FIELD_MODIFY_DATE, QFieldType.DATE_TIME).withBackendName("modify_date").withIsEditable(false).withBehavior(DynamicDefaultValueBehavior.MODIFY_DATE))
          .withUniqueKey(new UniqueKey(FIELD_TRIGGER_NAME, FIELD_MESSAGE_ID)));
    }
 

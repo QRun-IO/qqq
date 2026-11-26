@@ -187,6 +187,19 @@ public class ProcessExecutorUtils
       }
       if(value instanceof List<?> list)
       {
+         ///////////////////////////////////////////////////////////////////////////
+         // a list of records goes through as one list (each record still gets    //
+         // its own copy, table and policy), so that what the policy has to look  //
+         // up for them - e.g. which table an audit row belongs to - is looked up //
+         // for the list, rather than again for every record in it                //
+         ///////////////////////////////////////////////////////////////////////////
+         if(!list.isEmpty() && list.stream().allMatch(item -> item instanceof QRecord))
+         {
+            List<QRecord> records = new ArrayList<>();
+            list.forEach(item -> records.add((QRecord) item));
+            return (new ArrayList<>(recordsForCaller(processName, records)));
+         }
+
          ArrayList<Serializable> copies = new ArrayList<>();
          for(Object item : list)
          {

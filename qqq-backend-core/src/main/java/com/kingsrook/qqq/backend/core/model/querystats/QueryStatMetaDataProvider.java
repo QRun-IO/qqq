@@ -32,7 +32,10 @@ import com.kingsrook.qqq.backend.core.model.metadata.audits.AuditLevel;
 import com.kingsrook.qqq.backend.core.model.metadata.audits.QAuditRules;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.AdornmentType;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.DisplayFormat;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.DynamicDefaultValueBehavior;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.FieldAdornment;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.joins.JoinOn;
 import com.kingsrook.qqq.backend.core.model.metadata.joins.JoinType;
 import com.kingsrook.qqq.backend.core.model.metadata.joins.QJoinMetaData;
@@ -136,8 +139,10 @@ public class QueryStatMetaDataProvider
          .withRecordLabelFields("id")
          .withPrimaryKeyField("id")
          .withFieldsFromEntity(QueryStat.class)
+         .withField(createDateField())
+         .withField(modifyDateField())
          .withSection(new QFieldSection("identity", new QIcon().withName("badge"), Tier.T1, List.of("id", "action", "qqqTableId", "sessionId")))
-         .withSection(new QFieldSection("data", new QIcon().withName("dataset"), Tier.T2, List.of("queryText", "startTimestamp", "firstResultTimestamp", "firstResultMillis")))
+         .withSection(new QFieldSection("data", new QIcon().withName("dataset"), Tier.T2, List.of("queryText", "startTimestamp", "firstResultTimestamp", "firstResultMillis", "createDate", "modifyDate")))
          .withSection(new QFieldSection("joins", new QIcon().withName("merge"), Tier.T2).withWidgetName(joinTablesJoinName + "Widget"))
          .withSection(new QFieldSection("criteria", new QIcon().withName("filter_alt"), Tier.T2).withWidgetName(criteriaFieldsJoinName + "Widget"))
          .withSection(new QFieldSection("orderBys", new QIcon().withName("sort_by_alpha"), Tier.T2).withWidgetName(orderByFieldsJoinName + "Widget"))
@@ -182,6 +187,8 @@ public class QueryStatMetaDataProvider
          .withRecordLabelFields("id")
          .withPrimaryKeyField("id")
          .withFieldsFromEntity(entityClass)
+         .withField(createDateField())
+         .withField(modifyDateField())
          .withoutCapabilities(Capability.TABLE_INSERT, Capability.TABLE_UPDATE, Capability.TABLE_DELETE);
 
       if(backendDetailEnricher != null)
@@ -190,6 +197,26 @@ public class QueryStatMetaDataProvider
       }
 
       return (table);
+   }
+
+
+
+   /*******************************************************************************
+    ** When the row was written (set by QQQ in the insert, not editable).
+    *******************************************************************************/
+   private static QFieldMetaData createDateField()
+   {
+      return (new QFieldMetaData("createDate", QFieldType.DATE_TIME).withIsEditable(false).withBehavior(DynamicDefaultValueBehavior.CREATE_DATE));
+   }
+
+
+
+   /*******************************************************************************
+    ** When the row was last written (set by QQQ, not editable).
+    *******************************************************************************/
+   private static QFieldMetaData modifyDateField()
+   {
+      return (new QFieldMetaData("modifyDate", QFieldType.DATE_TIME).withIsEditable(false).withBehavior(DynamicDefaultValueBehavior.MODIFY_DATE));
    }
 
 

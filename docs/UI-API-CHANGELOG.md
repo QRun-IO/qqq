@@ -25,6 +25,45 @@ The failure response is unchanged, and the failed step's partial values, records
 secrets and audits are still discarded. This is not a rollback: values and records stored
 before the failed step are not preserved either. No API or version change.
 
+Record history (`POST /processes/GetAuditsForRecord/init`, the process named by
+`clientCapabilities.audits.processName`) is read a page at a time. A client asks for a page with
+the process values `pageSize` (audits on a page, 1 to 1000) and `skip` (audits before the page,
+default 0). The response values then hold `audits` (unchanged shape: one row per audit detail,
+its fields under `auditDetail.`; every detail of exactly the page's audits, newest first unless
+`isSortAscending`), `auditCount` (the audits the record has), `hasMore`, and the `pageSize` and
+`skip` that were used. The next page is at `skip + pageSize`. A client that sends no `pageSize`
+is answered as before: the first `limit` rows (default 1000) and `distinctCount` (the rows the
+history has) only when that limit was reached; it now also gets `hasMore`. A server without
+pages ignores `pageSize` and returns no `auditCount`, which is how a client tells. With field
+access enforced, the response no longer costs two lookups per row. Process values are not part
+of the OpenAPI document: no API or version change.
+
+Bug fix: the record of a write (`POST /table/{tableName}`, `PATCH /table/{tableName}/{primaryKey}`)
+reaches the application's table customizers and validations with the types of the table's
+fields, whatever the request carried: the primary key from the path and the values of a
+multipart body are no longer handed over as text. A value that cannot be given the type of its
+field is answered with 400 `BAD_REQUEST` and a message that names the field and does not repeat
+the value, and nothing is stored; so is a `primaryKey` that is no key of the table (it was 500)
+and an `expectedVersion` that is no version of it. A `BOOLEAN` field takes `true`, `false`,
+`yes`, `no`, `y`, `n`, `1` and `0` (text of any case, or the numbers 1 and 0); other text and
+other numbers are refused, where text was stored as false. Blank text for a field that is not
+text is no value. The `record.values` a write returns are the typed values (`"quantity": 7`
+where a form's `"7"` was echoed, a date-time to microseconds), as a read returns them.
+Behaviour change: a write of a table that does not have the capability for it
+(`POST /table/{tableName}` without `TABLE_INSERT`, `PATCH /table/{tableName}/{primaryKey}` without
+`TABLE_UPDATE`, `DELETE /table/{tableName}/{primaryKey}` without `TABLE_DELETE`) is answered with
+403 and a message that says which write the table does not take; nothing is read or written and
+no customizer is called. The table's metadata has always listed its capabilities, and a client
+that offers only the writes listed there never makes such a request. The capabilities listed are
+the ones this session has: one a table personalizer takes away is not listed and its write is
+answered with 403. Records sent in `associations` are held to their own table's capabilities
+(insert for a record without a key, update for one with a key, delete for a stored record the
+association is sent without): the request is answered with 403 naming the table, and neither the
+parent nor any record under it is written. A client does not send the association of a table
+whose metadata does not list the write. An update no longer stores a
+value sent for the table's create date; the response carries the stored record as before.
+No change to the document: no API or version change.
+
 The UI/UX API is `/qqq/v1` (`qqq-middleware-javalin`, `specs/v1`). It is the only API that drives a
 UI (Next today; CLI, TUI and native iOS clients later), and it is semantically versioned
 independently of QQQ's own release version.

@@ -57,7 +57,10 @@ import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociationJoin;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.QueryStatManager;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.RecordVersionCheck;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.RestoreWriteHelper;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.ServerSetCreateDate;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.TableWriteCapabilities;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.UniqueKeyHelper;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.UserSuppliedValueTypes;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.ValidateContingentPossibleValuesHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.ValidateRecordSecurityLockHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.listeners.RecordChangeEvent;
@@ -90,6 +93,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.fields.FieldBehavior;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.joins.JoinOn;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.Association;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.Capability;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.querystats.QueryStat;
 import com.kingsrook.qqq.backend.core.model.statusmessages.BadInputStatusMessage;
@@ -143,20 +147,33 @@ public class UpdateAction
     *******************************************************************************/
    public UpdateOutput execute(UpdateInput updateInput) throws QException
    {
-      return execute(updateInput, false);
+      return execute(updateInput, false, TableWriteCapabilities.WriteOf.THE_CALLER);
    }
 
 
 
    /*******************************************************************************
     ** Replacement trees retain failed write outcomes before POST presentation.
+    ** This is the update a replace makes: the replace has held the table.
     *******************************************************************************/
    UpdateOutput execute(UpdateInput updateInput, boolean failOnRecordErrors) throws QException
+   {
+      return execute(updateInput, failOnRecordErrors, TableWriteCapabilities.WriteOf.A_REPLACE);
+   }
+
+
+
+   /*******************************************************************************
+    ** The write a caller asks for is held to the table's capability, and the
+    ** records sent with its records to theirs; the updates an action makes as
+    ** part of another write were held by that action.
+    *******************************************************************************/
+   private UpdateOutput execute(UpdateInput updateInput, boolean failOnRecordErrors, TableWriteCapabilities.WriteOf writeOf) throws QException
    {
       boolean preview = updateInput.getDryRun();
       try
       {
-         return (executeWithPermissionChecks(updateInput, failOnRecordErrors));
+         return (executeWithPermissionChecks(updateInput, failOnRecordErrors, writeOf));
       }
       catch(QException | RuntimeException | LinkageError error)
       {
@@ -170,7 +187,7 @@ public class UpdateAction
    /*******************************************************************************
     ** Native permission checks and the complete required transaction scope.
     *******************************************************************************/
-   private UpdateOutput executeWithPermissionChecks(UpdateInput updateInput, boolean failOnRecordErrors) throws QException
+   private UpdateOutput executeWithPermissionChecks(UpdateInput updateInput, boolean failOnRecordErrors, TableWriteCapabilities.WriteOf writeOf) throws QException
    {
       CorePermissionEnforcer.checkRestoreWriteFlag(updateInput, updateInput.getFlags());
 
@@ -178,6 +195,10 @@ public class UpdateAction
       if(StringUtils.hasContent(updateInput.getTableName()) && updateInput.getTable() != null)
       {
          CorePermissionEnforcer.checkTablePermissions(updateInput, TablePermissionSubType.EDIT);
+         if(writeOf == TableWriteCapabilities.WriteOf.THE_CALLER)
+         {
+            TableWriteCapabilities.checkThrowing(updateInput, Capability.TABLE_UPDATE);
+         }
          enforce = CorePermissionEnforcer.shouldEnforceFieldAccess(updateInput);
          if(enforce)
          {
@@ -193,7 +214,7 @@ public class UpdateAction
       try(CorePermissionEnforcer.AuthorizedScope ignored = CorePermissionEnforcer.openAuthorizedScope();
          TransactionalRecordChangeScope transactionScope = TransactionalRecordChangeScope.open(updateInput, RecordChangeType.UPDATE, updateInput.getDryRun()))
       {
-         UpdateOutput updateOutput = executeInternal(updateInput, failOnRecordErrors);
+         UpdateOutput updateOutput = executeInternal(updateInput, failOnRecordErrors, writeOf);
          if(enforce)
          {
             FieldAccessHelper.applyToRecords(updateInput.getTableName(), null, updateOutput.getRecords(), "update");
@@ -212,7 +233,7 @@ public class UpdateAction
    /*******************************************************************************
     ** Keep the owning action visible to nested DML callbacks until it completes.
     *******************************************************************************/
-   private UpdateOutput executeInternal(UpdateInput updateInput, boolean failOnRecordErrors) throws QException
+   private UpdateOutput executeInternal(UpdateInput updateInput, boolean failOnRecordErrors, TableWriteCapabilities.WriteOf writeOf) throws QException
    {
       ActionHelper.validateSession(updateInput);
 
@@ -230,6 +251,68 @@ public class UpdateAction
       updateInput.setTableMetaData(table);
       TransactionalRecordChangeScope.verifyTarget(updateInput);
 
+      //////////////////////////////////////////////////////////////////////////////////
+      // a record a person sent carries what the request carried (a key from a path  //
+      // is text). give its values the types of their fields before anything looks   //
+      // at them: the old-record fetch, the version check, the validations and the   //
+      // customizers all see the record as a java caller would have built it.        //
+      //////////////////////////////////////////////////////////////////////////////////
+      List<QRecord> everyRecord = updateInput.getRecords();
+      List<QRecord> refused     = UserSuppliedValueTypes.apply(updateInput, table, everyRecord);
+      UserSuppliedValueTypes.applyToExpectedVersions(updateInput, table, refused);
+
+      //////////////////////////////////////////////////////////////////////////////////
+      // records a person sends with these are held to their own tables, here, before //
+      // anything is written (records written with their parent were held with it)    //
+      //////////////////////////////////////////////////////////////////////////////////
+      if(writeOf != TableWriteCapabilities.WriteOf.RECORDS_SENT_WITH_THEIR_PARENT)
+      {
+         TableWriteCapabilities.checkRecordsSentWithThrowing(updateInput, table, UserSuppliedValueTypes.without(everyRecord, refused));
+      }
+      if(refused.isEmpty())
+      {
+         return (executeTyped(updateInput, table, failOnRecordErrors));
+      }
+
+      //////////////////////////////////////////////////////////////////////////////////
+      // a record with a value that is not of its field's type is held out of all    //
+      // that follows (no customizer is handed it, no backend is asked to store it)  //
+      // and is put back, with its error, among the records that are returned        //
+      //////////////////////////////////////////////////////////////////////////////////
+      if(failOnRecordErrors)
+      {
+         ReplaceAction.requireSuccessfulRecords(refused, "UPDATE");
+      }
+      List<QRecord> accepted = UserSuppliedValueTypes.without(everyRecord, refused);
+      UpdateOutput  updateOutput;
+      updateInput.setRecords(accepted);
+      try
+      {
+         if(accepted.isEmpty())
+         {
+            updateOutput = new UpdateOutput();
+            updateOutput.setRecords(new ArrayList<>());
+         }
+         else
+         {
+            updateOutput = executeTyped(updateInput, table, failOnRecordErrors);
+         }
+      }
+      finally
+      {
+         updateInput.setRecords(everyRecord);
+      }
+      updateOutput.setRecords(UserSuppliedValueTypes.withRefused(everyRecord, refused, updateOutput.getRecords()));
+      return (updateOutput);
+   }
+
+
+
+   /*******************************************************************************
+    ** The update of records whose values have the types of their fields.
+    *******************************************************************************/
+   private UpdateOutput executeTyped(UpdateInput updateInput, QTableMetaData table, boolean failOnRecordErrors) throws QException
+   {
       //////////////////////////////////////////////////////
       // load the backend module and its update interface //
       //////////////////////////////////////////////////////
@@ -638,10 +721,15 @@ public class UpdateAction
 
 
    /*******************************************************************************
-    **
+    ** Validate records as an update would, for a caller that shows a person what
+    ** an update will do.  A person's update that the table does not take is
+    ** refused here as it is by execute, and so are records sent with it that
+    ** their own tables do not take.
     *******************************************************************************/
    public void performValidations(UpdateInput updateInput, Optional<List<QRecord>> oldRecordList, boolean isPreview) throws QException
    {
+      TableWriteCapabilities.checkThrowing(updateInput, Capability.TABLE_UPDATE);
+      useTheTableAsExecuteDoes(updateInput);
       performValidations(updateInput, oldRecordList, isPreview, false, false);
    }
 
@@ -654,7 +742,24 @@ public class UpdateAction
     *******************************************************************************/
    public void performValidations(UpdateInput input, Optional<List<QRecord>> prior, boolean preview, boolean didAlreadyRunTableCustomizer) throws QException
    {
+      TableWriteCapabilities.checkThrowing(input, Capability.TABLE_UPDATE);
+      useTheTableAsExecuteDoes(input);
       performValidations(input, prior, preview, false, didAlreadyRunTableCustomizer);
+   }
+
+
+
+   /*******************************************************************************
+    ** A caller that validates without executing is validated against the table as
+    ** execute uses it: the one that caller is shown, with what a personalizer
+    ** changes for them.
+    *******************************************************************************/
+   private static void useTheTableAsExecuteDoes(UpdateInput updateInput) throws QException
+   {
+      if(StringUtils.hasContent(updateInput.getTableName()) && updateInput.getTable() != null)
+      {
+         updateInput.setTableMetaData(TableMetaDataPersonalizerAction.execute(updateInput));
+      }
    }
 
 
@@ -665,7 +770,51 @@ public class UpdateAction
     *******************************************************************************/
    private void performValidations(UpdateInput updateInput, Optional<List<QRecord>> oldRecordList, boolean isPreview, boolean nativePrefetch, boolean skipTableCustomizer) throws QException
    {
+      ///////////////////////////////////////////////////////////////////////////////////
+      // for a caller that validates without executing (a preview): the same typing   //
+      // of a person's values that execute does first (when execute already did it,   //
+      // every record here is typed and none is refused)                              //
+      ///////////////////////////////////////////////////////////////////////////////////
+      List<QRecord> everyRecord = updateInput.getRecords();
+      List<QRecord> refused     = UserSuppliedValueTypes.apply(updateInput, updateInput.getTable(), everyRecord);
+      if(!nativePrefetch)
+      {
+         ////////////////////////////////////////////////////////////////////////////////
+         // a preview: what execute refuses for the records sent with these, this     //
+         // refuses (execute has looked already when it is the caller)                //
+         ////////////////////////////////////////////////////////////////////////////////
+         TableWriteCapabilities.checkRecordsSentWithThrowing(updateInput, updateInput.getTable(), UserSuppliedValueTypes.without(everyRecord, refused));
+      }
+      if(refused.isEmpty())
+      {
+         performValidationsOfTyped(updateInput, oldRecordList, isPreview, nativePrefetch, skipTableCustomizer);
+         return;
+      }
+
+      List<QRecord> accepted = UserSuppliedValueTypes.without(everyRecord, refused);
+      updateInput.setRecords(accepted);
+      try
+      {
+         if(!accepted.isEmpty())
+         {
+            performValidationsOfTyped(updateInput, oldRecordList, isPreview, nativePrefetch, skipTableCustomizer);
+         }
+      }
+      finally
+      {
+         updateInput.setRecords(UserSuppliedValueTypes.withRefused(everyRecord, refused, updateInput.getRecords()));
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** The validations of records whose values have the types of their fields.
+    *******************************************************************************/
+   private void performValidationsOfTyped(UpdateInput updateInput, Optional<List<QRecord>> oldRecordList, boolean isPreview, boolean nativePrefetch, boolean skipTableCustomizer) throws QException
+   {
       QTableMetaData table = updateInput.getTable();
+      ServerSetCreateDate.removeFromAPersonsUpdate(updateInput, table);
       if(skipsCustomizers(updateInput))
       {
          ScriptExecutionIsolation.guardCustomizerSkippedUpdate(updateInput, oldRecordList);
@@ -1224,7 +1373,7 @@ public class UpdateAction
                childInput.setFlags(updateInput.getFlags());
                childInput.setTableName(association.getAssociatedTableName());
                childInput.setRecords(nextLevelUpdates);
-               UpdateOutput childOutput = new UpdateAction().execute(childInput, failOnRecordErrors);
+               UpdateOutput childOutput = new UpdateAction().execute(childInput, failOnRecordErrors, TableWriteCapabilities.WriteOf.RECORDS_SENT_WITH_THEIR_PARENT);
                copyAssociatedResults(associatedTable, childOutput.getRecords(), nextLevelUpdates, originalUpdates, privateUpdateFields);
             }
             if(!nextLevelInserts.isEmpty())

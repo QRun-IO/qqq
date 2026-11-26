@@ -54,10 +54,10 @@ import com.kingsrook.qqq.backend.core.actions.scripts.ScriptExecutionIsolation;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociatedRecordDiscovery;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociatedRecordUpdate;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociationJoin;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.NonEditableFields;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.QueryStatManager;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.RecordVersionCheck;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.RestoreWriteHelper;
-import com.kingsrook.qqq.backend.core.actions.tables.helpers.ServerSetCreateDate;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.TableWriteCapabilities;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.UniqueKeyHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.UserSuppliedValueTypes;
@@ -269,6 +269,14 @@ public class UpdateAction
       {
          TableWriteCapabilities.checkRecordsSentWithThrowing(updateInput, table, UserSuppliedValueTypes.without(everyRecord, refused));
       }
+
+      ///////////////////////////////////////////////////////////////////////////////////
+      // and a person does not change a field that is not editable: looked at here,   //
+      // once, on the record as it was sent, before this action or a customizer sets  //
+      // any field of its own.  the stored record is read for it only when a record   //
+      // carries a value for such a field.                                            //
+      ///////////////////////////////////////////////////////////////////////////////////
+      NonEditableFields.refuseOnUpdate(updateInput, table, everyRecord, Optional.empty(), refused);
       if(refused.isEmpty())
       {
          return (executeTyped(updateInput, table, failOnRecordErrors));
@@ -785,6 +793,15 @@ public class UpdateAction
          ////////////////////////////////////////////////////////////////////////////////
          TableWriteCapabilities.checkRecordsSentWithThrowing(updateInput, updateInput.getTable(), UserSuppliedValueTypes.without(everyRecord, refused));
       }
+      if(!nativePrefetch && !skipTableCustomizer)
+      {
+         ////////////////////////////////////////////////////////////////////////////////
+         // a preview of records that are still as a person sent them: execute has    //
+         // looked already (and has since set fields of its own), and a caller that   //
+         // has run a customizer on the records looks before it does                  //
+         ////////////////////////////////////////////////////////////////////////////////
+         NonEditableFields.refuseOnUpdate(updateInput, updateInput.getTable(), everyRecord, oldRecordList, refused);
+      }
       if(refused.isEmpty())
       {
          performValidationsOfTyped(updateInput, oldRecordList, isPreview, nativePrefetch, skipTableCustomizer);
@@ -814,7 +831,6 @@ public class UpdateAction
    private void performValidationsOfTyped(UpdateInput updateInput, Optional<List<QRecord>> oldRecordList, boolean isPreview, boolean nativePrefetch, boolean skipTableCustomizer) throws QException
    {
       QTableMetaData table = updateInput.getTable();
-      ServerSetCreateDate.removeFromAPersonsUpdate(updateInput, table);
       if(skipsCustomizers(updateInput))
       {
          ScriptExecutionIsolation.guardCustomizerSkippedUpdate(updateInput, oldRecordList);
@@ -930,6 +946,31 @@ public class UpdateAction
     *******************************************************************************/
    private static List<QRecord> queryOldRecords(UpdateInput updateInput) throws QException
    {
+      return (queryOldRecords(updateInput, false));
+   }
+
+
+
+   /*******************************************************************************
+    ** The stored records of the records of an update, read as the update itself
+    ** reads them before it writes: by key, as the source of the update, and with
+    ** the key of each kept, whatever of the record that source is shown.
+    **
+    ** @param updateInput its table, source, transaction and records (their keys)
+    ** @param fetchHeavyFields whether the heavy fields are read too
+    *******************************************************************************/
+   public static List<QRecord> storedRecordsOf(UpdateInput updateInput, boolean fetchHeavyFields) throws QException
+   {
+      return (queryOldRecords(updateInput, fetchHeavyFields));
+   }
+
+
+
+   /*******************************************************************************
+    **
+    *******************************************************************************/
+   private static List<QRecord> queryOldRecords(UpdateInput updateInput, boolean fetchHeavyFields) throws QException
+   {
       String             primaryKeyField   = updateInput.getTable().getPrimaryKeyField();
       List<Serializable> pkeysBeingUpdated = CollectionUtils.nonNullList(updateInput.getRecords()).stream().map(r -> r.getValue(primaryKeyField)).toList();
 
@@ -938,6 +979,7 @@ public class UpdateAction
       queryInput.setTableName(updateInput.getTableName());
       queryInput.setTableMetaData(updateInput.getTable());
       queryInput.setInputSource(updateInput.getInputSource());
+      queryInput.setShouldFetchHeavyFields(fetchHeavyFields);
       queryInput.setFilter(new QQueryFilter(new QFilterCriteria(primaryKeyField, QCriteriaOperator.IN, pkeysBeingUpdated)));
       // todo - need a limit?  what if too many??
       QueryOutput queryOutput = new QueryAction().executeForDml(queryInput);
@@ -1082,6 +1124,21 @@ public class UpdateAction
 
 
    /*******************************************************************************
+    ** What the record of an update is answered when there is no stored record
+    ** for it (none at all, or none the source of the update can read).
+    **
+    ** @param table the table of the update
+    ** @param keyValue the key the record was sent with
+    *******************************************************************************/
+   public static NotFoundStatusMessage notFoundToUpdate(QTableMetaData table, Serializable keyValue)
+   {
+      QFieldMetaData primaryKeyField = table.getField(table.getPrimaryKeyField());
+      return (new NotFoundStatusMessage("No record was found to update for " + primaryKeyField.getLabel() + " = " + ClassifiedValues.diagnostic(table, primaryKeyField.getName(), keyValue)));
+   }
+
+
+
+   /*******************************************************************************
     ** Note - the "can be accessed" part of this method name - it implies that
     ** records that you can't see because of security - that they won't be found
     ** by the query here, so it's the same to you as if they don't exist at all!
@@ -1131,7 +1188,7 @@ public class UpdateAction
          Object key = AssociatedRecordUpdate.primaryKey(table, record);
          if(!lookedUpRecords.containsKey(key))
          {
-            record.addError(new NotFoundStatusMessage("No record was found to update for " + primaryKeyField.getLabel() + " = " + ClassifiedValues.diagnostic(table, primaryKeyField.getName(), value)));
+            record.addError(notFoundToUpdate(table, value));
          }
          else if(authorizedOldRecords != null)
          {
@@ -1373,6 +1430,7 @@ public class UpdateAction
                childInput.setFlags(updateInput.getFlags());
                childInput.setTableName(association.getAssociatedTableName());
                childInput.setRecords(nextLevelUpdates);
+               childInput.setServerDecidedFields(NonEditableFields.joinFields(table, association));
                UpdateOutput childOutput = new UpdateAction().execute(childInput, failOnRecordErrors, TableWriteCapabilities.WriteOf.RECORDS_SENT_WITH_THEIR_PARENT);
                copyAssociatedResults(associatedTable, childOutput.getRecords(), nextLevelUpdates, originalUpdates, privateUpdateFields);
             }

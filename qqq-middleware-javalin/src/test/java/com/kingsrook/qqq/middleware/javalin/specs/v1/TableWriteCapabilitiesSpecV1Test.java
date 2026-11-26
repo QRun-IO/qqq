@@ -21,7 +21,6 @@
 package com.kingsrook.qqq.middleware.javalin.specs.v1;
 
 
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -67,14 +66,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 /*******************************************************************************
  ** The table routes hold a person's write to what the table says: an insert,
  ** an update or a delete of a table without the capability for it is answered
- ** with 403, nothing is written and no customizer is called; and an update
- ** does not set the date a record was created.
+ ** with 403, nothing is written and no customizer is called.
  *******************************************************************************/
 class TableWriteCapabilitiesSpecV1Test extends SpecTestBase
 {
    private static final List<Capability> WRITES = List.of(Capability.TABLE_INSERT, Capability.TABLE_UPDATE, Capability.TABLE_DELETE);
-
-   private static final String EVERY_WRITE = "ledgerWithEveryWrite";
 
    private static final String WITH_HISTORY = "ledgerWithHistory";
 
@@ -161,7 +157,7 @@ class TableWriteCapabilitiesSpecV1Test extends SpecTestBase
 
    /***************************************************************************
     ** The standard instance, with one table for each write capability that is
-    ** off, and one that takes every write.
+    ** off.
     ***************************************************************************/
    @Override
    protected QInstance defineQInstance() throws QException
@@ -171,7 +167,6 @@ class TableWriteCapabilitiesSpecV1Test extends SpecTestBase
       {
          qInstance.addTable(table(without(off)).withoutCapability(off));
       }
-      qInstance.addTable(table(EVERY_WRITE));
 
       ///////////////////////////////////////////////////////////////////////////
       // a ledger whose history takes no write from a person, and core's own  //
@@ -284,31 +279,6 @@ class TableWriteCapabilitiesSpecV1Test extends SpecTestBase
          }
       }
       assertThat(rows(tableName)).as("the writes the table does take were made, without " + off).isNotEqualTo(before);
-   }
-
-
-
-   /*******************************************************************************
-    ** An update that carries a create date, changed or as it is stored, is
-    ** stored without it.
-    *******************************************************************************/
-   @Test
-   void aPersonsUpdateDoesNotSetTheDateARecordWasCreated() throws Exception
-   {
-      seed(EVERY_WRITE);
-      Instant created = createDateOf(2);
-
-      HttpResponse<String> changed = Unirest.patch(getBaseUrlAndPath() + "/table/" + EVERY_WRITE + "/2")
-         .multiPartContent().field("name", "Changed").field("createDate", "2001-01-01T00:00:00Z").asString();
-      assertThat(changed.getStatus()).as(changed.getBody()).isEqualTo(200);
-      assertThat(rows(EVERY_WRITE)).contains("2 Changed");
-      assertThat(createDateOf(2)).as("a changed create date is not stored").isEqualTo(created);
-
-      HttpResponse<String> unchanged = Unirest.patch(getBaseUrlAndPath() + "/table/" + EVERY_WRITE + "/2")
-         .multiPartContent().field("name", "Again").field("createDate", created.toString()).asString();
-      assertThat(unchanged.getStatus()).as("a record sent back whole is stored: " + unchanged.getBody()).isEqualTo(200);
-      assertThat(rows(EVERY_WRITE)).contains("2 Again");
-      assertThat(createDateOf(2)).isEqualTo(created);
    }
 
 
@@ -487,20 +457,5 @@ class TableWriteCapabilitiesSpecV1Test extends SpecTestBase
          }
       });
       return (rows.stream().sorted().toList());
-   }
-
-
-
-   /***************************************************************************
-    **
-    ***************************************************************************/
-   private Instant createDateOf(Integer id) throws Exception
-   {
-      Instant[] result = new Instant[1];
-      QContext.withTemporaryContext(new CapturedContext(serverQInstance, new QSystemUserSession()), () ->
-         result[0] = new QueryAction().execute(new QueryInput(EVERY_WRITE)).getRecords().stream()
-            .filter(record -> id.equals(record.getValueInteger("id"))).findFirst().orElseThrow().getValueInstant("createDate"));
-      assertThat(result[0]).as("set by the server on insert").isNotNull();
-      return (result[0]);
    }
 }

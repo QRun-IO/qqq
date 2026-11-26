@@ -42,6 +42,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.kingsrook.qqq.backend.core.actions.QBackendTransaction;
 import com.kingsrook.qqq.backend.core.actions.audits.DMLAuditAction;
 import com.kingsrook.qqq.backend.core.actions.processes.RunProcessAction;
+import com.kingsrook.qqq.backend.core.actions.processes.ServerConfiguredProcessInputs;
 import com.kingsrook.qqq.backend.core.actions.tables.GetAction;
 import com.kingsrook.qqq.backend.core.actions.tables.KeysetPager;
 import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
@@ -345,7 +346,11 @@ public class ChunkedProcessPlan implements JobPlan
       boolean             isFile  = chunk.getValueString("inputStorageRef") != null;
       boolean             isValidate = JobMode.VALIDATE.name().equals(job.getValueString("mode"));
 
-      Map<String, Serializable> values = StepsJobPlan.readValues(job.getValueString("paramsJson"));
+      ////////////////////////////////////////////////////////////////////////////
+      // the values the job was stored with do not set an input the process    //
+      // says the server configures (as they did not when it was launched)     //
+      ////////////////////////////////////////////////////////////////////////////
+      Map<String, Serializable> values = ServerConfiguredProcessInputs.asDeclared(process, StepsJobPlan.readValues(job.getValueString("paramsJson")));
       values.put(DMLAuditAction.AUDIT_CONTEXT_FIELD_NAME, "job:" + job.getValueInteger("id") + "/chunk:" + chunk.getValueInteger("seq"));
       values.put(StreamedETLWithFrontendProcess.FIELD_DO_FULL_VALIDATION, isValidate);
 

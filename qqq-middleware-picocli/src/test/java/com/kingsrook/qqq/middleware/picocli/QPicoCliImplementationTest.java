@@ -568,6 +568,74 @@ class QPicoCliImplementationTest
 
 
    /*******************************************************************************
+    ** An insert, an update and a delete of a table that does not have the
+    ** capability for it are refused: the command line says why and no row is
+    ** added, changed or deleted.
+    *******************************************************************************/
+   @Test
+   public void test_tableWritesWithoutTheirCapabilityAreRefused() throws Exception
+   {
+      QInstance qInstance = TestUtils.defineInstance();
+      qInstance.getTable("person").withoutCapabilities(Capability.TABLE_INSERT, Capability.TABLE_UPDATE, Capability.TABLE_DELETE);
+
+      TestOutput insert = testCli(qInstance, "person", "insert", "--field-firstName=Lucy", "--field-lastName=Lu", "--field-email=lucy@kingsrook.com");
+      assertThat(insert.getError()).contains("Records cannot be added to Person.");
+
+      TestOutput update = testCli(qInstance, "person", "update", "--primaryKey=5", "--field-firstName=Lucy");
+      assertThat(update.getError()).contains("Records of Person cannot be changed.");
+      assertRowValueById("person", "first_name", "Garret", 5);
+
+      TestOutput delete = testCli(qInstance, "person", "delete", "--primaryKey", "2,4");
+      assertThat(delete.getError()).contains("Records of Person cannot be deleted.");
+
+      TestUtils.runTestSql("SELECT COUNT(*) FROM person", (rs ->
+      {
+         assertTrue(rs.next());
+         assertEquals(5, rs.getInt(1));
+      }));
+   }
+
+
+
+   /*******************************************************************************
+    ** A field that is not editable is not changed from the command line: an
+    ** update that would change it says so and stores nothing; an update that
+    ** names the stored value is made.  An insert that carries it is stored with
+    ** it.
+    *******************************************************************************/
+   @Test
+   public void test_tableUpdatesOfAFieldThatIsNotEditableAreRefusedAndInsertsAreStored() throws Exception
+   {
+      QInstance qInstance = TestUtils.defineInstance();
+      qInstance.getTable("person").getField("email").setIsEditable(false);
+      String[] storedEmail = new String[1];
+      TestUtils.runTestSql("SELECT email FROM person WHERE id=5", (rs ->
+      {
+         assertTrue(rs.next());
+         storedEmail[0] = rs.getString(1);
+      }));
+
+      TestOutput update = testCli(qInstance, "person", "update", "--primaryKey=5", "--field-firstName=Lucy", "--field-email=forged@example.com");
+      assertThat(update.getOutput() + update.getError()).contains("Email cannot be changed.");
+      assertRowValueById("person", "first_name", "Garret", 5);
+      assertRowValueById("person", "email", storedEmail[0], 5);
+
+      TestOutput insert = testCli(qInstance, "person", "insert", "--field-firstName=Lucy", "--field-lastName=Lu", "--field-email=lucy@example.com");
+      assertThat(insert.getOutput() + insert.getError()).doesNotContain("cannot be");
+      TestUtils.runTestSql("SELECT COUNT(*) FROM person WHERE first_name = 'Lucy' AND last_name = 'Lu' AND email = 'lucy@example.com'", (rs ->
+      {
+         assertTrue(rs.next());
+         assertEquals(1, rs.getInt(1));
+      }));
+
+      TestOutput sameValue = testCli(qInstance, "person", "update", "--primaryKey=5", "--field-firstName=Lucy", "--field-email=" + storedEmail[0]);
+      assertThat(sameValue.getOutput() + sameValue.getError()).doesNotContain("cannot be changed");
+      assertRowValueById("person", "first_name", "Lucy", 5);
+   }
+
+
+
+   /*******************************************************************************
     ** test running a delete without enough args
     **
     *******************************************************************************/

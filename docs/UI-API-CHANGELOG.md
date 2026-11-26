@@ -25,6 +25,79 @@ The failure response is unchanged, and the failed step's partial values, records
 secrets and audits are still discarded. This is not a rollback: values and records stored
 before the failed step are not preserved either. No API or version change.
 
+Record history (`POST /processes/GetAuditsForRecord/init`, the process named by
+`clientCapabilities.audits.processName`) is read a page at a time. A client asks for a page with
+the process values `pageSize` (audits on a page, 1 to 1000) and `skip` (audits before the page,
+default 0). The response values then hold `audits` (unchanged shape: one row per audit detail,
+its fields under `auditDetail.`; every detail of exactly the page's audits, newest first unless
+`isSortAscending`), `auditCount` (the audits the record has), `hasMore`, and the `pageSize` and
+`skip` that were used. The next page is at `skip + pageSize`. A client that sends no `pageSize`
+is answered as before: the first `limit` rows (default 1000) and `distinctCount` (the rows the
+history has) only when that limit was reached; it now also gets `hasMore`. A server without
+pages ignores `pageSize` and returns no `auditCount`, which is how a client tells. With field
+access enforced, the response no longer costs two lookups per row. Process values are not part
+of the OpenAPI document: no API or version change.
+
+Bug fix: the record of a write (`POST /table/{tableName}`, `PATCH /table/{tableName}/{primaryKey}`)
+reaches the application's table customizers and validations with the types of the table's
+fields, whatever the request carried: the primary key from the path and the values of a
+multipart body are no longer handed over as text. A value that cannot be given the type of its
+field is answered with 400 `BAD_REQUEST` and a message that names the field and does not repeat
+the value, and nothing is stored; so is a `primaryKey` that is no key of the table (it was 500)
+and an `expectedVersion` that is no version of it. A `BOOLEAN` field takes `true`, `false`,
+`yes`, `no`, `y`, `n`, `1` and `0` (text of any case, or the numbers 1 and 0); other text and
+other numbers are refused, where text was stored as false. Blank text for a field that is not
+text is no value. The `record.values` a write returns are the typed values (`"quantity": 7`
+where a form's `"7"` was echoed, a date-time to microseconds), as a read returns them.
+Behaviour change: a write of a table that does not have the capability for it
+(`POST /table/{tableName}` without `TABLE_INSERT`, `PATCH /table/{tableName}/{primaryKey}` without
+`TABLE_UPDATE`, `DELETE /table/{tableName}/{primaryKey}` without `TABLE_DELETE`) is answered with
+403 and a message that says which write the table does not take; nothing is read or written and
+no customizer is called. The table's metadata has always listed its capabilities, and a client
+that offers only the writes listed there never makes such a request. The capabilities listed are
+the ones this session has: one a table personalizer takes away is not listed and its write is
+answered with 403. Records sent in `associations` are held to their own table's capabilities
+(insert for a record without a key, update for one with a key, delete for a stored record the
+association is sent without): the request is answered with 403 naming the table, and neither the
+parent nor any record under it is written. A client does not send the association of a table
+whose metadata does not list the write.
+No change to the document: no API or version change.
+
+Behaviour change: a save does not change a field the table's metadata says is not editable
+(`isEditable: false`). Refused: `PATCH /table/{tableName}/{primaryKey}` with a value for such a
+field that differs from the stored one is answered with 400 `BAD_REQUEST`, `<Label> cannot be
+changed.` (the value is not repeated) and a `fieldErrors` entry that names the field, and nothing
+of the save is stored. A value that cannot be compared is answered with the same 400, whatever it
+is: for a table the session may not read, and a field it is not shown. An associated record with
+a key in the same request is held to the same rule and refuses its parent. A record that does
+not exist, or that the session cannot read, is answered with 404 as it is without such a value.
+Not refused: a value equal to the stored one, which is accepted and ignored, so a client that
+sends a whole record back keeps working (text is compared whatever its line endings: a form sends
+a line break as CR LF); the primary key and the modify date; and `POST /table/{tableName}`, which
+is not held to the rule: a create, a copy and an associated record without a key are stored with
+the values they carry for such a field, as before (the server still sets the create date and the
+modify date, and the name of an uploaded file is still set by the route). A client shows such a
+field read-only where a record is edited.
+Behaviour change: `POST /processes/{processName}/init` and `POST
+/processes/{processName}/{processUUID}/step/{stepName}` answer with their error response (`type`
+`ERROR`, `Process input [destinationTable] is configured by the server and cannot be supplied by
+a user.`) to a request whose `values` carry `sourceTable` or `destinationTable`, for a process built on the streamed
+ETL process (the bulk insert, edit and delete of a table among them): the tables of such a process
+are declared by the process. The values are still in the process state a response carries. No change to the document: no API or
+version change.
+
+Behaviour change: `POST /processes/{processName}/jobs` runs the job on the tables of its process.
+What the request's `values` carry for an input the process says the server configures
+(`sourceTable` and `destinationTable` of a streamed process, the code references `extract`,
+`transform` and `load`, and any input the process declares not editable) is not used: the job is
+stored and run with what the process declares. The request is not refused for carrying them, so
+a client may send back the values a run of the process holds, as "Run in background" does (a
+launch that carried the code references of a run used to fail when the job ran). Where the
+application has a field access resolver, a launch whose `filter` (or a filter among its `values`)
+uses a field the session may not use, or whose `values` name such a field for a bulk edit, is
+answered with 403 and no job is stored, as the same values are refused by `init`. No change to
+the document: no API or version change.
+
 The UI/UX API is `/qqq/v1` (`qqq-middleware-javalin`, `specs/v1`). It is the only API that drives a
 UI (Next today; CLI, TUI and native iOS clients later), and it is semantically versioned
 independently of QQQ's own release version.

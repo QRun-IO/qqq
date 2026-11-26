@@ -500,7 +500,7 @@ public class DurableJobStore
    public boolean heartbeat(JobLease lease, int leaseTtlSeconds, QBackendTransaction transaction) throws QException
    {
       Instant now = now();
-      return (cas(TABLE_CHUNK, Map.of("leaseExpiresAt", now.plusSeconds(leaseTtlSeconds), "heartbeatAt", now), fence(lease), transaction) == 1);
+      return (cas(TABLE_CHUNK, Map.of("leaseExpiresAt", now.plusSeconds(leaseTtlSeconds), "heartbeatAt", now, "modifyDate", now), fence(lease), transaction) == 1);
    }
 
 
@@ -852,8 +852,15 @@ public class DurableJobStore
     *******************************************************************************/
    private int casNative(String tableName, Map<String, Serializable> values, QQueryFilter filter, QBackendTransaction transaction) throws QException
    {
+      ////////////////////////////////////////////////////////////////////////////////
+      // a conditional update is not an UpdateAction, so nothing sets the row's     //
+      // modifyDate for it: every one carries it, in the statement it already runs //
+      // (a caller that read the database clock for the write passes that value)   //
+      ////////////////////////////////////////////////////////////////////////////////
+      Map<String, Serializable> valuesToSet = new LinkedHashMap<>(values);
+      valuesToSet.putIfAbsent("modifyDate", Instant.now());
       return (SystemScope.call(() -> new ConditionalUpdateAction().execute(new ConditionalUpdateInput(tableName)
-         .withValues(new LinkedHashMap<>(values)).withFilter(filter).withTransaction(transaction))));
+         .withValues(valuesToSet).withFilter(filter).withTransaction(transaction))));
    }
 
 

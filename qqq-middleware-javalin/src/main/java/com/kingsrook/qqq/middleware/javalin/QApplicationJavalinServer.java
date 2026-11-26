@@ -35,6 +35,7 @@ import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.exceptions.QInstanceValidationException;
 import com.kingsrook.qqq.backend.core.health.HealthMonitoringMetaData;
 import com.kingsrook.qqq.backend.core.instances.AbstractQQQApplication;
+import com.kingsrook.qqq.backend.core.instances.StandardDateColumnsCheck;
 import com.kingsrook.qqq.backend.core.jobs.runtime.DurableJobsRuntime;
 import com.kingsrook.qqq.backend.core.logging.LogUtils;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
@@ -147,6 +148,14 @@ public class QApplicationJavalinServer
       stopped = false;
       QInstance qInstance = application.defineValidatedQInstance();
       this.qInstance = qInstance;
+
+      ////////////////////////////////////////////////////////////////////////////////
+      // before anything listens or runs: a database that lacks a column this core //
+      // needs would lose data quietly (a dropped audit, an aborted transaction),  //
+      // so the application refuses to start and names what is missing            //
+      ////////////////////////////////////////////////////////////////////////////////
+      StandardDateColumnsCheck.verify(qInstance);
+
       if(qInstance.getSupplementalMetaData(HealthMonitoringMetaData.NAME) != null)
       {
          new HealthJavalinMetaDataProducer().produce(qInstance);

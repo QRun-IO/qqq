@@ -44,6 +44,7 @@ import com.kingsrook.qqq.backend.core.jobs.progress.JobProgressSnapshot;
 import com.kingsrook.qqq.backend.core.jobs.runtime.JobFinalizer;
 import com.kingsrook.qqq.backend.core.jobs.runtime.JobSignals;
 import com.kingsrook.qqq.backend.core.jobs.store.DurableJobStore;
+import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.utils.JsonUtils;
@@ -213,7 +214,8 @@ class JobControl
 
 
    /*******************************************************************************
-    ** The request that runs a job again from the start, with the same inputs.
+    ** The request that runs a job again from the start, with the same inputs
+    ** (the stored ones, which were held when the job was first launched).
     *******************************************************************************/
    @SuppressWarnings("unchecked")
    static LaunchRequest relaunchRequest(QRecord job) throws QException
@@ -225,7 +227,8 @@ class JobControl
          .withNotifyEmail(job.getValueBoolean("notifyEmail"))
          .withLabel(job.getValueString("label"))
          .withSavedBulkLoadProfileId(job.getValueInteger("savedBulkLoadProfileId"))
-         .withParentJobId(job.getValueInteger("id"));
+         .withParentJobId(job.getValueInteger("id"))
+         .withInputSource(QInputSource.SYSTEM);
       try
       {
          Map<String, Object> source = job.getValueString("sourceJson") == null ? Map.of() : JsonUtils.toObject(job.getValueString("sourceJson"), Map.class);

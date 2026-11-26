@@ -34,6 +34,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -860,6 +861,24 @@ public class QJavalinImplementation
 
 
    /*******************************************************************************
+    ** The name of a file is put in its field by the route, from the upload, and
+    ** taken out with the file: it is not sent as a value of the record.  An
+    ** update says so, so that a file name field that is not editable is not taken
+    ** for one a person tried to change.
+    *******************************************************************************/
+   private static void decidedByThisRoute(AbstractTableActionInput input, String fieldName)
+   {
+      if(input instanceof UpdateInput updateInput)
+      {
+         Set<String> names = new HashSet<>(Objects.requireNonNullElse(updateInput.getServerDecidedFields(), Set.of()));
+         names.add(fieldName);
+         updateInput.setServerDecidedFields(names);
+      }
+   }
+
+
+
+   /*******************************************************************************
     ** Read the values of a record insert or update request into a record: a JSON
     ** object body, or multipart form fields (with uploaded files for blob fields,
     ** and an `associations` field in the legacy or record-v1 format).  Shared by
@@ -998,6 +1017,7 @@ public class QJavalinImplementation
                adornment.getValue(AdornmentType.FileDownloadValues.FILE_NAME_FIELD).ifPresent(fileNameFieldName ->
                {
                   record.setValue(ValueUtils.getValueAsString(fileNameFieldName), uploadedFile.filename());
+                  decidedByThisRoute(input, ValueUtils.getValueAsString(fileNameFieldName));
                });
             });
          }
@@ -1018,6 +1038,7 @@ public class QJavalinImplementation
                   if(record.getValues().containsKey(field.getName()) && record.getValue(field.getName()) == null)
                   {
                      record.setValue(ValueUtils.getValueAsString(fileNameFieldName), null);
+                     decidedByThisRoute(input, ValueUtils.getValueAsString(fileNameFieldName));
                   }
                });
             });

@@ -150,6 +150,6 @@ public class HelpContentV1 implements ToSchema
    @OpenAPIDescription("Plain-text help, preserving link text and line breaks.")
    public String getContentAsText()
    {
-      return (HtmlText.fromHtml(getContentAsHtml()));
+      return (HtmlText.fromRecurringHtml(getContentAsHtml()));
    }
 }

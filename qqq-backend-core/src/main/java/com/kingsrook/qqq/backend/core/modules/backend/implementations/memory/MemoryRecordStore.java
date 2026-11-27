@@ -44,6 +44,7 @@ import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.Classified
 import com.kingsrook.qqq.backend.core.actions.tables.StreamedAggregateEvaluator;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociatedRecordDiscovery;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociatedRecordUpdate;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.StoredRowsRead;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.UniqueKeyLookup;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
@@ -387,6 +388,26 @@ public class MemoryRecordStore
     *******************************************************************************/
    public List<QRecord> query(QueryInput input) throws QException
    {
+      return (query(input, false));
+   }
+
+
+
+   /*******************************************************************************
+    ** The rows as stored, for StoredRowsRead: the same query with no record lock.
+    *******************************************************************************/
+   public List<QRecord> readStoredRows(StoredRowsRead.Input input) throws QException
+   {
+      return (query(input.newQueryInput(), true));
+   }
+
+
+
+   /*******************************************************************************
+    **
+    *******************************************************************************/
+   private List<QRecord> query(QueryInput input, boolean omitSecurity) throws QException
+   {
       if(!buildJoinCrossProductFromJoinContext)
       {
          throw (new QException("Memory query requires security-aware join resolution"));
@@ -398,7 +419,7 @@ public class MemoryRecordStore
       List<QRecord>       records   = new ArrayList<>();
 
       QQueryFilter filter       = clonedOrNewFilter(input.getFilter());
-      JoinsContext joinsContext = new JoinsContext(QContext.getQInstance(), input, filter);
+      JoinsContext joinsContext = omitSecurity ? new JoinsContext(input.getTableName(), filter, true) : new JoinsContext(QContext.getQInstance(), input, filter);
 
       List<QueryJoin> queryJoins = joinsContext.getQueryJoins();
 
@@ -1012,6 +1033,7 @@ public class MemoryRecordStore
          for(QRecord record : input.getRecords())
          {
             Serializable primaryKeyValue = ValueUtils.getValueAsFieldType(table, primaryKeyField, record.getValue(primaryKeyField.getName()));
+            com.kingsrook.qqq.backend.core.actions.tables.helpers.RecordVersionCheck.checkAtWrite(input, record, tableData.get(primaryKeyValue));
 
             if(CollectionUtils.nullSafeHasContents(record.getErrors()))
             {

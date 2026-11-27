@@ -34,6 +34,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -129,6 +130,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.tables.Capability;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.model.statusmessages.BadInputStatusMessage;
+import com.kingsrook.qqq.backend.core.model.statusmessages.NotFoundStatusMessage;
 import com.kingsrook.qqq.backend.core.model.statusmessages.QStatusMessage;
 import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModuleDispatcher;
 import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModuleInterface;
@@ -844,6 +846,10 @@ public class QJavalinImplementation
             {
                throw new QBadRequestException(message);
             }
+            if(outputRecord.getErrors().stream().allMatch(error -> error instanceof NotFoundStatusMessage))
+            {
+               throw new QNotFoundException(message);
+            }
             throw new QUserFacingException(message);
          }
 
@@ -863,6 +869,24 @@ public class QJavalinImplementation
       {
          QJavalinAccessLogger.logEndFail(e);
          handleException(context, e);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** The name of a file is put in its field by the route, from the upload, and
+    ** taken out with the file: it is not sent as a value of the record.  An
+    ** update says so, so that a file name field that is not editable is not taken
+    ** for one a person tried to change.
+    *******************************************************************************/
+   private static void decidedByThisRoute(AbstractTableActionInput input, String fieldName)
+   {
+      if(input instanceof UpdateInput updateInput)
+      {
+         Set<String> names = new HashSet<>(Objects.requireNonNullElse(updateInput.getServerDecidedFields(), Set.of()));
+         names.add(fieldName);
+         updateInput.setServerDecidedFields(names);
       }
    }
 
@@ -1007,6 +1031,7 @@ public class QJavalinImplementation
                adornment.getValue(AdornmentType.FileDownloadValues.FILE_NAME_FIELD).ifPresent(fileNameFieldName ->
                {
                   record.setValue(ValueUtils.getValueAsString(fileNameFieldName), uploadedFile.filename());
+                  decidedByThisRoute(input, ValueUtils.getValueAsString(fileNameFieldName));
                });
             });
          }
@@ -1027,6 +1052,7 @@ public class QJavalinImplementation
                   if(record.getValues().containsKey(field.getName()) && record.getValue(field.getName()) == null)
                   {
                      record.setValue(ValueUtils.getValueAsString(fileNameFieldName), null);
+                     decidedByThisRoute(input, ValueUtils.getValueAsString(fileNameFieldName));
                   }
                });
             });
@@ -1213,7 +1239,7 @@ public class QJavalinImplementation
          }
 
          String                    mimeType              = null;
-         Optional<FieldAdornment>  fileDownloadAdornment = fieldMetaData.getAdornments().stream().filter(a -> a.getType().equals(AdornmentType.FILE_DOWNLOAD)).findFirst();
+         Optional<FieldAdornment>  fileDownloadAdornment = CollectionUtils.nonNullList(fieldMetaData.getAdornments()).stream().filter(a -> a.getType().equals(AdornmentType.FILE_DOWNLOAD)).findFirst();
          Map<String, Serializable> adornmentValues       = null;
          if(fileDownloadAdornment.isPresent())
          {

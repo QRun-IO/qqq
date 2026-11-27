@@ -24,6 +24,7 @@ package com.kingsrook.qqq.api.javalin;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.Month;
 import java.util.ArrayList;
@@ -90,6 +91,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -1210,6 +1212,44 @@ class QJavalinApiHandlerTest extends BaseTest
          .withFailMessage("order lines should be found on order").isNotNull().isNotEmpty()
          .withFailMessage("Should have a line with id 2").filteredOn(r -> r.getValueInteger("id").equals(2)).hasSize(1)
          .withFailMessage("line with id 2 should have original quantity (42)").first().matches(r -> r.getValue("quantity").equals(42));
+   }
+
+
+
+   /*******************************************************************************
+    ** An update of several records leaves a field that is not editable out of
+    ** each record, as an update of one record does: the record is named by its
+    ** key, its editable fields are stored, and what was sent for the other is
+    ** not.
+    *******************************************************************************/
+   @Test
+   void testBulkUpdateLeavesOutWhatAnUpdateOfOneRecordLeavesOut() throws QException
+   {
+      insertSimpsons();
+      Instant sent = Instant.parse("2001-01-01T00:00:00Z");
+
+      HttpResponse<String> one = Unirest.patch(BASE_URL + "/api/" + VERSION + "/person/1")
+         .body("""
+            {"email": "homer@simpson.com", "createDate": "2001-01-01T00:00:00Z"}
+            """)
+         .asString();
+      assertEquals(HttpStatus.NO_CONTENT_204, one.getStatus(), one.getBody());
+      assertEquals("homer@simpson.com", getRecord(TestUtils.TABLE_NAME_PERSON, 1).getValueString("email"));
+      assertNotEquals(sent, getRecord(TestUtils.TABLE_NAME_PERSON, 1).getValueInstant("createDate"));
+
+      HttpResponse<String> several = Unirest.patch(BASE_URL + "/api/" + VERSION + "/person/bulk")
+         .body("""
+            [
+               {"id": 2, "email": "marge@simpson.com", "createDate": "2001-01-01T00:00:00Z"}
+            ]
+            """)
+         .asString();
+      assertEquals(HttpStatus.MULTI_STATUS_207, several.getStatus(), several.getBody());
+      JSONArray jsonArray = new JSONArray(several.getBody());
+      assertEquals(HttpStatus.NO_CONTENT_204, jsonArray.getJSONObject(0).getInt("statusCode"), several.getBody());
+      assertEquals(2, jsonArray.getJSONObject(0).getInt("id"));
+      assertEquals("marge@simpson.com", getRecord(TestUtils.TABLE_NAME_PERSON, 2).getValueString("email"));
+      assertNotEquals(sent, getRecord(TestUtils.TABLE_NAME_PERSON, 2).getValueInstant("createDate"));
    }
 
 

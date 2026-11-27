@@ -22,10 +22,8 @@ package com.kingsrook.qqq.backend.module.filesystem.sftp.actions;
 
 
 import java.io.ByteArrayInputStream;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.file.FileSystems;
 import java.nio.file.Path;
 import java.nio.file.PathMatcher;
 import java.security.KeyFactory;
@@ -57,6 +55,7 @@ import com.kingsrook.qqq.backend.core.utils.ExceptionUtils;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import com.kingsrook.qqq.backend.module.filesystem.base.actions.AbstractBaseFilesystemAction;
 import com.kingsrook.qqq.backend.module.filesystem.base.model.metadata.AbstractFilesystemTableBackendDetails;
+import com.kingsrook.qqq.backend.module.filesystem.base.utils.RemotePaths;
 import com.kingsrook.qqq.backend.module.filesystem.exceptions.FilesystemException;
 import com.kingsrook.qqq.backend.module.filesystem.sftp.model.SFTPDirEntryWithPath;
 import com.kingsrook.qqq.backend.module.filesystem.sftp.model.metadata.SFTPBackendMetaData;
@@ -81,35 +80,72 @@ public class AbstractSFTPAction extends AbstractBaseFilesystemAction<SFTPDirEntr
 
 
    /***************************************************************************
-    ** singleton implementing Initialization-on-Demand Holder idiom
-    ** to help ensure only a single SshClient object exists in a server.
+    ** Manager for the single shared SshClient in a server.
+    **
+    ** The client is started lazily on first use and may be stopped and started
+    ** again, so an application that has been stopped (e.g., a test fixture, an
+    ** embedded host, or a hot restart) can open SFTP sessions once more. The
+    ** former Initialization-on-Demand Holder started the client in a static
+    ** initializer, so a stopped client could never be started again within
+    ** the same JVM.
     ***************************************************************************/
    private static class SshClientManager
    {
+      private static SshClient instance;
+
+
 
       /***************************************************************************
-       **
+       ** Lazily start the shared client; a stopped client is replaced by a new,
+       ** started one.
        ***************************************************************************/
-      private static class Holder
+      public static synchronized SshClient getInstance()
       {
-         private static final SshClient INSTANCE = SshClient.setUpDefaultClient();
-
-         static
+         if(instance == null || !instance.isStarted())
          {
-            INSTANCE.start();
+            instance = SshClient.setUpDefaultClient();
+            instance.start();
+         }
+         return (instance);
+      }
+
+
+
+      /***************************************************************************
+       ** Stop only an existing client; shutdown must not initialize one.
+       ***************************************************************************/
+      public static synchronized void stop()
+      {
+         if(instance != null)
+         {
+            instance.stop();
+            instance = null;
          }
       }
-
-
-
-      /***************************************************************************
-       **
-       ***************************************************************************/
-      public static SshClient getInstance()
-      {
-         return Holder.INSTANCE;
-      }
    }
+
+
+
+   /*******************************************************************************
+    ** Get the shared SSH client, starting it if it is not currently running.
+    *******************************************************************************/
+   static SshClient getSharedSshClient()
+   {
+      return (SshClientManager.getInstance());
+   }
+
+
+
+   /*******************************************************************************
+    ** Release the shared SSH client after the host has stopped scheduling work.
+    ** A later SFTP action starts a fresh client.
+    *******************************************************************************/
+   public static void shutdownSharedClient()
+   {
+      SshClientManager.stop();
+   }
+
+
 
    ////////////////////////////////////////////////////////////////
    // open clientSessionFirst, then sftpClient                   //
@@ -221,7 +257,7 @@ public class AbstractSFTPAction extends AbstractBaseFilesystemAction<SFTPDirEntr
     ***************************************************************************/
    protected SftpClient makeConnection(String username, String hostName, Integer port, String password, byte[] privateKeyBytes) throws Exception
    {
-      this.clientSession = SshClientManager.getInstance().connect(username, hostName, port).verify().getSession();
+      this.clientSession = getSharedSshClient().connect(username, hostName, port).verify().getSession();
 
       //////////////////////////////////////////////////////////////////////
       // if we have private key bytes, use them to add publicKey identity //
@@ -317,7 +353,7 @@ public class AbstractSFTPAction extends AbstractBaseFilesystemAction<SFTPDirEntr
          fullPath = getFullBasePath(table, backendBase);
          if(StringUtils.hasContent(requestedPath))
          {
-            fullPath = stripDuplicatedSlashes(fullPath + File.separatorChar + requestedPath + File.separatorChar);
+            fullPath = stripDuplicatedSlashes(fullPath + "/" + requestedPath + "/");
          }
 
          List<SFTPDirEntryWithPath> rs = new ArrayList<>();
@@ -387,10 +423,10 @@ public class AbstractSFTPAction extends AbstractBaseFilesystemAction<SFTPDirEntr
 
          AbstractFilesystemTableBackendDetails details = getTableBackendDetails(AbstractFilesystemTableBackendDetails.class, table);
          String pattern = StringUtils.hasContent(details.getGlob()) ? "glob:" + details.getGlob() : "regex:.*";
-         PathMatcher matcher = FileSystems.getDefault().getPathMatcher(pattern);
+         PathMatcher matcher = RemotePaths.getPathMatcher(pattern);
          String basePath = getFullBasePath(table, backendBase);
-         Path relativeBase = Path.of(basePath.startsWith("/") ? "." + basePath : basePath).normalize();
-         rs.removeIf(entry -> !matcher.matches(relativeBase.relativize(Path.of(getFullPathForFile(entry)).normalize())));
+         Path relativeBase = RemotePaths.get(basePath.startsWith("/") ? "." + basePath : basePath).normalize();
+         rs.removeIf(entry -> !matcher.matches(relativeBase.relativize(RemotePaths.get(getFullPathForFile(entry)).normalize())));
          for(SFTPDirEntryWithPath entry : rs)
          {
             validateTableFilePath(tableRoot, getFullPathForFile(entry), false, false);

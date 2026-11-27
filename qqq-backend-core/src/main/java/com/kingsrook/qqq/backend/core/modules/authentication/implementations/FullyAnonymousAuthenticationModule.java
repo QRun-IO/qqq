@@ -215,4 +215,17 @@ public class FullyAnonymousAuthenticationModule implements QAuthenticationModule
       Map<String, Serializable> valuesForFrontend;
    }
 
+
+
+   /*******************************************************************************
+    ** Server-mediated terminal login: a new anonymous session with its own uuid.
+    *******************************************************************************/
+   @Override
+   public QSession createTerminalSession(QInstance qInstance, QSession approvingSession)
+   {
+      QSession session = createSession(qInstance, Map.of());
+      persistSession(session);
+      return (session);
+   }
+
 }

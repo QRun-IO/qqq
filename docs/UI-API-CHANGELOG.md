@@ -1,4 +1,31 @@
 # UI API changelog (`/qqq/v1`)
+## 1.13.0 — server-mediated terminal login
+
+New feature `terminalLogin` (advertised by `GET /version` unless the server turned it off with
+`QApplicationJavalinServer.withTerminalLoginEnabled(false)`): a CLI or TUI signs in through the
+browser with no identity provider client, redirect URI or configuration of its own, on every
+authentication type. New operations, all under the Authentication tag and answered with
+`Cache-Control: no-store`:
+
+- `POST /terminalLogin` (unauthenticated): start with a PKCE S256 `codeChallenge`; answers
+  `pollToken`, `userCode` (`XXXX-XXXX`), `verificationPath`, `verificationUrl`, `expiresIn` (300)
+  and `interval` (2). A client channel (`X-QQQ-Client`) the application disallows is refused (403).
+- `GET /terminalLogin/lookup?userCode=` (unauthenticated): the pending login's client name, host
+  and channel; 404 when unknown, no longer pending or expired. Never the poll token or a session.
+- `POST /terminalLogin/complete` (unauthenticated): approve with the browser's fresh OAuth2
+  `code`/`codeVerifier`/`redirectUri` (or Auth0 `accessToken`); the server creates a new,
+  independent session for the terminal and sets no cookie.
+- `POST /terminalLogin/approve` (signed in, header `X-QQQ-Terminal-Approve: 1`): approve from the
+  browser's session; the terminal gets a new session of its own (never the browser's refresh token).
+- `POST /terminalLogin/deny` (unauthenticated): refuse.
+- `POST /terminalLogin/poll` (unauthenticated): `{pollToken, codeVerifier}`; PENDING with
+  `interval`, or once only DENIED, EXPIRED, or APPROVED with `sessionUUID`, `authType` and `user`.
+- `GET /terminalLogin/authorize?code=` (HTML): the built-in approval page, or a 302 to the Next UI's
+  `/terminal-login?code=` when it is served.
+
+Everything is additive; existing routes are unchanged. See section 7 of
+[UI-API-CLIENTS.md](UI-API-CLIENTS.md).
+
 ## 1.12.0 — automatic logoff after user inactivity; widget collapsible and branding gravatarDefault
 
 Optional `userInactivityTimeoutSeconds` in the OAuth2 values of `GET /metaData/authentication`: the seconds without

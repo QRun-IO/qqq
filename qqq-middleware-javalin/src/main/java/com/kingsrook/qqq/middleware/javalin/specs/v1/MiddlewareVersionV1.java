@@ -40,7 +40,7 @@ public class MiddlewareVersionV1 extends AbstractMiddlewareVersion
     ** and PATCH for fixes (UiApiContractTest enforces it); a breaking change
     ** needs a new URL version (/qqq/v2).
     ***************************************************************************/
-   public static final String SEMANTIC_VERSION = "1.12.0";
+   public static final String SEMANTIC_VERSION = "1.13.0";
 
    /***************************************************************************
     ** Optional core features, published by GET /version.
@@ -48,7 +48,8 @@ public class MiddlewareVersionV1 extends AbstractMiddlewareVersion
    public static final List<String> FEATURES = List.of(
       "metaData", "tables", "recordSearch", "tableVariants", "recordDeveloper", "possibleValues",
       "widgets", "processes", "processCancel", "reports", "exports", "downloads", "version", "extensions", "recordFeatures", "realtime",
-      "help", "preferences", "durableJobs", "delivery", "avatars", "nativeSessionLogin", "nativeSessionLogout", "nativeSessionNonceValidation", "nativeSessionCallbackNoncePolicies");
+      "help", "preferences", "durableJobs", "delivery", "avatars", "nativeSessionLogin", "nativeSessionLogout", "nativeSessionNonceValidation", "nativeSessionCallbackNoncePolicies",
+      "terminalLogin");
 
    private final List<AbstractEndpointSpec<?, ?, ?>> list = new ArrayList<>();
 
@@ -75,6 +76,7 @@ public class MiddlewareVersionV1 extends AbstractMiddlewareVersion
       list.add(new ManageSessionSpecV1());
       list.add(new LogoutSpecV1());
       list.add(new BackChannelLogoutSpecV1());
+      list.addAll(TerminalLoginSpecsV1.all());
 
       list.add(new MetaDataSpecV1());
       list.add(new PreferencesSpecV1());

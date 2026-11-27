@@ -43,6 +43,8 @@ import com.kingsrook.qqq.backend.core.model.metadata.possiblevalues.QPossibleVal
 import com.kingsrook.qqq.backend.core.model.metadata.security.MultiRecordSecurityLock;
 import com.kingsrook.qqq.backend.core.model.metadata.security.RecordSecurityLock;
 import com.kingsrook.qqq.backend.core.model.metadata.sharing.ShareScopePossibleValueMetaDataProducer;
+import com.kingsrook.qqq.backend.core.model.metadata.sharing.ShareableAudienceType;
+import com.kingsrook.qqq.backend.core.model.metadata.sharing.ShareableTableMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QFieldSection;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.Tier;
@@ -181,6 +183,17 @@ public class SavedViewsMetaDataProvider
       if(isShareSavedViewEnabled)
       {
          table.withSection(new QFieldSection("shares", new QIcon().withName("share"), Tier.T2).withWidgetName(SHARED_SAVED_VIEW_JOIN_SAVED_VIEW));
+
+         ////////////////////////////////////////////////////////////////////////
+         // register the generic sharing metadata, so the built-in sharing     //
+         // processes work with saved views (as with saved reports) - #527.    //
+         ////////////////////////////////////////////////////////////////////////
+         table.withShareableTableMetaData(new ShareableTableMetaData()
+            .withSharedRecordTableName(SharedSavedView.TABLE_NAME)
+            .withAssetIdFieldName("savedViewId")
+            .withScopeFieldName("scope")
+            .withThisTableOwnerIdFieldName("userId")
+            .withAudienceType(new ShareableAudienceType().withName("user").withFieldName("userId")));
       }
 
       if(isQuickSavedViewEnabled)

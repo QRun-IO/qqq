@@ -35,6 +35,7 @@ import com.kingsrook.qqq.backend.core.actions.permissions.CorePermissionEnforcer
 import com.kingsrook.qqq.backend.core.actions.tables.GetAction;
 import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
+import com.kingsrook.qqq.backend.core.context.RequestIds;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.actions.audits.AuditInput;
@@ -335,6 +336,15 @@ public class AuditAction extends AbstractQActionFunction<AuditInput, AuditOutput
                   String clientChannel = auditSingleInput.getClientChannel() != null ? auditSingleInput.getClientChannel()
                      : (QContext.getQSession() == null ? null : QContext.getQSession().getClientChannel());
                   record.setValue(AuditsMetaDataProvider.FIELD_CLIENT_CHANNEL, clientChannel);
+               }
+
+               /////////////////////////////////////////////////////////////////////
+               // which middleware request made the change (when the audit table //
+               // has the field) - links a request's logs to its data changes.   //
+               /////////////////////////////////////////////////////////////////////
+               if(auditTableHasField(AuditsMetaDataProvider.FIELD_REQUEST_ID))
+               {
+                  record.setValue(AuditsMetaDataProvider.FIELD_REQUEST_ID, RequestIds.current());
                }
 
                if(auditSingleInput.getSecurityKeyValues() != null)
@@ -654,7 +664,17 @@ public class AuditAction extends AbstractQActionFunction<AuditInput, AuditOutput
     *******************************************************************************/
    private static boolean auditTableHasClientChannel()
    {
+      return (auditTableHasField(AuditsMetaDataProvider.FIELD_CLIENT_CHANNEL));
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether the audit table has the named (optional) field.
+    *******************************************************************************/
+   private static boolean auditTableHasField(String fieldName)
+   {
       QTableMetaData auditTable = QContext.getQInstance() == null ? null : QContext.getQInstance().getTable(AuditsMetaDataProvider.TABLE_NAME_AUDIT);
-      return (auditTable != null && auditTable.getFields().containsKey(AuditsMetaDataProvider.FIELD_CLIENT_CHANNEL));
+      return (auditTable != null && auditTable.getFields().containsKey(fieldName));
    }
 }

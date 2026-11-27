@@ -2007,7 +2007,17 @@ public class QInstanceValidator
          {
             for(CacheUseCase useCase : cacheOf.getUseCases())
             {
-               assertCondition(useCase.getType() != null, prefix + "has a useCase without a type.");
+               if(assertCondition(useCase.getType() != null, prefix + "has a useCase without a type."))
+               {
+                  ////////////////////////////////////////////////////////////////////////
+                  // only unique-key-to-unique-key caching is implemented (by both the  //
+                  // get & query cache helpers) - reject the other declared types here, //
+                  // rather than letting them silently never populate the cache.        //
+                  ////////////////////////////////////////////////////////////////////////
+                  assertCondition(CacheUseCase.Type.UNIQUE_KEY_TO_UNIQUE_KEY.equals(useCase.getType()), prefix + "has a useCase of type " + useCase.getType() + ", which is not supported (only " + CacheUseCase.Type.UNIQUE_KEY_TO_UNIQUE_KEY + " is implemented).");
+               }
+
+               assertCondition(!useCase.getCacheSourceMisses(), prefix + "has a useCase with cacheSourceMisses=true, which is not supported (source misses are never cached).");
             }
          }
       }

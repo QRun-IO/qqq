@@ -77,8 +77,12 @@ import com.kingsrook.qqq.backend.core.model.metadata.fields.QVirtualFieldMetaDat
 import com.kingsrook.qqq.backend.core.model.metadata.fields.functions.FieldFunction;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.functions.implementations.SubStringFunction;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.functions.implementations.WeekdayOfDateFunction;
+import com.kingsrook.qqq.backend.core.model.metadata.joins.JoinOn;
+import com.kingsrook.qqq.backend.core.model.metadata.joins.JoinType;
+import com.kingsrook.qqq.backend.core.model.metadata.joins.QJoinMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.security.QSecurityKeyType;
 import com.kingsrook.qqq.backend.core.model.metadata.security.RecordSecurityLock;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.ExposedJoin;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.utils.JsonUtils;
@@ -842,6 +846,57 @@ class MemoryBackendModuleTest extends BaseTest
 
 
    /*******************************************************************************
+    ** A count (and query) filtered on a field reached through a multi-hop exposed
+    ** join (orders -> customer -> region) must match the rows an RDBMS finds (#1149).
+    ** Resolving that exposed join lists the far (region) join before the intermediate
+    ** (customer) one, so the memory cross product must order joins by dependency.
+    *******************************************************************************/
+   @Test
+   void testCountWithFilterOnMultiHopExposedJoinField() throws QException
+   {
+      QInstance qInstance = QContext.getQInstance();
+      qInstance.addTable(new QTableMetaData().withName("mhRegion").withBackendName(TestUtils.MEMORY_BACKEND_NAME).withPrimaryKeyField("id")
+         .withField(new QFieldMetaData("id", QFieldType.INTEGER))
+         .withField(new QFieldMetaData("name", QFieldType.STRING)));
+      qInstance.addTable(new QTableMetaData().withName("mhCustomer").withBackendName(TestUtils.MEMORY_BACKEND_NAME).withPrimaryKeyField("id")
+         .withField(new QFieldMetaData("id", QFieldType.INTEGER))
+         .withField(new QFieldMetaData("regionId", QFieldType.INTEGER)));
+      qInstance.addTable(new QTableMetaData().withName("mhOrder").withBackendName(TestUtils.MEMORY_BACKEND_NAME).withPrimaryKeyField("id")
+         .withField(new QFieldMetaData("id", QFieldType.INTEGER))
+         .withField(new QFieldMetaData("customerId", QFieldType.INTEGER))
+         .withExposedJoin(new ExposedJoin().withJoinTable("mhCustomer").withJoinPath(List.of("mhOrderCustomer")))
+         .withExposedJoin(new ExposedJoin().withJoinTable("mhRegion").withJoinPath(List.of("mhOrderCustomer", "mhCustomerRegion"))));
+      qInstance.addJoin(new QJoinMetaData().withName("mhOrderCustomer").withType(JoinType.MANY_TO_ONE)
+         .withLeftTable("mhOrder").withRightTable("mhCustomer").withJoinOn(new JoinOn("customerId", "id")));
+      qInstance.addJoin(new QJoinMetaData().withName("mhCustomerRegion").withType(JoinType.MANY_TO_ONE)
+         .withLeftTable("mhCustomer").withRightTable("mhRegion").withJoinOn(new JoinOn("regionId", "id")));
+
+      new InsertAction().execute(new InsertInput("mhRegion").withRecords(List.of(
+         new QRecord().withValue("id", 1).withValue("name", "East"),
+         new QRecord().withValue("id", 2).withValue("name", "West"))));
+      new InsertAction().execute(new InsertInput("mhCustomer").withRecords(List.of(
+         new QRecord().withValue("id", 10).withValue("regionId", 1),
+         new QRecord().withValue("id", 11).withValue("regionId", 1),
+         new QRecord().withValue("id", 12).withValue("regionId", 2))));
+      new InsertAction().execute(new InsertInput("mhOrder").withRecords(List.of(
+         new QRecord().withValue("id", 100).withValue("customerId", 10),
+         new QRecord().withValue("id", 101).withValue("customerId", 10),
+         new QRecord().withValue("id", 102).withValue("customerId", 11),
+         new QRecord().withValue("id", 103).withValue("customerId", 11),
+         new QRecord().withValue("id", 104).withValue("customerId", 12))));
+
+      QQueryFilter eastFilter = new QQueryFilter(new QFilterCriteria("mhRegion.name", QCriteriaOperator.EQUALS, "East"));
+      assertEquals(4, new CountAction().execute(new CountInput("mhOrder").withFilter(eastFilter)).getCount());
+      assertEquals(List.of(100, 101, 102, 103), QueryAction.execute("mhOrder", eastFilter.clone().withOrderBy(new QFilterOrderBy("id")))
+         .stream().map(r -> r.getValueInteger("id")).toList());
+
+      QQueryFilter westFilter = new QQueryFilter(new QFilterCriteria("mhRegion.name", QCriteriaOperator.EQUALS, "West"));
+      assertEquals(1, new CountAction().execute(new CountInput("mhOrder").withFilter(westFilter)).getCount());
+   }
+
+
+
+   /*******************************************************************************
     **
     *******************************************************************************/
    @Test
@@ -989,6 +1044,19 @@ class MemoryBackendModuleTest extends BaseTest
             .stream().map(r -> r.getValueInteger("birthWeekday"))
             .toList());
 
+         //////////////////////////////////////////////////////////////////////
+         // sort on the virtual field over all records - including one whose //
+         // source date (and so weekday) is null - must not fail (#536).     //
+         // nulls sort first ascending, last descending.                     //
+         //////////////////////////////////////////////////////////////////////
+         Locale.setDefault(Locale.US);
+         List<String> ascending = QueryAction.execute(TestUtils.TABLE_NAME_PERSON_MEMORY, new QQueryFilter().withOrderBy(new QFilterOrderBy("birthWeekday", true)))
+            .stream().map(r -> r.getValueString("firstName")).toList();
+         assertEquals(Arrays.asList(null, "James", "Tim", "Darin"), ascending);
+
+         List<String> descending = QueryAction.execute(TestUtils.TABLE_NAME_PERSON_MEMORY, new QQueryFilter().withOrderBy(new QFilterOrderBy("birthWeekday", false)))
+            .stream().map(r -> r.getValueString("firstName")).toList();
+         assertEquals(Arrays.asList("Darin", "Tim", "James", null), descending);
       }
       finally
       {

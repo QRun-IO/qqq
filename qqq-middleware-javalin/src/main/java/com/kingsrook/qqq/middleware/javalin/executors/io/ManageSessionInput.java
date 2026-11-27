@@ -35,6 +35,28 @@ public class ManageSessionInput extends AbstractMiddlewareInput
    private String basicAuthString;
    private String authenticationFlow;
    private String expectedNonce;
+   private String userActivityAgeSeconds;
+
+
+
+   /*******************************************************************************
+    ** What the client states about its user: whole seconds since the last user
+    ** action (the X-QQQ-User-Activity-Age header).  null states nothing.
+    *******************************************************************************/
+   public String getUserActivityAgeSeconds()
+   {
+      return (userActivityAgeSeconds);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for userActivityAgeSeconds
+    *******************************************************************************/
+   public void setUserActivityAgeSeconds(String userActivityAgeSeconds)
+   {
+      this.userActivityAgeSeconds = userActivityAgeSeconds;
+   }
 
 
 

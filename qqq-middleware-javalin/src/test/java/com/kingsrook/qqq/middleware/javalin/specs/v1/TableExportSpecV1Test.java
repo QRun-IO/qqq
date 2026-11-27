@@ -208,6 +208,16 @@ class TableExportSpecV1Test extends SpecTestBase
       assertEquals("BAD_REQUEST", body.getString("code"));
       assertThat(body.getString("message")).contains("Unsupported report format: pdf.");
       assertEquals("format", body.getJSONArray("fieldErrors").getJSONObject(0).getString("field"));
+
+      ////////////////////////////////////////////////////////////////////////
+      // the in-memory LIST_OF_MAPS format is unsupported here, not a 500   //
+      ////////////////////////////////////////////////////////////////////////
+      HttpResponse<String> listOfMaps = Unirest.post(getBaseUrlAndPath() + "/table/person/export")
+         .contentType(ContentType.APPLICATION_JSON.getMimeType())
+         .body(JsonUtils.toJson(Map.of("format", "LIST_OF_MAPS")))
+         .asString();
+      assertEquals(400, listOfMaps.getStatus(), listOfMaps.getBody());
+      assertThat(new JSONObject(listOfMaps.getBody()).getString("message")).contains("Unsupported report format: LIST_OF_MAPS.");
    }
 
 

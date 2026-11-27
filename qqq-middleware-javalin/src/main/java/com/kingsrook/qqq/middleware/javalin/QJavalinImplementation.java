@@ -1141,6 +1141,7 @@ public class QJavalinImplementation
          }
 
          PermissionsHelper.checkTablePermissionThrowing(getInput, TablePermissionSubType.READ);
+         TableCapabilities.checkCapabilityThrowing(tableName, Capability.TABLE_GET);
 
          JoinedTablePermissions.checkReadPermissions(getInput, getInput.getQueryJoins(), null);
          JoinedTablePermissions.checkAssociationReadPermissions(getInput);
@@ -1459,6 +1460,7 @@ public class QJavalinImplementation
          queryInput.withQueryHint(QueryHint.MAY_USE_READ_ONLY_BACKEND);
 
          PermissionsHelper.checkTablePermissionThrowing(queryInput, TablePermissionSubType.READ);
+         TableCapabilities.checkCapabilityThrowing(table, Capability.TABLE_QUERY);
 
          filter = QJavalinUtils.getQueryParamOrFormParam(context, "filter");
          if(filter != null)
@@ -1929,7 +1931,7 @@ public class QJavalinImplementation
       ReportFormat reportFormat;
       try
       {
-         reportFormat = ReportFormat.fromString(format);
+         reportFormat = ReportFormat.fromFileFormatString(format);
       }
       catch(QUserFacingException e)
       {

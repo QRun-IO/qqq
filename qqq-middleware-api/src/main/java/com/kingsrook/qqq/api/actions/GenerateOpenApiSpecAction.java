@@ -1215,6 +1215,18 @@ public class GenerateOpenApiSpecAction extends AbstractQActionFunction<GenerateO
          }
       }
 
+      ///////////////////////////////////////////////////////////////////////////
+      // OpenAPI requires top-level tags to be unique - tables (or processes)  //
+      // that share a label share one tag (their operations all reference it), //
+      // so declare each tag name only once (the first declaration wins).      //
+      ///////////////////////////////////////////////////////////////////////////
+      Map<String, Tag> uniqueTags = new LinkedHashMap<>();
+      for(Tag tag : tagList)
+      {
+         uniqueTags.putIfAbsent(tag.getName(), tag);
+      }
+      tagList = new ArrayList<>(uniqueTags.values());
+
       tagList.sort(Comparator.comparing(Tag::getName));
       openAPI.setTags(tagList);
 

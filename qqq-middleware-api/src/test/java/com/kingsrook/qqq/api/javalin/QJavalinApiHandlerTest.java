@@ -21,6 +21,8 @@
 package com.kingsrook.qqq.api.javalin;
 
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.Month;
@@ -363,6 +365,12 @@ class QJavalinApiHandlerTest extends BaseTest
       assertError("Unrecognized filter criteria field: foo", base + "foo=bar");
 
       assertError("Request failed with 2 reasons", base + "foo=bar&bar=baz");
+
+      ////////////////////////////////////////////////////////////////////
+      // a filter value that isn't its field's type is a 400, not a 500 //
+      ////////////////////////////////////////////////////////////////////
+      assertError("Invalid value [not-a-timestamp] for field createDate", base + "createDate=" + URLEncoder.encode(">=not-a-timestamp", StandardCharsets.UTF_8));
+      assertError("Invalid value [x] for field noOfShoes", base + "noOfShoes=" + URLEncoder.encode("IN 1,x", StandardCharsets.UTF_8));
    }
 
 

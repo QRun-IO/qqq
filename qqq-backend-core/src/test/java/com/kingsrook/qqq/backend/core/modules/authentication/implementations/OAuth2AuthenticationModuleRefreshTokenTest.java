@@ -603,6 +603,55 @@ class OAuth2AuthenticationModuleRefreshTokenTest extends BaseTest
 
 
    /*******************************************************************************
+    ** Absent or malformed token state makes a session invalid - it never throws
+    ** out of isSessionValid (#505).
+    *******************************************************************************/
+   @Test
+   void testAbsentOrMalformedTokenStateIsInvalid() throws Exception
+   {
+      OAuth2AuthenticationModule module = new OAuth2AuthenticationModule();
+
+      //////////////////////////////////
+      // no session, or no session id //
+      //////////////////////////////////
+      assertFalse(module.isSessionValid(qInstance, null));
+      assertFalse(module.isSessionValid(qInstance, sessionWithUuid(null)));
+
+      /////////////////////////////////////////////
+      // stored session row without a token      //
+      /////////////////////////////////////////////
+      String noTokenUuid = UUID.randomUUID().toString();
+      insertUserSessionRow(noTokenUuid, null);
+      assertFalse(module.isSessionValid(qInstance, sessionWithUuid(noTokenUuid)));
+
+      /////////////////////////////////////////////
+      // stored token that isn't a decodable JWT //
+      /////////////////////////////////////////////
+      String malformedUuid = UUID.randomUUID().toString();
+      insertUserSessionRow(malformedUuid, "not-a-jwt");
+      assertFalse(module.isSessionValid(qInstance, sessionWithUuid(malformedUuid)));
+
+      ////////////////////////////////////////
+      // decodable token with no exp claim  //
+      ////////////////////////////////////////
+      Base64.Encoder encoder    = Base64.getUrlEncoder().withoutPadding();
+      String         noExpToken = encoder.encodeToString(new JSONObject().put("alg", "HS256").put("typ", "JWT").toString().getBytes())
+         + "." + encoder.encodeToString(new JSONObject().put("sub", USER_ID).toString().getBytes()) + ".fake-signature";
+      String noExpUuid = UUID.randomUUID().toString();
+      insertUserSessionRow(noExpUuid, noExpToken);
+      assertFalse(module.isSessionValid(qInstance, sessionWithUuid(noExpUuid)));
+
+      /////////////////////////////////////////////////////
+      // control: an unexpired, well-formed token is valid //
+      /////////////////////////////////////////////////////
+      String validUuid = UUID.randomUUID().toString();
+      insertUserSessionRow(validUuid, createJwt(3600));
+      assertTrue(module.isSessionValid(qInstance, sessionWithUuid(validUuid)));
+   }
+
+
+
+   /*******************************************************************************
     ** A transient provider failure doesn't destroy the session's refresh token,
     ** so a later request can still refresh.
     *******************************************************************************/

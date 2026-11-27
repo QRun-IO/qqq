@@ -21,8 +21,8 @@
 package com.kingsrook.qqq.middleware.javalin.executors;
 
 
-import com.kingsrook.qqq.backend.core.actions.collaboration.RecordFeatureSummaryHelper;
-import com.kingsrook.qqq.backend.core.actions.collaboration.RecordReferenceSecurityHelper;
+import com.kingsrook.qqq.backend.core.actions.records.features.RecordFeatureSummaryHelper;
+import com.kingsrook.qqq.backend.core.actions.records.references.RecordReferenceSecurityHelper;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.exceptions.QNotFoundException;

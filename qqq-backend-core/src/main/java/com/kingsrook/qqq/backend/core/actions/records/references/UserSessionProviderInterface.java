@@ -18,23 +18,22 @@
  * limitations under the License.
  */
 
-package com.kingsrook.qqq.backend.core.actions.collaboration;
+package com.kingsrook.qqq.backend.core.actions.records.references;
 
 
+import java.util.Optional;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
-import com.kingsrook.qqq.backend.core.model.data.QRecord;
-import com.kingsrook.qqq.backend.core.model.metadata.collaboration.RecordFeatureSummary;
-import com.kingsrook.qqq.backend.core.model.metadata.collaboration.RecordReference;
+import com.kingsrook.qqq.backend.core.model.session.QSession;
 
 
 /*******************************************************************************
- ** Contribute optional summary values and namespaced extensions for one visible record.
+ ** Build a session for another user without changing the current session.
  *******************************************************************************/
-public interface RecordFeatureSummaryProviderInterface
+public interface UserSessionProviderInterface
 {
    /*******************************************************************************
-    ** Contribute optional summary values and namespaced extensions for one visible record.
+    ** Build a session for another user without changing the current session.
     *******************************************************************************/
-   void contribute(RecordReference reference, QRecord parent, RecordFeatureSummary summary) throws QException;
+   Optional<QSession> sessionForUser(String userId) throws QException;
 
 }

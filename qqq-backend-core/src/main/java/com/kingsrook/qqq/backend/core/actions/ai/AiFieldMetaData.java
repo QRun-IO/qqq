@@ -24,6 +24,7 @@ package com.kingsrook.qqq.backend.core.actions.ai;
 import java.io.Serializable;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QSupplementalFieldMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.security.DataClassification;
 
 
 /*******************************************************************************

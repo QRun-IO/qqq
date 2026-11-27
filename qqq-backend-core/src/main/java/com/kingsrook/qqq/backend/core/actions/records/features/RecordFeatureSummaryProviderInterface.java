@@ -18,22 +18,23 @@
  * limitations under the License.
  */
 
-package com.kingsrook.qqq.backend.core.actions.collaboration;
+package com.kingsrook.qqq.backend.core.actions.records.features;
 
 
-import java.io.Serializable;
-import java.util.List;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.model.data.QRecord;
+import com.kingsrook.qqq.backend.core.model.metadata.collaboration.RecordFeatureSummary;
+import com.kingsrook.qqq.backend.core.model.metadata.collaboration.RecordReference;
 
 
 /*******************************************************************************
- ** Cleanup invoked only after successful parent deletion commit.
+ ** Contribute optional summary values and namespaced extensions for one visible record.
  *******************************************************************************/
-public interface RecordReferenceCleanupInterface
+public interface RecordFeatureSummaryProviderInterface
 {
    /*******************************************************************************
-    ** Cleanup invoked only after successful parent deletion commit.
+    ** Contribute optional summary values and namespaced extensions for one visible record.
     *******************************************************************************/
-   void onParentsDeleted(String tableName, List<Serializable> primaryKeys) throws QException;
+   void contribute(RecordReference reference, QRecord parent, RecordFeatureSummary summary) throws QException;
 
 }

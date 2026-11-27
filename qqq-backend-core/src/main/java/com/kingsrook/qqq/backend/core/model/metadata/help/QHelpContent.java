@@ -21,12 +21,15 @@
 package com.kingsrook.qqq.backend.core.model.metadata.help;
 
 
+import java.time.Duration;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.kingsrook.qqq.backend.core.cluster.ClusterCaches;
 import com.kingsrook.qqq.backend.core.model.metadata.QMetaDataObject;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
+import com.kingsrook.qqq.backend.core.utils.memoization.Memoization;
 import org.commonmark.node.Node;
 import org.commonmark.parser.Parser;
 import org.commonmark.renderer.html.HtmlRenderer;
@@ -68,6 +71,16 @@ public class QHelpContent implements QMetaDataObject, Cloneable
    private static Parser       commonMarkParser   = Parser.builder().build();
    private static HtmlRenderer commonMarkRenderer = HtmlRenderer.builder().escapeHtml(true).sanitizeUrls(true).build();
 
+   ///////////////////////////////////////////////////////////////////////////////
+   // rendered Markdown, by its exact text. Bounded in entries and in the size  //
+   // of a text it keeps; an entry is dropped after an hour, so text that is no //
+   // longer used does not stay.                                                //
+   ///////////////////////////////////////////////////////////////////////////////
+   static final int MAX_MEMOIZED_MARKDOWN_LENGTH = 32_768;
+
+   private static final Memoization<String, String> markdownHtmlMemoization = ClusterCaches.nodeLocal(
+      new Memoization<String, String>(Duration.ofHours(1), 20_000).withMayStoreNullValues(false), "a pure function of the Markdown text, the same on every node");
+
 
 
    /*******************************************************************************
@@ -105,12 +118,16 @@ public class QHelpContent implements QMetaDataObject, Cloneable
 
       if(HelpFormat.MARKDOWN.equals(this.format))
       {
-         //////////////////////////////
-         // convert markdown to HTML //
-         //////////////////////////////
-         Node   document = commonMarkParser.parse(content);
-         String html     = commonMarkRenderer.render(document);
-         return (html);
+         /////////////////////////////////////////////////////////////////////////
+         // convert markdown to HTML - once per distinct text: the same help is //
+         // sent on every metaData request, and rendering it was the largest    //
+         // single cost of that request                                         //
+         /////////////////////////////////////////////////////////////////////////
+         if(content.length() > MAX_MEMOIZED_MARKDOWN_LENGTH)
+         {
+            return (renderMarkdown(content));
+         }
+         return (markdownHtmlMemoization.getResult(content, QHelpContent::renderMarkdown).orElseGet(() -> renderMarkdown(content)));
       }
       else
       {
@@ -119,6 +136,18 @@ public class QHelpContent implements QMetaDataObject, Cloneable
          ///////////////////////////////////////////////////
          return (content);
       }
+   }
+
+
+
+   /***************************************************************************
+    * Markdown to HTML (raw HTML escaped, unsafe link schemes removed). A pure
+    * function of the text, which is why its results may be kept.
+    ***************************************************************************/
+   private static String renderMarkdown(String markdown)
+   {
+      Node document = commonMarkParser.parse(markdown);
+      return (commonMarkRenderer.render(document));
    }
 
 

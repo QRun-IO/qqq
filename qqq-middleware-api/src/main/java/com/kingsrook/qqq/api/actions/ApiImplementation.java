@@ -745,7 +745,11 @@ public class ApiImplementation
          for(int i = 0; i < jsonArray.length(); i++)
          {
             JSONObject jsonObject = jsonArray.getJSONObject(i);
-            recordList.add(QRecordApiAdapter.apiJsonObjectToQRecord(jsonObject, tableName, apiInstanceMetaData.getName(), version, true, QInputSource.USER));
+            ////////////////////////////////////////////////////////////////////////////////
+            // each record is named by its key; its other fields that are not editable   //
+            // are left out, as an update of one record leaves them out                  //
+            ////////////////////////////////////////////////////////////////////////////////
+            recordList.add(QRecordApiAdapter.apiJsonObjectToQRecordWithItsKey(jsonObject, tableName, apiInstanceMetaData.getName(), version, QInputSource.USER));
          }
 
          if(jsonTokener.more())

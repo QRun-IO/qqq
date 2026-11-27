@@ -41,6 +41,7 @@ import com.kingsrook.qqq.backend.core.model.actions.AbstractTableActionInput;
 import com.kingsrook.qqq.backend.core.model.actions.consistentread.ConsistentReadInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryLockMode;
 import com.kingsrook.qqq.backend.core.model.metadata.QBackendMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.Capability;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableBackendDetails;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
@@ -59,6 +60,16 @@ public interface QBackendModuleInterface
     ** Optional backend readiness probe, registered by central health monitoring.
     *******************************************************************************/
    default HealthCheck getHealthCheck(QBackendMetaData backend)
+   {
+      return (null);
+   }
+
+
+
+   /*******************************************************************************
+    ** Optional JVM-local resource check, sampled independently on every runner.
+    *******************************************************************************/
+   default HealthCheck getNodeLocalHealthCheck(QBackendMetaData backend)
    {
       return (null);
    }
@@ -242,6 +253,39 @@ public interface QBackendModuleInterface
    default List<SequenceResyncResult> resyncKeySequences(QBackendMetaData backend, Collection<QTableMetaData> tables) throws QException
    {
       return (List.of());
+   }
+
+
+
+   /*******************************************************************************
+    ** The columns the backend's database lacks for the given fields of a table,
+    ** each as the backend names it (table.column) - asked of the database itself,
+    ** outside of any session or request.  Used once, as an application starts, to
+    ** refuse a database that was not migrated (StandardDateColumnsCheck).
+    **
+    ** The default - for a backend with no columns to ask about - is an empty list.
+    ** Only a column the database says it does not have is reported.  A table that
+    ** is not there at all has no missing columns; a table that could not be
+    ** checked (the account may not read it, it is locked, the question timed out)
+    ** is logged by the backend, by name, and reports nothing.  A database that
+    ** cannot be reached is an exception: the caller stops asking that backend.
+    *******************************************************************************/
+   default List<String> findMissingColumns(QBackendMetaData backend, QTableMetaData table, Collection<String> fieldNames) throws QException
+   {
+      return (List.of());
+   }
+
+
+
+   /*******************************************************************************
+    ** Release resources owned by this application after all request/scheduler/runtime
+    ** stops and service finalizers have been attempted. Failed stops may leave work
+    ** running; this hook does not extend their deadlines. Called once per
+    ** configured backend type, including rollback after partial startup.
+    ** Implementations must be idempotent and leave other applications untouched.
+    *******************************************************************************/
+   default void afterApplicationStop(QInstance instance) throws QException
+   {
    }
 
 

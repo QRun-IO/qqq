@@ -1,4 +1,102 @@
 # UI API changelog (`/qqq/v1`)
+## 1.11.0 — explicit native callback nonce policies
+
+Opt-in `nativeSessionCallbackNoncePolicies` advertises a configured exact-callback exception map. `nativeSessionLogin.nonceValidation` is the default policy; `nonceValidationOverrides` maps configured callback URIs to `OPTIONAL`. Unlisted callbacks retain REQUIRED. An OPTIONAL callback permits the legacy four-field PKCE session exchange; a supplied expectedNonce is always validated. The extension is absent unless explicitly configured, preserving existing hosts. An opted-in configured callback cannot bypass native validation by omitting authenticationFlow. OAuth authorization codes remain bound to their exact redirect URI and PKCE verifier at the identity provider. This does not establish executable identity or grant scanner/device permissions.
+
+## 1.10.0 — optional native provider logout and nonce validation
+
+Adds conditional `nativeSessionLogout` and typed authentication metadata with explicit
+`postLogoutRedirectUris`. An opt-in `POST /logout` request can return sensitive
+`nativeLogoutData` for the authenticated cookie session after local invalidation.
+Empty/legacy/TABLE logout stays local-only. Enabling this requires the private optional
+session column, encryption configuration and explicit provider post-logout registration;
+see [native provider logout](NATIVE-PROVIDER-LOGOUT.md). API 1.9 native login alone does
+not promise this capability. Provider failure never substitutes for local invalidation.
+
+Optional `nativeSessionLogin.requireNonceValidation` advertises
+`nativeSessionNonceValidation` and `nativeSessionLogin.nonceValidation: REQUIRED`.
+Native manageSession then requires the original `expectedNonce` and validates the
+direct HTTPS ID-token response and matching access-token subject before session
+creation. Existing web/TABLE and disabled-policy behavior remains unchanged.
+
+Bug fix: when a backend step throws, the run keeps its original process ownership and step
+list, so its owner can still resubmit the step or cancel it; another session stays denied.
+The failure response is unchanged, and the failed step's partial values, records, one-time
+secrets and audits are still discarded. This is not a rollback: values and records stored
+before the failed step are not preserved either. No API or version change.
+
+Record history (`POST /processes/GetAuditsForRecord/init`, the process named by
+`clientCapabilities.audits.processName`) is read a page at a time. A client asks for a page with
+the process values `pageSize` (audits on a page, 1 to 1000) and `skip` (audits before the page,
+default 0). The response values then hold `audits` (unchanged shape: one row per audit detail,
+its fields under `auditDetail.`; every detail of exactly the page's audits, newest first unless
+`isSortAscending`), `auditCount` (the audits the record has), `hasMore`, and the `pageSize` and
+`skip` that were used. The next page is at `skip + pageSize`. A client that sends no `pageSize`
+is answered as before: the first `limit` rows (default 1000) and `distinctCount` (the rows the
+history has) only when that limit was reached; it now also gets `hasMore`. A server without
+pages ignores `pageSize` and returns no `auditCount`, which is how a client tells. With field
+access enforced, the response no longer costs two lookups per row. Process values are not part
+of the OpenAPI document: no API or version change.
+
+Bug fix: the record of a write (`POST /table/{tableName}`, `PATCH /table/{tableName}/{primaryKey}`)
+reaches the application's table customizers and validations with the types of the table's
+fields, whatever the request carried: the primary key from the path and the values of a
+multipart body are no longer handed over as text. A value that cannot be given the type of its
+field is answered with 400 `BAD_REQUEST` and a message that names the field and does not repeat
+the value, and nothing is stored; so is a `primaryKey` that is no key of the table (it was 500)
+and an `expectedVersion` that is no version of it. A `BOOLEAN` field takes `true`, `false`,
+`yes`, `no`, `y`, `n`, `1` and `0` (text of any case, or the numbers 1 and 0); other text and
+other numbers are refused, where text was stored as false. Blank text for a field that is not
+text is no value. The `record.values` a write returns are the typed values (`"quantity": 7`
+where a form's `"7"` was echoed, a date-time to microseconds), as a read returns them.
+Behaviour change: a write of a table that does not have the capability for it
+(`POST /table/{tableName}` without `TABLE_INSERT`, `PATCH /table/{tableName}/{primaryKey}` without
+`TABLE_UPDATE`, `DELETE /table/{tableName}/{primaryKey}` without `TABLE_DELETE`) is answered with
+403 and a message that says which write the table does not take; nothing is read or written and
+no customizer is called. The table's metadata has always listed its capabilities, and a client
+that offers only the writes listed there never makes such a request. The capabilities listed are
+the ones this session has: one a table personalizer takes away is not listed and its write is
+answered with 403. Records sent in `associations` are held to their own table's capabilities
+(insert for a record without a key, update for one with a key, delete for a stored record the
+association is sent without): the request is answered with 403 naming the table, and neither the
+parent nor any record under it is written. A client does not send the association of a table
+whose metadata does not list the write.
+No change to the document: no API or version change.
+
+Behaviour change: a save does not change a field the table's metadata says is not editable
+(`isEditable: false`). Refused: `PATCH /table/{tableName}/{primaryKey}` with a value for such a
+field that differs from the stored one is answered with 400 `BAD_REQUEST`, `<Label> cannot be
+changed.` (the value is not repeated) and a `fieldErrors` entry that names the field, and nothing
+of the save is stored. A value that cannot be compared is answered with the same 400, whatever it
+is: for a table the session may not read, and a field it is not shown. An associated record with
+a key in the same request is held to the same rule and refuses its parent. A record that does
+not exist, or that the session cannot read, is answered with 404 as it is without such a value.
+Not refused: a value equal to the stored one, which is accepted and ignored, so a client that
+sends a whole record back keeps working (text is compared whatever its line endings: a form sends
+a line break as CR LF); the primary key and the modify date; and `POST /table/{tableName}`, which
+is not held to the rule: a create, a copy and an associated record without a key are stored with
+the values they carry for such a field, as before (the server still sets the create date and the
+modify date, and the name of an uploaded file is still set by the route). A client shows such a
+field read-only where a record is edited.
+Behaviour change: `POST /processes/{processName}/init` and `POST
+/processes/{processName}/{processUUID}/step/{stepName}` answer with their error response (`type`
+`ERROR`, `Process input [destinationTable] is configured by the server and cannot be supplied by
+a user.`) to a request whose `values` carry `sourceTable` or `destinationTable`, for a process built on the streamed
+ETL process (the bulk insert, edit and delete of a table among them): the tables of such a process
+are declared by the process. The values are still in the process state a response carries. No change to the document: no API or
+version change.
+
+Behaviour change: `POST /processes/{processName}/jobs` runs the job on the tables of its process.
+What the request's `values` carry for an input the process says the server configures
+(`sourceTable` and `destinationTable` of a streamed process, the code references `extract`,
+`transform` and `load`, and any input the process declares not editable) is not used: the job is
+stored and run with what the process declares. The request is not refused for carrying them, so
+a client may send back the values a run of the process holds, as "Run in background" does (a
+launch that carried the code references of a run used to fail when the job ran). Where the
+application has a field access resolver, a launch whose `filter` (or a filter among its `values`)
+uses a field the session may not use, or whose `values` name such a field for a bulk edit, is
+answered with 403 and no job is stored, as the same values are refused by `init`. No change to
+the document: no API or version change.
 
 The UI/UX API is `/qqq/v1` (`qqq-middleware-javalin`, `specs/v1`). It is the only API that drives a
 UI (Next today; CLI, TUI and native iOS clients later), and it is semantically versioned
@@ -79,6 +177,81 @@ Next UI makes no calls to them (see `UI-API-AUDIT.md`).
   announced here.
 
 ## Versions
+
+### 1.9.0 (unreleased) - explicit native cookie-session login
+
+- `GET /metaData/authentication` optionally includes typed `values.nativeSessionLogin`
+  for configured OAuth2 applications: fixed `AUTHORIZATION_CODE_PKCE_SESSION` flow,
+  `S256`, fixed `prompt: login`, explicit public HTTPS issuer/discovery URL and an exact callback allowlist.
+  It uses existing `values.clientId` and `values.scopes`; it is distinct from the
+  separate native bearer client. No configuration means no descriptor or
+  `nativeSessionLogin` feature in `GET /version`.
+- `POST /manageSession` accepts optional `authenticationFlow` to select that
+  advertised flow. Unknown/unconfigured flows, invalid PKCE verifiers, unlisted
+  callbacks and mixed credentials are rejected before provider exchange. Requests
+  without the marker retain existing web, TABLE_BASED, Auth0 and resume behavior.
+- See [NATIVE-SESSION-LOGIN.md](NATIVE-SESSION-LOGIN.md) for configuration and the
+  native client contract. Existing release baselines remain unchanged.
+### 1.9.0 (next QQQ 4.1 release) - terminal client findings and native-client contract fixes
+
+Fixes for issues found while building the terminal clients (`qqq-cli`) and native clients.
+
+- **`tableVariant` on insert, update and delete** (#1351): `POST /table/{tableName}`,
+  `PATCH /table/{tableName}/{primaryKey}` and `DELETE /table/{tableName}/{primaryKey}` accept the
+  optional `tableVariant` query parameter (a JSON object with `type` and `id`, as on get) and write
+  to that variant. A value that is not a JSON object answers 400.
+- **Export request errors are 400** (#1345, behaviour fix, no schema change): `POST
+  /table/{tableName}/export` answers 400 `BAD_REQUEST` (was 500) for an unsupported or missing
+  `format` and for an unknown or unqueryable name in `fieldNames`, with `fieldErrors` naming
+  `format` or `fieldNames`. `fieldErrors` is now filled for any bad request that names its fields.
+- **Export joins** (#1352): the `exportTable` body accepts `joins` (QueryJoin objects, as in
+  query requests), and `fieldNames` may name a joined field as `joinTableOrAlias.fieldName`. A
+  joined name whose table is not among the joins is joined automatically (LEFT) when the instance
+  can join it (before, only exposed joins worked, so e.g. `pet.name` on `person` answered 500); a
+  table that cannot be joined answers 400 with a `joins` field error.
+- **Possible-value ids are checked** (#1338, behaviour fix, no schema change): an `ids` entry
+  that is not a number, for a table source whose id field is numeric, answers 400 with an `ids`
+  field error (was a 500 from the failed query on RDBMS backends).
+- **Malformed process UUID on cancel is 400** (#1346, behaviour fix): `POST
+  /processes/{processName}/{processUUID}/cancel` answers 400 with a `processUUID` field error (was
+  500) when the UUID is malformed. A cancelled run keeps its state, but cancelling is terminal: a
+  further step on it answers 400 ("This process was cancelled, so it cannot run any more steps.")
+  and cancelling it again is a no-op (see `SampleProcessCancellationContractTest`).
+- **`stepProcess` declares `isStepBack`** (#1347): the optional boolean query parameter it already
+  honored (go back: restart at the named back step).
+- **Url-encoded process bodies** (#1336): `initProcess` and `stepProcess` also declare an
+  `application/x-www-form-urlencoded` body (the multipart fields without file uploads), and read
+  it; before, a url-encoded `values` was silently ignored. The in-process invoker
+  (`UiApiInvoker`) still sends form fields to them as multipart.
+- **`GET /version` features reflect what is installed** (#1337, #1343, behaviour fix):
+  `durableJobs` is listed only when the durable jobs tables are installed (the `/jobs` routes are
+  bound only then), and `recordSearch` only when a record search provider is configured or some
+  table declares search fields. Deployments that have them see no change.
+- **Null process values** (#1356, behaviour fix): a JSON `null` in a process init or step `values`
+  is a cleared value (was a 500 "Non-serializable value in param map").
+- **Criteria `options`** (#1358): `FilterCriteria` declares `options`, an array of option names
+  (today `CASE_INSENSITIVE`, which makes string operators such as `CONTAINS` match regardless of
+  case on any backend), and the server reads it (before, it was silently dropped). An unknown name
+  answers 400 with an `options` field error.
+- **Realtime events keep empty values** (#1354, behaviour fix, no schema change): the stream
+  serialises event data omitting only nulls, so an empty list (e.g. `presence.changed`
+  `viewers: []`, or an empty `fields` on `record.*`), an empty object or an empty string is sent
+  instead of the key being dropped.
+- **`WidgetDataMultiStatistics.statisticsGroupData`** is typed (#1353): each group has `header`,
+  `subheader`, `icon`, `iconColor` and `statisticList` (`label`, `value`, `url`). The list name is
+  `statisticList`, singular, as the server has always sent it and the web UI reads it; no payload
+  changed.
+- **`TABLE_BASED` native sign-in** (#1342, behaviour fix, no schema change): after
+  `POST /manageSession` with `Authorization: Basic`, a client may send the session uuid as
+  `Authorization: Bearer {uuid}` (before, only the `sessionUUID`/`sessionId` cookies were read).
+  The `manageSession` description and `UI-API-CLIENTS.md` section 7 give the recipe.
+- **Possible-value search ignores case for table sources** (#1339, behaviour fix): `searchTerm`
+  matched a table source's search fields by prefix with the backend's own case rule, so on H2 and
+  PostgreSQL `can` did not find `Canada`. Table sources now match by prefix ignoring case, as enum
+  and default custom sources already did. Matching stays by prefix (picker requests match
+  anywhere), and the operations' `searchTerm` description now states the rule.
+- **Documentation:** `getRecord` wraps its record as `{ record }` while `queryTable` lists bare
+  records in `records` (#1340).
 
 ### 1.8.0 (QQQ 4.1.0-RC.17) - profiles and avatars
 See [USER-PROFILE-AVATARS.md](USER-PROFILE-AVATARS.md).

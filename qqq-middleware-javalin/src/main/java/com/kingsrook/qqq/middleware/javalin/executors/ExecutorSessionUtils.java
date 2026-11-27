@@ -37,6 +37,7 @@ import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModu
 import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModuleInterface;
 import com.kingsrook.qqq.backend.core.modules.authentication.implementations.Auth0AuthenticationModule;
 import com.kingsrook.qqq.backend.core.modules.authentication.implementations.OAuth2AuthenticationModule;
+import com.kingsrook.qqq.backend.core.modules.authentication.implementations.UserInactivitySupport;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import com.kingsrook.qqq.backend.core.utils.collections.MapBuilder;
 import com.kingsrook.qqq.middleware.javalin.QJavalinImplementation;
@@ -56,6 +57,7 @@ public class ExecutorSessionUtils
    public static final int    SESSION_COOKIE_AGE       = 60 * 60 * 24;
    public static final String SESSION_ID_COOKIE_NAME   = "sessionId";
    public static final String CLIENT_CHANNEL_HEADER    = "X-QQQ-Client";
+   public static final String USER_ACTIVITY_AGE_HEADER = "X-QQQ-User-Activity-Age";
    public static final String API_KEY_NAME             = "apiKey";
 
 
@@ -149,6 +151,7 @@ public class ExecutorSessionUtils
             ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
             // put the qInstance into context - but no session yet (since, the whole point of this call is to setup the session!) //
             ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+            putUserActivityAge(context, authenticationContext);
             QContext.init(qInstance, null);
             session = authenticationModule.createSession(qInstance, authenticationContext);
          }
@@ -194,6 +197,23 @@ public class ExecutorSessionUtils
          }
 
          throw (qae);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** What the client states about its user (X-QQQ-User-Activity-Age: whole
+    ** seconds since the last user action), for an authentication module with a
+    ** user inactivity timeout.  The module validates it; a request without the
+    ** header states nothing and does not count as user activity.
+    *******************************************************************************/
+   public static void putUserActivityAge(Context context, Map<String, String> authenticationContext)
+   {
+      String age = context.header(USER_ACTIVITY_AGE_HEADER);
+      if(age != null)
+      {
+         authenticationContext.put(UserInactivitySupport.USER_ACTIVITY_AGE_SECONDS_KEY, age.strip());
       }
    }
 

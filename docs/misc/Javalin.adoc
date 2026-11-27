@@ -42,8 +42,8 @@ served by a Javalin web server.  It has several properties to control behaviors:
 * `Integer port` - (default `8000`) - port to use for serving HTTP.
 * `boolean serveFrontendMaterialDashboard` - (default `true`) whether to serve the javascript frontend provided
 in the maven artifact `qqq-frontend-material-dashboard`.
-* `boolean serveLegacyUnversionedMiddlewareAPI` - (default `true`) whether to serve a version the original implementation
-of the QQQ middleware, which current version of `qqq-frontend-material-dashboard` are compatible with.
+* `boolean serveLegacyUnversionedMiddlewareAPI` - (default `false`, since QRun-IO/qqq#1152) whether to serve the deprecated, unversioned original implementation
+of the QQQ middleware, which `qqq-frontend-material-dashboard` calls.  An application that serves the Material Dashboard must set it to `true`.
 * `List<AbstractMiddlewareVersion> middlewareVersionList` - (default contains `MiddlewareVersionV1`) - list of
 newer, formally versioned implementations of the QQQ middleware interface to be served.
 * `Consumer<JavalinConfig> javalinConfigCustomizer` - (default `null`) - optional configuration-time hook for route, handler and other Javalin setup. Access it with `getJavalinConfigCustomizer`, `setJavalinConfigCustomizer` or `withJavalinConfigCustomizer`.

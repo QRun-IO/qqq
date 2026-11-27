@@ -32,4 +32,11 @@ public sealed interface PermissionSubType permits PrivatePermissionSubType, Tabl
     *******************************************************************************/
    String getPermissionSuffix();
 
+
+   /*******************************************************************************
+    ** Whether this sub-type is a write (insert, edit, delete, write) rather than a
+    ** read or a has-access.
+    *******************************************************************************/
+   boolean isWrite();
+
 }

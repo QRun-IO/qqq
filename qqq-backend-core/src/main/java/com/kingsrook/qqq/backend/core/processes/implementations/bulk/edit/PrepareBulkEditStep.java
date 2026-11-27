@@ -106,7 +106,7 @@ public class PrepareBulkEditStep implements BackendStep
 
       RecordPipe          pipe                = new RecordPipe();
       String              jobUUID             = UUID.randomUUID().toString();
-      AsyncRecordPipeLoop asyncRecordPipeLoop = new AsyncRecordPipeLoop().withForcedJobUUID(jobUUID);
+      AsyncRecordPipeLoop asyncRecordPipeLoop = new AsyncRecordPipeLoop().withForcedJobUUID(jobUUID).withParentCallback(runBackendStepInput.hasAsyncJobCallback() ? runBackendStepInput.getAsyncJobCallback() : null);
 
       /////////////////////////////////////////////////////////////////////
       // set up supplier, to do a query, feeding its records into a pipe //
@@ -119,6 +119,7 @@ public class PrepareBulkEditStep implements BackendStep
          QQueryFilter queryFilter = new QueryFilterExtractor().extractQueryFilter(runBackendStepInput);
          QueryInput   queryInput  = new QueryInput(table.getName()).withFilter(queryFilter);
          queryInput.setRecordPipe(pipe);
+         queryInput.setAsyncJobCallback(callback);
          new QueryAction().execute(queryInput);
          return (true);
       };

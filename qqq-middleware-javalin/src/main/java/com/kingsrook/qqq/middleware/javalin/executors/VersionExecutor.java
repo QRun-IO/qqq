@@ -37,6 +37,7 @@ import com.kingsrook.qqq.middleware.javalin.executors.io.VersionOutputInterface;
 import com.kingsrook.qqq.middleware.javalin.specs.AbstractMiddlewareVersion;
 import com.kingsrook.qqq.middleware.javalin.specs.extensions.MiddlewareSpecExtension;
 import com.kingsrook.qqq.middleware.javalin.specs.v1.responses.components.UiApiExtensionInfo;
+import com.kingsrook.qqq.middleware.javalin.terminallogin.TerminalLoginStore;
 
 
 /*******************************************************************************
@@ -49,6 +50,7 @@ public class VersionExecutor extends AbstractMiddlewareExecutor<VersionInput, Ve
    private static final String FEATURE_AVATARS       = "avatars";
    private static final String FEATURE_DURABLE_JOBS  = "durableJobs";
    private static final String FEATURE_RECORD_SEARCH = "recordSearch";
+   private static final String FEATURE_TERMINAL_LOGIN = "terminalLogin";
 
    /***************************************************************************
     **
@@ -111,6 +113,7 @@ public class VersionExecutor extends AbstractMiddlewareExecutor<VersionInput, Ve
          .filter(feature -> nativeSessionLogin || !"nativeSessionLogin".equals(feature))
          .filter(feature -> nativeNonce || !"nativeSessionNonceValidation".equals(feature))
          .filter(feature -> callbackPolicies || !"nativeSessionCallbackNoncePolicies".equals(feature))
+         .filter(feature -> TerminalLoginStore.isEnabled() || !FEATURE_TERMINAL_LOGIN.equals(feature))
          .filter(feature -> !"nativeSessionLogout".equals(feature) || com.kingsrook.qqq.backend.core.modules.authentication.implementations.NativeSessionLogoutSupport.isConfigured(qInstance))
          .toList());
    }

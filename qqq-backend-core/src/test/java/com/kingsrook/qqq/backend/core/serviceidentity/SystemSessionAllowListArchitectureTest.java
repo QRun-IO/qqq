@@ -61,6 +61,7 @@ class SystemSessionAllowListArchitectureTest
       Map.entry("com.kingsrook.qqq.backend.core.modules.authentication.implementations.Auth0AuthenticationModule", "authentication internals (session/token tables)"),
       Map.entry("com.kingsrook.qqq.backend.core.modules.authentication.implementations.NativeSessionLogoutSupport", "authentication internals (private encrypted native logout context on session rows)"),
       Map.entry("com.kingsrook.qqq.backend.core.modules.authentication.implementations.OAuth2AuthenticationModule", "authentication internals (session/token tables, logout)"),
+      Map.entry("com.kingsrook.qqq.backend.core.modules.authentication.implementations.TerminalSessionSupport", "authentication internals (clones an approving userSession row for a terminal login; never its refresh token)"),
       Map.entry("com.kingsrook.qqq.backend.core.state.TableStateProvider", "framework state rows"));
 
 

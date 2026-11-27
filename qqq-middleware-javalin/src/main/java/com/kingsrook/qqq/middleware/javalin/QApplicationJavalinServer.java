@@ -64,6 +64,7 @@ import com.kingsrook.qqq.middleware.javalin.specs.AbstractMiddlewareVersion;
 import com.kingsrook.qqq.middleware.javalin.specs.UiApiRouteAuditor;
 import com.kingsrook.qqq.middleware.javalin.specs.v1.MiddlewareVersionV1;
 import com.kingsrook.qqq.middleware.javalin.specs.v1.RealtimeStreamSpecV1;
+import com.kingsrook.qqq.middleware.javalin.terminallogin.TerminalLoginStore;
 import io.javalin.Javalin;
 import io.javalin.apibuilder.EndpointGroup;
 import io.javalin.config.JavalinConfig;
@@ -116,6 +117,7 @@ public class QApplicationJavalinServer
 
    private Consumer<NextDashboardSecurityHeaders> nextDashboardSecurityHeadersCustomizer = null;
    private Boolean                                sessionCookieHttpOnly                  = null;
+   private boolean                                terminalLoginEnabled                   = true;
 
    private long                lastQInstanceHotSwapMillis;
    private long                millisBetweenHotSwaps = 2500;
@@ -181,6 +183,13 @@ public class QApplicationJavalinServer
       //////////////////////////////////////////////////////////////////////////////////////////////
       boolean serveMaterial = getServeFrontendMaterialDashboard();
       boolean serveNext     = getServeFrontendNext();
+
+      /////////////////////////////////////////////////////////////////////
+      // server-mediated terminal login (UI API terminalLogin): on unless //
+      // turned off; its verification page is the Next UI's when served  //
+      /////////////////////////////////////////////////////////////////////
+      TerminalLoginStore.setEnabled(terminalLoginEnabled);
+      TerminalLoginStore.setServeFrontendNext(serveNext);
       if(serveMaterial && serveNext && "/".equals(SpaPathUtils.normalizePath(frontendMaterialDashboardHostedPath)))
       {
          throw (new QException("The Next dashboard is served at \"/\"; host the Material Dashboard at another path (withFrontendMaterialDashboardHostedPath) to serve both."));
@@ -911,6 +920,38 @@ public class QApplicationJavalinServer
    public QApplicationJavalinServer withServeFrontendNext(boolean serveFrontendNext)
    {
       this.serveFrontendNext = serveFrontendNext;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether server-mediated terminal login (UI API feature terminalLogin: CLI
+    ** and TUI sign-in through the browser) is served.  On by default.
+    *******************************************************************************/
+   public boolean getTerminalLoginEnabled()
+   {
+      return (terminalLoginEnabled);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for terminalLoginEnabled
+    *******************************************************************************/
+   public void setTerminalLoginEnabled(boolean terminalLoginEnabled)
+   {
+      this.terminalLoginEnabled = terminalLoginEnabled;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for terminalLoginEnabled
+    *******************************************************************************/
+   public QApplicationJavalinServer withTerminalLoginEnabled(boolean terminalLoginEnabled)
+   {
+      this.terminalLoginEnabled = terminalLoginEnabled;
       return (this);
    }
 

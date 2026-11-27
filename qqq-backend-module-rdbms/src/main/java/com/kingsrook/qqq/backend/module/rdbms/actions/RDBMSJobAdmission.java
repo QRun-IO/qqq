@@ -172,18 +172,27 @@ final class RDBMSJobAdmission
 
    /*******************************************************************************
     ** Require synchronous durable storage and bounded locking without changing it.
+    ** PostgreSQL full_page_writes may be off only on Amazon Aurora PostgreSQL; see
+    ** postgresStorageIsDurable.
     *******************************************************************************/
    private static void requireSettings(Connection connection, boolean h2, boolean postgres) throws SQLException, QException
    {
       if(postgres)
       {
+         ////////////////////////////////////////////////////////////////////////////////////////////
+         // the last column detects Amazon Aurora PostgreSQL in this same statement.               //
+         // to_regprocedure returns null for an unknown function, so it is true on Aurora, false   //
+         // on stock PostgreSQL and never raises; calling aurora_version() directly would abort    //
+         // this transaction on stock PostgreSQL.  Aurora changes the full_page_writes rule only.  //
+         ////////////////////////////////////////////////////////////////////////////////////////////
          try(PreparedStatement statement = prepare(connection, "SELECT current_setting('server_version_num')::int, current_setting('transaction_read_only'), pg_is_in_recovery(),"
             + " current_setting('synchronous_commit'), current_setting('fsync'), current_setting('full_page_writes'), current_setting('TimeZone'),"
-            + " (SELECT setting::bigint FROM pg_settings WHERE name='lock_timeout'), current_setting('transaction_isolation')");
+            + " (SELECT setting::bigint FROM pg_settings WHERE name='lock_timeout'), current_setting('transaction_isolation'),"
+            + " to_regprocedure('aurora_version()') IS NOT NULL");
              ResultSet rows = statement.executeQuery())
          {
             if(!rows.next() || rows.getInt(1) / 10000 != 17 || !"off".equals(rows.getString(2)) || rows.getBoolean(3)
-               || !Set.of("on", "remote_apply").contains(rows.getString(4)) || !"on".equals(rows.getString(5)) || !"on".equals(rows.getString(6))
+               || !postgresStorageIsDurable(rows.getString(4), rows.getString(5), rows.getString(6), rows.getBoolean(10))
                || !Set.of("UTC", "Etc/UTC").contains(rows.getString(7)) || rows.getLong(8) < 1 || rows.getLong(8) > 5000
                || !"read committed".equals(rows.getString(9)))
             {
@@ -248,6 +257,23 @@ final class RDBMSJobAdmission
             }
          }
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** The PostgreSQL storage durability rule over the probed setting values.
+    ** synchronous_commit must be on or remote_apply and fsync must be on, on every
+    ** server. full_page_writes must be on for stock PostgreSQL, where it is the
+    ** protection against torn pages after a crash. Amazon Aurora PostgreSQL keeps
+    ** full_page_writes off and does not expose it in the cluster parameter group,
+    ** because its storage layer does not write torn pages, so off is accepted there
+    ** and only there. Any other value is refused on every server.
+    *******************************************************************************/
+   static boolean postgresStorageIsDurable(String synchronousCommit, String fsync, String fullPageWrites, boolean aurora)
+   {
+      return (synchronousCommit != null && Set.of("on", "remote_apply").contains(synchronousCommit) && "on".equals(fsync)
+         && ("on".equals(fullPageWrites) || (aurora && "off".equals(fullPageWrites))));
    }
 
 

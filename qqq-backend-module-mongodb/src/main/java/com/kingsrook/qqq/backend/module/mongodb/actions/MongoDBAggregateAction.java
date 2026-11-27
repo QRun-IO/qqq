@@ -22,7 +22,9 @@ package com.kingsrook.qqq.backend.module.mongodb.actions;
 
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import com.kingsrook.qqq.backend.core.actions.interfaces.AggregateInterface;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.ActionTimeoutHelper;
@@ -45,7 +47,6 @@ import com.kingsrook.qqq.backend.core.model.metadata.fields.QVirtualFieldMetaDat
 import com.kingsrook.qqq.backend.core.model.metadata.fields.functions.FieldFunction;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.utils.CollectionUtils;
-import com.kingsrook.qqq.backend.core.utils.ValueUtils;
 import com.kingsrook.qqq.backend.module.mongodb.fieldfunctions.MongoDBFieldFunctionAdapterInterface;
 import com.kingsrook.qqq.backend.module.mongodb.model.metadata.MongoDBBackendMetaData;
 import com.mongodb.client.AggregateIterable;
@@ -65,8 +66,6 @@ public class MongoDBAggregateAction extends AbstractMongoDBAction implements Agg
 {
    private static final QLogger LOG = QLogger.getLogger(MongoDBAggregateAction.class);
 
-   private ActionTimeoutHelper actionTimeoutHelper;
-
 
 
    /*******************************************************************************
@@ -80,6 +79,7 @@ public class MongoDBAggregateAction extends AbstractMongoDBAction implements Agg
       }
 
       MongoClientContainer mongoClientContainer = null;
+      ActionTimeoutHelper  actionTimeoutHelper  = null;
 
       Long       queryStartTime = System.currentTimeMillis();
       List<Bson> queryToLog     = new ArrayList<>();
@@ -96,6 +96,12 @@ public class MongoDBAggregateAction extends AbstractMongoDBAction implements Agg
          MongoCollection<Document> collection = database.getCollection(backendTableName);
 
          QQueryFilter filter = aggregateInput.getFilter();
+
+         Integer limit = aggregateInput.getLimit();
+         if(limit != null && limit < 0)
+         {
+            throw new QException("Aggregate limit must not be negative: " + limit);
+         }
 
          ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
          // set up & start an actionTimeoutHelper (note, internally it'll deal with the time being null or negative as meaning not to timeout) //
@@ -144,42 +150,25 @@ public class MongoDBAggregateAction extends AbstractMongoDBAction implements Agg
          List<BsonField> bsonFields = new ArrayList<>();
          for(Aggregate aggregate : aggregateInput.getAggregates())
          {
-            String fieldName = aggregate.getFieldName() + "_" + aggregate.getOperator().toString().toLowerCase();
+            bsonFields.add(makeAccumulator(table, backend, aggregate));
+         }
 
-            /////////////////////////////////////////////////////////////////////
-            // determine the expression - for virtual fields, use the adapter //
-            /////////////////////////////////////////////////////////////////////
-            Object expression;
-            QVirtualFieldMetaData virtualField = table.getVirtualField(aggregate.getFieldName());
-            if(virtualField != null)
+         ////////////////////////////////////////////////////////////////////////////////////////////
+         // if the order-bys refer to aggregates that were not selected, the group stage must still //
+         // compute them (they are not copied into the results).                                    //
+         ////////////////////////////////////////////////////////////////////////////////////////////
+         if(filter != null)
+         {
+            Set<String> accumulatorNames = new HashSet<>();
+            aggregateInput.getAggregates().forEach(aggregate -> accumulatorNames.add(getAggregateKey(aggregate)));
+
+            for(QFilterOrderBy orderBy : CollectionUtils.nonNullList(filter.getOrderBys()))
             {
-               FieldFunction fieldFunction = virtualField.getFieldFunction();
-               MongoDBFieldFunctionAdapterInterface adapter = backend.getFieldFunctionAdapter(fieldFunction.getFunctionTypeIdentifier());
-               if(adapter != null)
+               if(orderBy instanceof QFilterOrderByAggregate orderByAggregate && accumulatorNames.add(getAggregateKey(orderByAggregate.getAggregate())))
                {
-                  String fieldReference = getFieldReference(table, fieldFunction.getFieldName());
-                  expression = adapter.getExpression(fieldReference, fieldFunction, fn -> getFieldReference(table, fn));
-               }
-               else
-               {
-                  expression = "$" + virtualField.getName();
+                  bsonFields.add(makeAccumulator(table, backend, orderByAggregate.getAggregate()));
                }
             }
-            else
-            {
-               expression = "$" + getFieldBackendName(table.getField(aggregate.getFieldName()));
-            }
-
-            bsonFields.add(switch(aggregate.getOperator())
-            {
-               case COUNT -> Accumulators.sum(fieldName, 1); // count... do a sum of 1's
-               case COUNT_DISTINCT -> throw new QException("Count Distinct is not supported for MongoDB tables at this time.");
-               case SUM -> Accumulators.sum(fieldName, expression);
-               case MIN -> Accumulators.min(fieldName, expression);
-               case MAX -> Accumulators.max(fieldName, expression);
-               case AVG -> Accumulators.avg(fieldName, expression);
-               default -> throw new QException("Aggregate operator is not supported by MongoDB: " + aggregate.getOperator());
-            });
          }
 
          ///////////////////////////////////////////////////////////////////////////////////
@@ -198,33 +187,33 @@ public class MongoDBAggregateAction extends AbstractMongoDBAction implements Agg
                String fieldName;
                if(orderBy instanceof QFilterOrderByAggregate orderByAggregate)
                {
-                  Aggregate aggregate = orderByAggregate.getAggregate();
-                  fieldName = aggregate.getFieldName() + "_" + aggregate.getOperator().toString().toLowerCase();
+                  fieldName = getAggregateKey(orderByAggregate.getAggregate());
                }
                else if(orderBy instanceof QFilterOrderByGroupBy orderByGroupBy)
                {
-                  QVirtualFieldMetaData vf = table.getVirtualField(orderByGroupBy.getGroupBy().getFieldName());
-                  if(vf != null)
-                  {
-                     fieldName = "_id." + vf.getName();
-                  }
-                  else
-                  {
-                     fieldName = "_id." + getFieldBackendName(table.getField(orderByGroupBy.getGroupBy().getFieldName()));
-                  }
+                  fieldName = getSelectedGroupKey(table, aggregateInput, orderByGroupBy.getGroupBy().getFieldName());
                }
                else
                {
-                  ///////////////////////////////////////////////////
-                  // does this happen?  should it be "_id." if so? //
-                  ///////////////////////////////////////////////////
-                  fieldName = getFieldBackendName(table.getField(orderBy.getFieldName()));
+                  /////////////////////////////////////////////////////////////////////////////
+                  // a plain order-by must name a selected group-by: grouped results only    //
+                  // have the group keys (under _id), not the source documents' fields.      //
+                  /////////////////////////////////////////////////////////////////////////////
+                  fieldName = getSelectedGroupKey(table, aggregateInput, orderBy.getFieldName());
                }
 
                sortValue.append(fieldName, orderBy.getIsAscending() ? 1 : -1);
             }
 
             bsonList.add(new Document("$sort", sortValue));
+         }
+
+         ///////////////////////////////////////////////////////////////////////////
+         // a limit of zero means no results, so there's no need to query for any //
+         ///////////////////////////////////////////////////////////////////////////
+         if(limit != null && limit > 0)
+         {
+            bsonList.add(Aggregates.limit(limit));
          }
 
          ////////////////////////////////////////////////////////
@@ -235,10 +224,15 @@ public class MongoDBAggregateAction extends AbstractMongoDBAction implements Agg
          ///////////////////////////
          // execute the aggregate //
          ///////////////////////////
-         AggregateIterable<Document> aggregates = collection.aggregate(mongoClientContainer.getMongoSession(), bsonList);
-
          List<AggregateResult> results = new ArrayList<>();
          aggregateOutput.setResults(results);
+
+         if(limit != null && limit == 0)
+         {
+            return (aggregateOutput);
+         }
+
+         AggregateIterable<Document> aggregates = collection.aggregate(mongoClientContainer.getMongoSession(), bsonList);
 
          /////////////////////
          // process results //
@@ -277,7 +271,7 @@ public class MongoDBAggregateAction extends AbstractMongoDBAction implements Agg
                }
 
                Object value = idDocument.get(idKey);
-               result.withGroupByValue(groupBy, ValueUtils.getValueAsFieldType(groupBy.getType(), value));
+               result.withGroupByValue(groupBy, MongoDBValueConverter.toFieldType(groupBy.getType(), value));
             }
 
             //////////////////////////////////////////
@@ -285,19 +279,29 @@ public class MongoDBAggregateAction extends AbstractMongoDBAction implements Agg
             //////////////////////////////////////////
             for(Aggregate aggregate : aggregateInput.getAggregates())
             {
-               QFieldMetaData field     = table.getFieldOrVirtualField(aggregate.getFieldName());
-               QFieldType     fieldType = aggregate.getFieldType();
+               QFieldMetaData field = table.getFieldOrVirtualField(aggregate.getFieldName());
+
+               ////////////////////////////////////////////////////////////////////////////////
+               // an explicit type on the aggregate is always honored.  otherwise, default   //
+               // to the field's type - except an average of integers is a decimal, and a    //
+               // count of temporal or boolean values is a number.                           //
+               ////////////////////////////////////////////////////////////////////////////////
+               QFieldType fieldType = aggregate.getFieldType();
                if(fieldType == null)
                {
                   fieldType = field.getType();
-               }
-               if(fieldType.equals(QFieldType.INTEGER) && (aggregate.getOperator().equals(AggregateOperator.AVG)))
-               {
-                  fieldType = QFieldType.DECIMAL;
+                  if((fieldType == QFieldType.INTEGER || fieldType == QFieldType.LONG) && aggregate.getOperator() == AggregateOperator.AVG)
+                  {
+                     fieldType = QFieldType.DECIMAL;
+                  }
+                  else if((fieldType.isTemporal() || fieldType == QFieldType.BOOLEAN) && aggregate.getOperator() == AggregateOperator.COUNT)
+                  {
+                     fieldType = QFieldType.INTEGER;
+                  }
                }
 
-               Object value = document.get(aggregate.getFieldName() + "_" + aggregate.getOperator().toString().toLowerCase());
-               result.withAggregateValue(aggregate, ValueUtils.getValueAsFieldType(fieldType, value));
+               Object value = document.get(getAggregateKey(aggregate));
+               result.withAggregateValue(aggregate, MongoDBValueConverter.toFieldType(fieldType, value));
             }
          }
 
@@ -326,6 +330,15 @@ public class MongoDBAggregateAction extends AbstractMongoDBAction implements Agg
       }
       finally
       {
+         ////////////////////////////////////////////////////////////////////////////////
+         // always cancel the timeout - e.g., when there were no results, or the       //
+         // aggregate failed - so it can't fire later against a closed client.         //
+         ////////////////////////////////////////////////////////////////////////////////
+         if(actionTimeoutHelper != null)
+         {
+            actionTimeoutHelper.cancel();
+         }
+
          logQuery(getBackendTableName(aggregateInput.getTable()), "aggregate", queryToLog, queryStartTime);
 
          if(mongoClientContainer != null)
@@ -333,6 +346,79 @@ public class MongoDBAggregateAction extends AbstractMongoDBAction implements Agg
             mongoClientContainer.closeIfNeeded();
          }
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** name of the key for an aggregate's accumulator in the grouped documents.
+    *******************************************************************************/
+   private static String getAggregateKey(Aggregate aggregate)
+   {
+      return (aggregate.getFieldName() + "_" + aggregate.getOperator().toString().toLowerCase());
+   }
+
+
+
+   /*******************************************************************************
+    ** build the group-stage accumulator for an aggregate.
+    *******************************************************************************/
+   private BsonField makeAccumulator(QTableMetaData table, MongoDBBackendMetaData backend, Aggregate aggregate) throws QException
+   {
+      String fieldName = getAggregateKey(aggregate);
+
+      /////////////////////////////////////////////////////////////////////
+      // determine the expression - for virtual fields, use the adapter //
+      /////////////////////////////////////////////////////////////////////
+      Object                expression;
+      QVirtualFieldMetaData virtualField = table.getVirtualField(aggregate.getFieldName());
+      if(virtualField != null)
+      {
+         FieldFunction                        fieldFunction = virtualField.getFieldFunction();
+         MongoDBFieldFunctionAdapterInterface adapter       = backend.getFieldFunctionAdapter(fieldFunction.getFunctionTypeIdentifier());
+         if(adapter != null)
+         {
+            String fieldReference = getFieldReference(table, fieldFunction.getFieldName());
+            expression = adapter.getExpression(fieldReference, fieldFunction, fn -> getFieldReference(table, fn));
+         }
+         else
+         {
+            expression = "$" + virtualField.getName();
+         }
+      }
+      else
+      {
+         expression = "$" + getFieldBackendName(table.getField(aggregate.getFieldName()));
+      }
+
+      return (switch(aggregate.getOperator())
+      {
+         case COUNT -> Accumulators.sum(fieldName, 1); // count... do a sum of 1's
+         case COUNT_DISTINCT -> throw new QException("Count Distinct is not supported for MongoDB tables at this time.");
+         case SUM -> Accumulators.sum(fieldName, expression);
+         case MIN -> Accumulators.min(fieldName, expression);
+         case MAX -> Accumulators.max(fieldName, expression);
+         case AVG -> Accumulators.avg(fieldName, expression);
+         default -> throw new QException("Aggregate operator is not supported by MongoDB: " + aggregate.getOperator());
+      });
+   }
+
+
+
+   /*******************************************************************************
+    ** get the sort key (under _id) for a field that must be one of the group-bys
+    ** selected by the aggregate input.
+    *******************************************************************************/
+   private String getSelectedGroupKey(QTableMetaData table, AggregateInput aggregateInput, String fieldName) throws QException
+   {
+      boolean selected = CollectionUtils.nonNullList(aggregateInput.getGroupBys()).stream().anyMatch(groupBy -> fieldName != null && fieldName.equals(groupBy.getFieldName()));
+      if(!selected)
+      {
+         throw new QException("Cannot order an aggregate by [" + fieldName + "], because it is not one of the selected group-by fields.");
+      }
+
+      QVirtualFieldMetaData virtualField = table.getVirtualField(fieldName);
+      return ("_id." + (virtualField != null ? virtualField.getName() : getFieldBackendName(table.getField(fieldName))));
    }
 
 }

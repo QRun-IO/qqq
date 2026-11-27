@@ -53,6 +53,7 @@ public class MiddlewareSpecExtensionsMetaData implements QSupplementalInstanceMe
     ***************************************************************************/
    public static final Map<String, String> ESTABLISHED_PREFIXES = Map.of(
       "/esb", "esb",
+      "/health", "health",
       "/alerts", "alerts",
       "/assistant", "assistant",
       "/sql-workbench", "sql-workbench");
@@ -62,8 +63,8 @@ public class MiddlewareSpecExtensionsMetaData implements QSupplementalInstanceMe
     ** extension.
     ***************************************************************************/
    public static final Set<String> CORE_RESERVED_ROOTS = Set.of(
-      "metaData", "table", "processes", "possibleValues", "widget", "reports", "download",
-      "manageSession", "logout", "oidc", "search", "help", "version", "preferences", "openapi.yaml", "openapi.json", "openapi.html");
+      "jobs", "metaData", "table", "processes", "possibleValues", "widget", "reports", "download",
+      "manageSession", "logout", "oidc", "search", "help", "version", "preferences", "durableJobs", "delivery", "branding", "avatars", "openapi.yaml", "openapi.json", "openapi.html");
 
    private static final Pattern NAME_PATTERN    = Pattern.compile("[a-z0-9][a-z0-9-]*");
    private static final Pattern SEMVER_PATTERN  = Pattern.compile("(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)");

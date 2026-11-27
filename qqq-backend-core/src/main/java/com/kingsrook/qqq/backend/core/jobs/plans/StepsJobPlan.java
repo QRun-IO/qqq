@@ -30,10 +30,12 @@ import java.util.Map;
 import java.util.UUID;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.kingsrook.qqq.backend.core.actions.processes.RunProcessAction;
+import com.kingsrook.qqq.backend.core.actions.processes.ServerConfiguredProcessInputs;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.jobs.model.ChunkOutcome;
 import com.kingsrook.qqq.backend.core.jobs.model.JobSemantics;
+import com.kingsrook.qqq.backend.core.jobs.progress.JobProgressAsyncJobCallback;
 import com.kingsrook.qqq.backend.core.model.actions.processes.ProcessState;
 import com.kingsrook.qqq.backend.core.model.actions.processes.QUploadedFile;
 import com.kingsrook.qqq.backend.core.model.actions.processes.RunProcessInput;
@@ -99,14 +101,18 @@ public class StepsJobPlan implements JobPlan
          throw (new QException("Process " + job.getValueString("processName") + " is not defined in this instance."));
       }
 
+      com.kingsrook.qqq.backend.core.jobs.DurableJobs.requireEnlistedProcessRevision(job, process);
       boolean                   atomic         = isAtomic(job);
-      Map<String, Serializable> values         = readValues(job.getValueString("paramsJson"));
+      Map<String, Serializable> values         = ServerConfiguredProcessInputs.asDeclared(process, readValues(job.getValueString("paramsJson")));
       String                    startAfterStep = readSource(job).get(SOURCE_START_AFTER_STEP) instanceof String s ? s : null;
       List<String>              stepList       = null;
 
-      /////////////////////////////////////////////////////////////////////
-      // resume from the last checkpoint (never for ATOMIC: start again) //
-      /////////////////////////////////////////////////////////////////////
+      ///////////////////////////////////////////////////////////////////////
+      // resume from the last checkpoint (never for ATOMIC: start again). //
+      // its values are the state the run itself reached, as the steps    //
+      // that ran left it; the values above are what the job was given,   //
+      // which do not set an input the process says the server configures //
+      ///////////////////////////////////////////////////////////////////////
       String checkpointJson = context.getChunk().getValueString("checkpointJson");
       if(!atomic && StringUtils.hasContent(checkpointJson))
       {
@@ -122,6 +128,7 @@ public class StepsJobPlan implements JobPlan
       String          processUUID = UUID.randomUUID().toString();
       RunProcessInput input       = new RunProcessInput();
       input.setProcessName(process.getName());
+      input.setAsyncJobCallback(new JobProgressAsyncJobCallback(context.getProgress()));
       input.setProcessUUID(processUUID);
       input.setFrontendStepBehavior(RunProcessInput.FrontendStepBehavior.SKIP);
       input.setValues(new LinkedHashMap<>(values));
@@ -141,6 +148,15 @@ public class StepsJobPlan implements JobPlan
 
       input.setBackendStepListener((stepName, processState) ->
       {
+         //////////////////////////////////////////////////////////////////
+         // the step's outbox effects are written before its checkpoint: //
+         // a resume after this step never re-emits them (and a rerun of //
+         // the step emits the same keys, which are skipped)             //
+         //////////////////////////////////////////////////////////////////
+         if(JobChunkScope.current().isPresent())
+         {
+            context.recordEffects(JobChunkScope.current().get().drainEffects());
+         }
          if(!atomic)
          {
             Map<String, Object> checkpoint = new LinkedHashMap<>();
@@ -152,7 +168,7 @@ public class StepsJobPlan implements JobPlan
          context.check();
       });
 
-      try(JobChunkScope ignored = JobChunkScope.open(null))
+      try(JobChunkScope scope = JobChunkScope.open(null, context::check, context.identity()).withProgress(context.getProgress()))
       {
          context.check();
          RunProcessOutput output = new RunProcessAction().execute(input);
@@ -160,6 +176,8 @@ public class StepsJobPlan implements JobPlan
          {
             throw (output.getException().get());
          }
+         context.getProgress().flush();
+         context.recordEffects(scope.drainEffects());
 
          Integer recordCount = ValueUtils.getValueAsInteger(output.getValues().get(StreamedETLProcess.FIELD_RECORD_COUNT));
          int     rows        = recordCount == null ? 0 : recordCount;
@@ -282,5 +300,4 @@ public class StepsJobPlan implements JobPlan
       }
       return (rs);
    }
-
 }

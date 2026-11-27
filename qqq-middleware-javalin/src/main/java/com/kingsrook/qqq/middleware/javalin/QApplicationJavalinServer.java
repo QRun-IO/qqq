@@ -21,6 +21,7 @@
 package com.kingsrook.qqq.middleware.javalin;
 
 
+import java.lang.ref.WeakReference;
 import java.nio.charset.Charset;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -29,9 +30,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
 import com.kingsrook.qqq.backend.core.actions.customizers.QCodeLoader;
+import com.kingsrook.qqq.backend.core.cluster.ClusterBus;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.exceptions.QInstanceValidationException;
+import com.kingsrook.qqq.backend.core.health.HealthMonitoringMetaData;
 import com.kingsrook.qqq.backend.core.instances.AbstractQQQApplication;
+import com.kingsrook.qqq.backend.core.instances.StandardDateColumnsCheck;
 import com.kingsrook.qqq.backend.core.jobs.runtime.DurableJobsRuntime;
 import com.kingsrook.qqq.backend.core.logging.LogUtils;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
@@ -43,6 +47,9 @@ import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import com.kingsrook.qqq.backend.core.utils.ValueUtils;
 import com.kingsrook.qqq.middleware.javalin.QJavalinImplementation;
 import com.kingsrook.qqq.middleware.javalin.QJavalinMetaData;
+import com.kingsrook.qqq.middleware.javalin.cluster.JavalinClusterSupport;
+import com.kingsrook.qqq.middleware.javalin.health.HealthJavalinMetaDataProducer;
+import com.kingsrook.qqq.middleware.javalin.health.HealthRuntimeService;
 import com.kingsrook.qqq.middleware.javalin.metadata.JavalinRouteProviderMetaData;
 import com.kingsrook.qqq.middleware.javalin.routeproviders.BrandingAssetsRouteProvider;
 import com.kingsrook.qqq.middleware.javalin.routeproviders.IsolatedSpaRouteProvider;
@@ -91,6 +98,8 @@ public class QApplicationJavalinServer
 {
    private static final QLogger LOG = QLogger.getLogger(QApplicationJavalinServer.class);
 
+   private final HealthRuntimeService healthRuntimeService = new HealthRuntimeService();
+
    private final AbstractQQQApplication application;
 
    private Integer                              port                                = 8000;
@@ -115,6 +124,9 @@ public class QApplicationJavalinServer
    private Javalin   service;
    private QInstance qInstance;
 
+   private          Thread  drainShutdownHook;
+   private volatile boolean stopped = false;
+
 
 
    /*******************************************************************************
@@ -133,8 +145,25 @@ public class QApplicationJavalinServer
     ***************************************************************************/
    public void start() throws QException
    {
+      stopped = false;
       QInstance qInstance = application.defineValidatedQInstance();
       this.qInstance = qInstance;
+
+      ////////////////////////////////////////////////////////////////////////////////
+      // before anything listens or runs: a database that lacks a column this core //
+      // needs would lose data quietly (a dropped audit, an aborted transaction),  //
+      // so the application refuses to start and names what is missing            //
+      ////////////////////////////////////////////////////////////////////////////////
+      StandardDateColumnsCheck.verify(qInstance);
+
+      if(qInstance.getSupplementalMetaData(HealthMonitoringMetaData.NAME) != null)
+      {
+         new HealthJavalinMetaDataProducer().produce(qInstance);
+         if(qInstance.getRuntimeServices().stream().noneMatch(reference -> HealthRuntimeService.class.getName().equals(reference.getName())))
+         {
+            qInstance.withRuntimeService(new QCodeReference(HealthRuntimeService.class));
+         }
+      }
 
       QJavalinMetaData javalinMetaData = getJavalinMetaDataToUse(qInstance);
       if(javalinMetaData != null)
@@ -194,6 +223,13 @@ public class QApplicationJavalinServer
 
       service = Javalin.create(config ->
       {
+         //////////////////////////////////////////////////////////////////////
+         // cluster node: graceful Jetty stop, and (on a node without the    //
+         // web role) 503 for everything but probes - JavalinClusterSupport  //
+         //////////////////////////////////////////////////////////////////////
+         JavalinClusterSupport.configure(config);
+
+         config.events.serverStopped(healthRuntimeService::stop);
          if((serveMaterial || serveNext) && getClass().getResource("/material-dashboard-overlay") != null)
          {
             config.staticFiles.add("/material-dashboard-overlay");
@@ -316,6 +352,8 @@ public class QApplicationJavalinServer
          }
 
          config.routes.before((Context context) -> context.header("Content-Type", "application/json"));
+         config.routes.before(UnitOfWorkJavalinHandlers::before);
+         config.routes.after(UnitOfWorkJavalinHandlers::after);
          config.routes.after(QJavalinImplementation::clearQContext);
 
          addNullResponseCharsetFixer(config);
@@ -352,7 +390,16 @@ public class QApplicationJavalinServer
          javalinConfigurationCustomizer.accept(service);
       }
 
-      service.start(port);
+      try
+      {
+         healthRuntimeService.start(qInstance);
+         service.start(port);
+      }
+      catch(Exception e)
+      {
+         healthRuntimeService.stop();
+         throw e;
+      }
 
       ///////////////////////////////////////////////////////////////////
       // durable jobs (when the instance enables them): this pod's     //
@@ -360,6 +407,33 @@ public class QApplicationJavalinServer
       // stop (and on SIGTERM, through the runtime's shutdown hook).   //
       ///////////////////////////////////////////////////////////////////
       DurableJobsRuntime.start(qInstance);
+
+      ////////////////////////////////////////////////////////////////////////
+      // receive cluster control events (cache invalidation, session ends,  //
+      // overlay changes) from other nodes before serving any change       //
+      ////////////////////////////////////////////////////////////////////////
+      ClusterBus.connect(qInstance);
+
+      ////////////////////////////////////////////////////////////////////////
+      // SIGTERM drains this node (not-ready, async steps finish, in-flight //
+      // requests finish) before the server stops                          //
+      ////////////////////////////////////////////////////////////////////////
+      if(drainShutdownHook == null)
+      {
+         ///////////////////////////////////////////////////////////////////////
+         // the hook holds the server weakly: a server that is dropped without //
+         // stop() (tests) must not stay reachable from the JVM's hooks        //
+         ///////////////////////////////////////////////////////////////////////
+         WeakReference<QApplicationJavalinServer> self = new WeakReference<>(this);
+         drainShutdownHook = JavalinClusterSupport.installShutdownHook(() ->
+         {
+            QApplicationJavalinServer server = self.get();
+            if(server != null)
+            {
+               server.stop();
+            }
+         });
+      }
    }
 
 
@@ -545,6 +619,29 @@ public class QApplicationJavalinServer
          return;
       }
 
+      synchronized(this)
+      {
+         if(stopped)
+         {
+            return;
+         }
+         stopped = true;
+      }
+
+      if(drainShutdownHook != null && Thread.currentThread() != drainShutdownHook)
+      {
+         try
+         {
+            Runtime.getRuntime().removeShutdownHook(drainShutdownHook);
+         }
+         catch(IllegalStateException e)
+         {
+            /////////////////////////////////////////////
+            // the JVM is already shutting down - fine //
+            /////////////////////////////////////////////
+         }
+      }
+
       if(this.qInstance != null)
       {
          DurableJobsRuntime.stop(this.qInstance, Duration.ofSeconds(25));
@@ -665,9 +762,10 @@ public class QApplicationJavalinServer
 
    /*******************************************************************************
     ** Whether routes under a UI API version without an endpoint spec fail startup
-    ** (true) or are only logged as warnings (false, the default).  When not set,
-    ** the system property qqq.uiApi.strictRoutes or the environment variable
-    ** QQQ_UI_API_STRICT_ROUTES decides.
+    ** (true, the default since UI API 1.3.0 / QRun-IO/qqq#1159) or are only
+    ** logged as warnings (false).  When not set, the system property
+    ** qqq.uiApi.strictRoutes or the environment variable QQQ_UI_API_STRICT_ROUTES
+    ** decides: only "false" turns strict mode off.
     *******************************************************************************/
    public boolean isStrictUiApiRoutes()
    {
@@ -676,7 +774,7 @@ public class QApplicationJavalinServer
          return (strictUiApiRoutes);
       }
       String value = System.getProperty("qqq.uiApi.strictRoutes", System.getenv("QQQ_UI_API_STRICT_ROUTES"));
-      return ("true".equalsIgnoreCase(value));
+      return (!"false".equalsIgnoreCase(value));
    }
 
 

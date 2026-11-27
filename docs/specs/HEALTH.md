@@ -141,8 +141,8 @@ new HealthCheckMetaData()
 ### 3.2 `HealthCheckInput` and `HealthCheckOutcome`
 
 - Input: `QInstance`, `Instant deadline`, `boolean onDemand` (Run check now), `Integer attempt`.
-  The check runs under the system's automated session (`health_runner` user) with the
-  `health_check` security keys only.
+  The check runs as a `QSystemUserSession` named `health_runner` (like scheduled processes), so
+  results persist under every authentication module; checks are trusted, code-registered logic.
 - Outcome: `HealthStatus status` (the existing enum, moved to core and re-exported from
   `qqq-middleware-health`), `String message` (one short line), `HealthDetails details`,
   `Long latencyMs` (set by the runner if the check leaves it null), and optional
@@ -275,8 +275,8 @@ regardless of age. Deletes are batched (1,000 rows) so a large table never holds
 
 All three are standard QQQ tables in the application's main backend (`HealthMonitoringMetaData
 .backendName`), snake_case columns, `health_` prefix, published as ESB table events and searchable
-in Quick Search (definitions only). Permissions: `health.view` (read all three),
-`health.admin` (edit definitions, run now). Records carry no security key beyond the permission.
+in Quick Search (definitions only). Permissions use core's standard table permission base name `health`: `health.read` (read all three),
+`health.write` (edit definitions, run now). Records carry no security key beyond the permission.
 
 ### 5.1 `health_check` (definitions; the main nav table)
 
@@ -339,8 +339,8 @@ without it they go to `LoggingAlertSink`.
 ### 7.1 UI API extension `health` (`/qqq/v1/health/...`)
 
 Registered by core as a `MiddlewareSpecExtension` named `health`, semver `1.0.0`, with `/health`
-added to `ESTABLISHED_PREFIXES` (core-owned, like `/esb`). All require `health.view`; run-now
-requires `health.admin`.
+added to `ESTABLISHED_PREFIXES` (core-owned, like `/esb`). All require `health.read`; run-now
+requires `health.write`.
 
 | Method, path | Returns |
 |---|---|
@@ -355,14 +355,19 @@ non-web clients (CLI, TUI, iOS) and for the "status card" links on other app hom
 
 ### 7.2 Kubernetes probes (not UI API)
 
-- `GET /health` (existing URL and JSON shape, kept): **liveness**. Runs only `LIVENESS` checks,
+- `GET /health` (existing URL and JSON shape, kept): **liveness**. Runs only `LIVENESS` checks
+  (not those flagged `includeInLivenessProbe`, which belong to `/live`),
   in-process, with a 1s total budget. 200 unless one is DOWN.
 - `GET /ready` (new): **readiness**. Runs `LIVENESS` checks plus `READINESS` checks flagged
   `includeInReadiness` (default: core database backends only), each answered from the runner's
   in-memory last result if it is younger than 2× its interval, else run inline with a 2s budget.
   503 when any included check is DOWN. Never runs a `DEPENDENCY` check, so a provider outage can
   never take pods out of service.
-- Both are unauthenticated, return only names and statuses (no details, no messages), and are
+- `GET /live`: **liveness for the orchestrator**. Runs only checks flagged `includeInLivenessProbe`
+  (core: `core.jvm.memory_pressure_sustained`), never draining, dependencies or the database, so
+  only a fault a restart can fix restarts the pod. Checks flagged `probeCache=false` (the JVM
+  memory checks) always run live on `/ready` and `/live`.
+- All are unauthenticated, return only names and statuses (no details, no messages), and are
   served outside `/qqq/v1`.
 
 ### 7.3 Prometheus (optional, off by default)
@@ -502,3 +507,30 @@ The `core.jobs.*` checks register only when `DurableJobsMetaData` is present, so
 7. Retention: rows past retention are deleted in batches; the last transition per check is kept.
 8. Validation: duplicate names, bad names, timeout ≥ interval fail the instance.
 9. UI API contract: the `health` extension appears in `openapi.yaml` with `Health…V1` schemas.
+
+## 13. As built (P1)
+
+- **Permissions** are core's standard table permissions with base name `health`
+  (`health.read`, `health.write`), not new `view`/`admin` suffixes.
+- **Indexes and NOT NULL.** Core has no portable index declaration, so host migrations create
+  the unique keys and the `(health_check_id, started_at)` index. `on_demand_request_id` is
+  `NOT NULL DEFAULT ''`: scheduled runs store `""`, on-demand runs a UUID.
+- **Claim path.** A pre-check plus the insert run under an in-JVM lock, which gives the memory
+  backend database-like uniqueness. Across pods, the database unique key decides.
+- **Bounded execution.** A tick skips claims when every worker is busy. An on-demand run with no
+  free worker returns UNKNOWN "busy" instead of queueing.
+- **Runner pods alive** on the home counts distinct `runner_pod` values in results from the last
+  two minutes. There is no separate pod heartbeat table.
+- **Scheduler check.** `QScheduleManager` gains `isStarted()`, so the check does not look into
+  Quartz internals.
+- **`/health` and legacy indicators.** Legacy `HealthIndicator`s keep `durationMs` and their
+  details (now redacted) on `/health`, because deploy checks read `buildInfo.details.commitShaShort`
+  there. Registry checks and everything on `/ready` are status-only. Behavior changes for existing
+  apps: the `database` indicator moves from `/health` to `/ready`, and a throwing or timed-out
+  indicator is DOWN (503) instead of UNKNOWN (200). Apps whose readiness probe uses `/health`
+  should switch it to `/ready` when they upgrade (kof22: part of the adoption PR).
+- **Registry names are lowercase** (`diskSpace` registers as `core.diskspace`); `/health` keeps
+  the legacy display keys.
+- **`/qqq/v1/health`** is wired by `QApplicationJavalinServer` when `HealthMonitoringMetaData` is
+  present. The runner starts as the `healthRuntime` runtime service, and is guarded against a
+  second start in the same JVM.

@@ -31,6 +31,7 @@ import com.kingsrook.qqq.middleware.javalin.specs.v1.utils.TagsV1;
 import com.kingsrook.qqq.openapi.model.Method;
 import io.javalin.http.Context;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
 import org.eclipse.jetty.http.BadMessageException;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -39,6 +40,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 
@@ -53,15 +56,22 @@ class AbstractEndpointSpecTest
    @Test
    void testMultipartParserBadRequestUsesExistingBoundaryException()
    {
-      Context context = mock(Context.class);
-      when(context.contentType()).thenReturn("multipart/form-data; boundary=owned");
-      RuntimeException failure = new RuntimeException(new ServletException(new BadMessageException(400, "bad multipart")));
-      when(context.formParam("values")).thenThrow(failure);
-      AbstractEndpointSpec<?, ?, ?> spec = new ProcessInitSpecV1();
-      QRuntimeException exception = assertThrows(QRuntimeException.class, () -> spec.getRequestParam(context, "values"));
-      QBadRequestException badRequest = ExceptionUtils.findClassInRootChain(exception, QBadRequestException.class);
-      assertNotNull(badRequest);
-      assertSame(failure, badRequest.getCause());
+      for(String protocol : List.of("HTTP/1.1", "HTTP/2"))
+      {
+         Context context = mock(Context.class);
+         HttpServletRequest request = mock(HttpServletRequest.class);
+         when(context.req()).thenReturn(request);
+         when(request.getProtocol()).thenReturn(protocol);
+         when(context.contentType()).thenReturn("multipart/form-data; boundary=owned");
+         RuntimeException failure = new RuntimeException(new ServletException(new BadMessageException(400, "bad multipart")));
+         when(context.formParam("values")).thenThrow(failure);
+         AbstractEndpointSpec<?, ?, ?> spec = new ProcessInitSpecV1();
+         QRuntimeException exception = assertThrows(QRuntimeException.class, () -> spec.getRequestParam(context, "values"));
+         QBadRequestException badRequest = ExceptionUtils.findClassInRootChain(exception, QBadRequestException.class);
+         assertNotNull(badRequest);
+         assertSame(failure, badRequest.getCause());
+         verify(context, times("HTTP/1.1".equals(protocol) ? 1 : 0)).header("Connection", "close");
+      }
    }
 
 
@@ -114,6 +124,76 @@ class AbstractEndpointSpecTest
       assertEquals(spec.defineBasicOperation().getLongDescription(), operation.getMethod().getDescription());
       assertEquals("authenticationWithoutTag", operation.getMethod().getOperationId());
       assertNotNull(operation.getMethod().getResponses().get(200));
+   }
+
+
+
+   /*******************************************************************************
+    ** The operationId a credential scope matches is the published one: the
+    ** spec's own, else the derived one (even when the spec's Method has none).
+    *******************************************************************************/
+   @Test
+   void testOpenApiOperationIdFallsBackToDerived()
+   {
+      AuthenticationMetaDataSpecV1 spec = new AuthenticationMetaDataSpecV1()
+      {
+         @Override
+         protected void customizeMethod(Method method)
+         {
+            method.setOperationId(null);
+         }
+      };
+      assertEquals("getAuthenticationMetaData", spec.getOpenApiOperationId());
+
+      AuthenticationMetaDataSpecV1 derived = new AuthenticationMetaDataSpecV1()
+      {
+         @Override
+         public BasicOperation defineBasicOperation()
+         {
+            return super.defineBasicOperation().withPath("/qbit/sample/things/{id}");
+         }
+
+
+
+         @Override
+         protected void customizeMethod(Method method)
+         {
+            method.setOperationId(null);
+         }
+      };
+      assertEquals("getQbitSampleThingsById", derived.getOpenApiOperationId());
+   }
+
+
+
+   /*******************************************************************************
+    ** A response without a schema (e.g. 204) has no content - no $ref to null -
+    ** and a document with it still generates.
+    *******************************************************************************/
+   @Test
+   void testResponseWithoutSchemaHasNoContent() throws Exception
+   {
+      AuthenticationMetaDataSpecV1 spec = new AuthenticationMetaDataSpecV1()
+      {
+         @Override
+         public java.util.List<BasicResponse> defineAdditionalBasicResponses()
+         {
+            return (java.util.List.of(new BasicResponse(io.javalin.http.HttpStatus.NO_CONTENT, "Done (no body)", null)));
+         }
+      };
+
+      assertNull(spec.defineResponses().get(204).getContent());
+
+      com.kingsrook.qqq.middleware.javalin.specs.v1.MiddlewareVersionV1 version = new com.kingsrook.qqq.middleware.javalin.specs.v1.MiddlewareVersionV1()
+      {
+         @Override
+         public java.util.List<AbstractEndpointSpec<?, ?, ?>> getEndpointSpecs()
+         {
+            return (java.util.List.of(spec));
+         }
+      };
+      String yaml = com.kingsrook.qqq.middleware.javalin.tools.UiApiContract.toYaml(version.generateOpenAPIModel("qqq"));
+      org.assertj.core.api.Assertions.assertThat(yaml).doesNotContain("#/components/schemas/null").contains("Done (no body)");
    }
 
 

@@ -22,7 +22,6 @@
 package com.kingsrook.qqq.backend.core.jobs.runtime;
 
 
-import java.net.InetAddress;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashSet;
@@ -45,6 +44,7 @@ import com.kingsrook.qqq.backend.core.actions.audits.DMLAuditAction;
 import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
 import com.kingsrook.qqq.backend.core.actions.tables.UpdateAction;
 import com.kingsrook.qqq.backend.core.alerts.QAlerts;
+import com.kingsrook.qqq.backend.core.cluster.QNodeRoles;
 import com.kingsrook.qqq.backend.core.context.CapturedContext;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QAuthenticationException;
@@ -53,6 +53,7 @@ import com.kingsrook.qqq.backend.core.exceptions.QPermissionDeniedException;
 import com.kingsrook.qqq.backend.core.jobs.DurableJobsMetaData;
 import com.kingsrook.qqq.backend.core.jobs.JobSessions;
 import com.kingsrook.qqq.backend.core.jobs.SystemScope;
+import com.kingsrook.qqq.backend.core.jobs.effects.EffectDispatcher;
 import com.kingsrook.qqq.backend.core.jobs.model.ChunkOutcome;
 import com.kingsrook.qqq.backend.core.jobs.model.ChunkStatus;
 import com.kingsrook.qqq.backend.core.jobs.model.JobEventType;
@@ -104,11 +105,15 @@ public class DurableJobsRuntime
    private final DurableJobsMetaData settings;
    private final DurableJobStore     store;
    private final String              podId;
+   private final InlineJobTracker inlineJobTracker;
 
    private final AtomicBoolean draining = new AtomicBoolean(false);
    private final AtomicInteger busy     = new AtomicInteger(0);
 
    private ExecutorService          workers;
+   private ExecutorService          effectWorkers;
+
+   private static volatile EffectDispatcher.FaultHook effectFaultHook = EffectDispatcher.FaultHook.NONE;
    private Thread                   shutdownHook;
    private ScheduledExecutorService scheduler;
 
@@ -123,6 +128,7 @@ public class DurableJobsRuntime
       this.settings = settings;
       this.store = new DurableJobStore(settings);
       this.podId = StringUtils.hasContent(settings.getPodId()) ? settings.getPodId() : defaultPodId();
+      this.inlineJobTracker = new InlineJobTracker(store, podId);
    }
 
 
@@ -206,17 +212,36 @@ public class DurableJobsRuntime
     *******************************************************************************/
    private void startThreads()
    {
-      int threads = settings.getWorkerThreads() == null ? 0 : settings.getWorkerThreads();
+      int threads = effectiveWorkerThreads();
       scheduler = Executors.newScheduledThreadPool(2, runnable -> daemon(runnable, "qqq-jobs-sched-" + podId));
       workers = Executors.newFixedThreadPool(Math.max(1, threads), runnable -> daemon(runnable, "qqq-jobs-worker-" + podId));
 
       withSystemContext(this::registerWorkerRow);
+      scheduler.scheduleWithFixedDelay(() -> withSystemContext(inlineJobTracker::tick), 1, 1, TimeUnit.SECONDS);
       scheduler.scheduleWithFixedDelay(() -> withSystemContext(this::reaperPass), jitterMillis(1000), settings.getReaperIntervalSeconds() * 1000L, TimeUnit.MILLISECONDS);
       scheduler.scheduleWithFixedDelay(() -> withSystemContext(this::workerRowHeartbeat), 15, 15, TimeUnit.SECONDS);
 
       for(int i = 0; i < threads; i++)
       {
          workers.submit(this::workerLoop);
+      }
+
+      ////////////////////////////////////////////////////////////////////////
+      // outbox dispatchers on their own threads: a slow target never holds //
+      // up chunk workers or lease heartbeats                              //
+      ////////////////////////////////////////////////////////////////////////
+      int effectThreads = settings.getEffectDispatcherThreads() == null ? 0 : settings.getEffectDispatcherThreads();
+      if(!QNodeRoles.has(QNodeRoles.Role.WORKER))
+      {
+         //////////////////////////////////////////////////////////////////
+         // effects are queued in the database: worker nodes deliver them //
+         //////////////////////////////////////////////////////////////////
+         effectThreads = 0;
+      }
+      effectWorkers = Executors.newFixedThreadPool(Math.max(1, effectThreads), runnable -> daemon(runnable, "qqq-jobs-effects-" + podId));
+      for(int i = 0; i < effectThreads; i++)
+      {
+         effectWorkers.submit(this::effectLoop);
       }
       LOG.info("Durable jobs runtime started", logPair("podId", podId), logPair("workerThreads", threads));
    }
@@ -228,7 +253,7 @@ public class DurableJobsRuntime
     *******************************************************************************/
    private void workerLoop()
    {
-      QContext.init(instance, new QSystemUserSession());
+      QContext.init(instance, new QSystemUserSession(instance));
       while(!draining.get() && !Thread.currentThread().isInterrupted())
       {
          try
@@ -266,6 +291,47 @@ public class DurableJobsRuntime
 
 
    /*******************************************************************************
+    ** One outbox dispatcher thread: deliver due effects; sleep when idle.
+    *******************************************************************************/
+   private void effectLoop()
+   {
+      QContext.init(instance, new QSystemUserSession(instance));
+      EffectDispatcher dispatcher = new EffectDispatcher(settings, store, podId, effectFaultHook);
+      while(!draining.get() && !Thread.currentThread().isInterrupted())
+      {
+         try
+         {
+            if(dispatcher.dispatchOnce() == 0)
+            {
+               Thread.sleep(settings.getPollIntervalMillis() + jitterMillis(settings.getPollIntervalMillis() / 2));
+            }
+         }
+         catch(InterruptedException e)
+         {
+            Thread.currentThread().interrupt();
+         }
+         catch(Exception e)
+         {
+            LOG.warn("Durable jobs effect dispatcher error", e, logPair("podId", podId));
+            sleepQuietly(settings.getPollIntervalMillis());
+         }
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Test seam: a hook called around each effect delivery (fault injection).
+    ** Set before start; production never sets it.
+    *******************************************************************************/
+   public static void setEffectFaultHook(EffectDispatcher.FaultHook hook)
+   {
+      effectFaultHook = hook == null ? EffectDispatcher.FaultHook.NONE : hook;
+   }
+
+
+
+   /*******************************************************************************
     ** Run one leased chunk as the job's user, then record its outcome.
     *******************************************************************************/
    void runLease(JobLease lease) throws QException
@@ -295,10 +361,24 @@ public class DurableJobsRuntime
          session.setValue(DMLAuditAction.AUDIT_CONTEXT_FIELD_NAME, "job:" + lease.jobId() + "/chunk:" + lease.seq());
 
          ChunkOutcome[] outcome = new ChunkOutcome[1];
-         QContext.withTemporaryContext(new CapturedContext(instance, session), () -> outcome[0] = JobPlans.forJob(job).runChunk(context));
+         QContext.withTemporaryContext(new CapturedContext(instance, session), () ->
+         {
+            if(job.getValueString("enlistmentKey") == null)
+            {
+               outcome[0] = JobPlans.forJob(job).runChunk(context);
+            }
+            else
+            {
+               try(EnlistedExecution execution = EnlistedExecution.open(context, store))
+               {
+                  outcome[0] = JobPlans.forJob(job).runChunk(context);
+               }
+            }
+         });
 
          if(!context.isCompletedByPlan())
          {
+            context.getProgress().flush();
             store.completeChunk(lease, outcome[0], null);
          }
          if(outcome[0].outputsJson() != null)
@@ -308,6 +388,7 @@ public class DurableJobsRuntime
       }
       catch(Exception e)
       {
+         context.getProgress().flush();
          handleChunkException(lease, context, e);
       }
       finally
@@ -404,6 +485,7 @@ public class DurableJobsRuntime
    {
       try
       {
+         inlineJobTracker.reap();
          Set<Integer> jobIds = new HashSet<>();
          for(QRecord chunk : store.reapExpired(podId))
          {
@@ -457,8 +539,13 @@ public class DurableJobsRuntime
       draining.set(true);
       withSystemContext(() -> updateWorkerRow(true));
       workers.shutdown();
+      effectWorkers.shutdown();
       try
       {
+         if(!effectWorkers.awaitTermination(Math.min(drainTimeout.toMillis(), 5000), TimeUnit.MILLISECONDS))
+         {
+            effectWorkers.shutdownNow();
+         }
          if(!workers.awaitTermination(drainTimeout.toMillis(), TimeUnit.MILLISECONDS))
          {
             LOG.warn("Durable jobs runtime did not drain in time; leases will be reclaimed", logPair("podId", podId), logPair("busy", busy.get()));
@@ -486,14 +573,14 @@ public class DurableJobsRuntime
       {
          SystemScope.call(() -> new InsertAction().execute(new InsertInput(TABLE_WORKER).withRecord(new QRecord()
             .withValue("podId", podId).withValue("startedAt", now).withValue("heartbeatAt", now)
-            .withValue("threads", settings.getWorkerThreads()).withValue("draining", false)
+            .withValue("threads", effectiveWorkerThreads()).withValue("draining", false)
             .withValue("version", Objects.requireNonNullElse(DurableJobsRuntime.class.getPackage().getImplementationVersion(), "dev")))));
       }
       else
       {
          SystemScope.call(() -> new UpdateAction().execute(new UpdateInput(TABLE_WORKER).withRecord(new QRecord()
             .withValue("id", existing.getValue("id")).withValue("startedAt", now).withValue("heartbeatAt", now)
-            .withValue("threads", settings.getWorkerThreads()).withValue("draining", false))));
+            .withValue("threads", effectiveWorkerThreads()).withValue("draining", false))));
       }
    }
 
@@ -556,7 +643,7 @@ public class DurableJobsRuntime
    {
       try
       {
-         QContext.withTemporaryContext(new CapturedContext(instance, new QSystemUserSession()), body::run);
+         QContext.withTemporaryContext(new CapturedContext(instance, new QSystemUserSession(instance)), body::run);
       }
       catch(Exception e)
       {
@@ -606,20 +693,28 @@ public class DurableJobsRuntime
 
 
    /*******************************************************************************
-    **
+    ** Worker threads on this node: QQQ_JOBS_WORKER_THREADS (or 0 on a node
+    ** without the worker role - QNodeRoles), else the instance's setting.
+    *******************************************************************************/
+   private int effectiveWorkerThreads()
+   {
+      Integer nodeThreads = QNodeRoles.get().workerThreads();
+      if(nodeThreads != null)
+      {
+         return (nodeThreads);
+      }
+      return (settings.getWorkerThreads() == null ? 0 : settings.getWorkerThreads());
+   }
+
+
+
+   /*******************************************************************************
+    ** This pod's id when the settings name none: the node id (QNodeRoles), plus
+    ** a random suffix so a restarted pod with the same name is a new worker.
     *******************************************************************************/
    private static String defaultPodId()
    {
-      String host;
-      try
-      {
-         host = InetAddress.getLocalHost().getHostName();
-      }
-      catch(Exception e)
-      {
-         host = "pod";
-      }
-      return (host + "-" + UUID.randomUUID().toString().substring(0, 8));
+      return (QNodeRoles.nodeId() + "-" + UUID.randomUUID().toString().substring(0, 8));
    }
 
 
@@ -642,4 +737,13 @@ public class DurableJobsRuntime
       return (this.store);
    }
 
+
+
+   /*******************************************************************************
+    ** Tracker for this pod.
+    *******************************************************************************/
+   public InlineJobTracker getInlineJobTracker()
+   {
+      return (inlineJobTracker);
+   }
 }

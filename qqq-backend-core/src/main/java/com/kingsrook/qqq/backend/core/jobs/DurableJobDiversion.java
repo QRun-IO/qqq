@@ -42,6 +42,7 @@ import com.kingsrook.qqq.backend.core.model.actions.processes.QUploadedFile;
 import com.kingsrook.qqq.backend.core.model.actions.processes.RunBackendStepInput;
 import com.kingsrook.qqq.backend.core.model.actions.processes.RunBackendStepOutput;
 import com.kingsrook.qqq.backend.core.model.actions.processes.Status;
+import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
 import com.kingsrook.qqq.backend.core.model.actions.tables.storage.StorageInput;
 import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
@@ -103,7 +104,7 @@ public final class DurableJobDiversion
       {
          return (Optional.empty());
       }
-      if(Boolean.TRUE.equals(input.getValueBoolean(VALUE_RUN_INLINE)) || !DurableJobs.isEligible(process))
+      if(Boolean.TRUE.equals(input.getValueBoolean(VALUE_RUN_INLINE)) || !DurableJobs.isEligible(process) || JobSessions.isTokenSession(QContext.getQSession()))
       {
          return (Optional.empty());
       }
@@ -125,7 +126,8 @@ public final class DurableJobDiversion
       LaunchRequest request = new LaunchRequest(process.getName())
          .withValues(carriedValues(input.getValues()))
          .withExpectedRows(count == null ? null : count.longValue())
-         .withLabel(process.getLabel());
+         .withLabel(process.getLabel())
+         .withInputSource(QInputSource.SYSTEM);
 
       ////////////////////////////////////////////////////////////////////
       // where the rows come from: an uploaded file, or a records filter //
@@ -184,7 +186,9 @@ public final class DurableJobDiversion
 
    /*******************************************************************************
     ** Values the job carries: everything the steps collected, minus uploaded
-    ** bytes, the source (carried separately) and earlier summaries.
+    ** bytes, the source (carried separately) and earlier summaries. They are the
+    ** values of the run (what a person sent of them was held where the run
+    ** began), which is why the launch is not said to be a person's.
     *******************************************************************************/
    private static Map<String, Serializable> carriedValues(Map<String, Serializable> values)
    {

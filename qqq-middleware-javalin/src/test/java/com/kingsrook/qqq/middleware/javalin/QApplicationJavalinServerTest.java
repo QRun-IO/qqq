@@ -23,10 +23,12 @@ package com.kingsrook.qqq.middleware.javalin;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Collection;
 import java.util.List;
 import java.util.function.Consumer;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.instances.AbstractQQQApplication;
+import com.kingsrook.qqq.backend.core.model.audits.AuditsMetaDataProvider;
 import com.kingsrook.qqq.backend.core.model.metadata.QAuthenticationType;
 import com.kingsrook.qqq.backend.core.model.metadata.QBackendMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
@@ -35,6 +37,8 @@ import com.kingsrook.qqq.backend.core.model.metadata.authentication.QAuthenticat
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
+import com.kingsrook.qqq.backend.core.modules.backend.QBackendModuleDispatcher;
+import com.kingsrook.qqq.backend.core.modules.backend.QBackendModuleInterface;
 import com.kingsrook.qqq.backend.core.modules.backend.implementations.memory.MemoryBackendModule;
 import com.kingsrook.qqq.middleware.javalin.TestUtils;
 import com.kingsrook.qqq.middleware.javalin.routeproviders.IsolatedSpaRouteProvider;
@@ -2416,6 +2420,13 @@ class QApplicationJavalinServerTest
       assertEquals(200, rootDeepLink.getStatus());
       assertThat(rootDeepLink.getBody()).containsIgnoringCase("<base href=\"/\"");
 
+      //////////////////////////////////////////////////////////////////
+      // an unknown UI API path is a JSON 404, never the SPA's page   //
+      //////////////////////////////////////////////////////////////////
+      HttpResponse<String> unknownApi = Unirest.get("http://localhost:" + PORT + "/qqq/v1/no/such/operation").asString();
+      assertEquals(404, unknownApi.getStatus());
+      assertThat(unknownApi.getBody()).contains("\"code\":\"NOT_FOUND\"");
+
       /////////////////////////////////////
       // Root SPA's /api exclusion works //
       /////////////////////////////////////
@@ -2448,6 +2459,83 @@ class QApplicationJavalinServerTest
       HttpResponse<String> portalNormalDeepLink = Unirest.get("http://localhost:" + PORT + "/portal/dashboard/settings").asString();
       assertEquals(200, portalNormalDeepLink.getStatus());
       assertThat(portalNormalDeepLink.getBody()).containsIgnoringCase("<base href=\"/portal/\"");
+   }
+
+
+
+   /*******************************************************************************
+    ** An application whose database lacks a standard date column of a core table
+    ** does not start: nothing listens, and the refusal names what is missing.  With
+    ** the columns, the same application starts.
+    *******************************************************************************/
+   @Test
+   void testRefusesToStartOnADatabaseWithoutTheStandardDateColumns() throws Exception
+   {
+      QBackendModuleDispatcher.registerBackendModule(new UnmigratedDatabaseModule());
+      AbstractQQQApplication application = new AbstractQQQApplication()
+      {
+         /***************************************************************************
+          *
+          ***************************************************************************/
+         @Override
+         public QInstance defineQInstance() throws QException
+         {
+            QInstance instance = createMinimalApplication().defineQInstance();
+            instance.addBackend(new QBackendMetaData().withBackendType(UnmigratedDatabaseModule.class).withName("database"));
+            new AuditsMetaDataProvider().defineAll(instance, "database", null);
+            return (instance);
+         }
+      };
+
+      boolean sessionCookieHttpOnly = QJavalinImplementation.getSessionCookieHttpOnly();
+      UnmigratedDatabaseModule.migrated = false;
+      javalinServer = new QApplicationJavalinServer(application).withPort(PORT).withServeFrontendMaterialDashboard(false);
+      QException refusal = assertThrows(QException.class, () -> javalinServer.start());
+      assertThat(refusal.getMessage()).contains("cannot start", "audit.createDate", "audit.modifyDate", "auditDetail.createDate", "auditDetail.modifyDate", "docs/migration/standard-dates");
+      assertThrows(Exception.class, () -> Unirest.get("http://localhost:" + PORT + "/").asString(), "nothing listens after a refusal");
+
+      UnmigratedDatabaseModule.migrated = true;
+      javalinServer = new QApplicationJavalinServer(application).withPort(PORT).withServeFrontendMaterialDashboard(false);
+      try
+      {
+         javalinServer.start();
+      }
+      finally
+      {
+         QJavalinImplementation.setSessionCookieHttpOnly(sessionCookieHttpOnly);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** A backend whose tables have columns to ask about.
+    *******************************************************************************/
+   public static class UnmigratedDatabaseModule implements QBackendModuleInterface
+   {
+      static boolean migrated = false;
+
+
+
+      /***************************************************************************
+       **
+       ***************************************************************************/
+      @Override
+      public String getBackendType()
+      {
+         return ("unmigratedDatabase");
+      }
+
+
+
+      /***************************************************************************
+       **
+       ***************************************************************************/
+      @Override
+      public List<String> findMissingColumns(QBackendMetaData backend, QTableMetaData table, Collection<String> fieldNames)
+      {
+         return (migrated ? List.of() : fieldNames.stream().map(fieldName -> table.getName() + "." + fieldName).toList());
+      }
    }
 
 

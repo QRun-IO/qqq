@@ -25,8 +25,10 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import com.kingsrook.qqq.backend.core.actions.customizers.QCodeLoader;
@@ -37,6 +39,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
 import com.kingsrook.qqq.backend.core.model.session.QSystemUserSession;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import com.kingsrook.qqq.middleware.javalin.QJavalinRouteProviderInterface;
+import com.kingsrook.qqq.middleware.javalin.QJavalinUtils;
 import com.kingsrook.qqq.middleware.javalin.routeproviders.authentication.RouteAuthenticatorInterface;
 import io.javalin.config.JavalinConfig;
 import io.javalin.http.Context;
@@ -194,7 +197,14 @@ public class IsolatedSpaRouteProvider implements QJavalinRouteProviderInterface
             throw new RuntimeException(message);
          }
 
-         staticFileConfig.directory = resource.getFile();
+         try
+         {
+            staticFileConfig.directory = Path.of(resource.toURI()).toString();
+         }
+         catch(URISyntaxException e)
+         {
+            throw new RuntimeException("Invalid file system resource: " + staticFilesPath, e);
+         }
          staticFileConfig.hostedPath = spaPath;
          staticFileConfig.location = Location.EXTERNAL;
          LOG.info("Configuring SPA static files from filesystem",
@@ -355,6 +365,17 @@ public class IsolatedSpaRouteProvider implements QJavalinRouteProviderInterface
    private void handleNotFound(Context ctx, boolean checkExclusions)
    {
       String requestPath = ctx.path();
+
+      ///////////////////////////////////////////////////////////////////////////////
+      // an unknown UI API path is an API error (JSON, BasicErrorResponseV1), never //
+      // the SPA's HTML page - API clients must be able to parse every answer       //
+      ///////////////////////////////////////////////////////////////////////////////
+      if(requestPath.startsWith("/qqq/v1/") || requestPath.equals("/qqq/v1"))
+      {
+         QJavalinUtils.respondWithError(ctx, org.eclipse.jetty.http.HttpStatus.Code.NOT_FOUND, "No UI API operation " + ctx.method() + " " + requestPath);
+         ctx.contentType("application/json");
+         return;
+      }
 
       ////////////////////////////////////////////////////////////
       // For root SPAs, skip if path is excluded (e.g., /admin) //
@@ -592,7 +613,7 @@ public class IsolatedSpaRouteProvider implements QJavalinRouteProviderInterface
                   fileName = spaIndexFile.substring(spaIndexFile.lastIndexOf('/') + 1);
                }
 
-               File indexFile = new File(resource.getFile(), fileName);
+               File indexFile = Path.of(resource.toURI()).resolve(fileName).toFile();
                LOG.debug("Loading SPA index from filesystem",
                   logPair("indexFile", indexFile.getAbsolutePath()),
                   logPair("exists", indexFile.exists()));
@@ -608,7 +629,7 @@ public class IsolatedSpaRouteProvider implements QJavalinRouteProviderInterface
             }
          }
       }
-      catch(IOException e)
+      catch(IOException | URISyntaxException e)
       {
          LOG.error("Error loading SPA index", e, logPair("spaIndexFile", spaIndexFile));
       }

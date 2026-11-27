@@ -33,6 +33,8 @@ import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.model.session.QUser;
 import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModuleCustomizerInterface;
 import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModuleInterface;
+import com.kingsrook.qqq.backend.core.serviceidentity.LocalServiceIdentityProvider;
+import com.kingsrook.qqq.backend.core.serviceidentity.QServiceIdentityProviderInterface;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
 
 
@@ -64,11 +66,17 @@ public class MockAuthenticationModule implements QAuthenticationModuleInterface
       }
 
       ////////////////////////////////////////////////////////////////////////////////
-      // resume the session the caller names - by the sessionId cookie, or by the   //
+      // resume the session the caller names - by the sessionId cookie, by the      //
       // sessionUUID cookie (which manageSession sets, and which the in-process UI  //
-      // API invoker forwards) - so a session keeps its uuid and user across calls. //
+      // API invoker forwards), or by a bearer access token (the same uuid sent as  //
+      // Authorization: Bearer) - so a session keeps its uuid and user across       //
+      // calls, and process state owned by the session can be resumed by it.       //
       ////////////////////////////////////////////////////////////////////////////////
       String sessionUuid = StringUtils.hasContent(context.get("sessionId")) ? context.get("sessionId") : context.get("sessionUUID");
+      if(!StringUtils.hasContent(sessionUuid))
+      {
+         sessionUuid = context.get("accessToken");
+      }
 
       QUser qUser = new QUser();
       long  userNumber = StringUtils.hasContent(sessionUuid) ? Math.floorMod(sessionUuid.hashCode(), USER_ID_MODULO) : (System.currentTimeMillis() % USER_ID_MODULO);
@@ -116,6 +124,18 @@ public class MockAuthenticationModule implements QAuthenticationModuleInterface
    public boolean usesSessionIdCookie()
    {
       return true;
+   }
+
+
+
+   /*******************************************************************************
+    ** Local service principals: exactly their declared local permissions and
+    ** keys (docs/SERVICE-IDENTITY.md section 4.4).
+    *******************************************************************************/
+   @Override
+   public QServiceIdentityProviderInterface getServiceIdentityProvider()
+   {
+      return (new LocalServiceIdentityProvider());
    }
 
 

@@ -27,9 +27,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import com.kingsrook.qqq.backend.core.actions.QBackendTransaction;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.jobs.effects.EffectStore;
 import com.kingsrook.qqq.backend.core.jobs.model.ChunkOutcome;
 import com.kingsrook.qqq.backend.core.jobs.model.JobLease;
 import com.kingsrook.qqq.backend.core.jobs.model.JobStatus;
+import com.kingsrook.qqq.backend.core.jobs.progress.JobProgress;
 import com.kingsrook.qqq.backend.core.jobs.store.DurableJobStore;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 
@@ -49,6 +51,8 @@ public class ChunkContext
    private final DurableJobStore store;
    private final BooleanSupplier draining;
    private final AtomicBoolean   leaseLost = new AtomicBoolean(false);
+
+   private JobProgress progress;
 
    private boolean completedByPlan = false;
 
@@ -141,9 +145,44 @@ public class ChunkContext
     *******************************************************************************/
    public void completeInTransaction(ChunkOutcome outcome, List<QRecord> rowErrors, QBackendTransaction transaction) throws QException
    {
+      completeInTransaction(outcome, rowErrors, List.of(), transaction);
+   }
+
+
+
+   /*******************************************************************************
+    ** Mark the chunk DONE in the plan's transaction, with its row errors and its
+    ** outbox effects: the chunk's writes, its effects and its DONE mark commit
+    ** together (spec section 2.13).
+    *******************************************************************************/
+   public void completeInTransaction(ChunkOutcome outcome, List<QRecord> rowErrors, List<QRecord> effects, QBackendTransaction transaction) throws QException
+   {
+      getProgress().flush();
       store.recordRowErrors(rowErrors, transaction);
+      new EffectStore(store.getSettings()).insertEffects(effects, transaction);
       store.completeChunk(lease, outcome, transaction);
       completedByPlan = true;
+   }
+
+
+
+   /*******************************************************************************
+    ** Write outbox effects outside a transaction (keys already written are
+    ** skipped, so a rerun never doubles them).
+    *******************************************************************************/
+   public void recordEffects(List<QRecord> effects) throws QException
+   {
+      new EffectStore(store.getSettings()).insertEffects(effects, null);
+   }
+
+
+
+   /*******************************************************************************
+    ** This chunk's identity for effect keys.
+    *******************************************************************************/
+   public JobChunkScope.ChunkIdentity identity()
+   {
+      return (new JobChunkScope.ChunkIdentity(job.getValueInteger("id"), chunk.getValueInteger("id"), chunk.getValueInteger("seq"), job.getValueString("processName")));
    }
 
 
@@ -216,4 +255,17 @@ public class ChunkContext
       return (this.store);
    }
 
+
+
+   /*******************************************************************************
+    ** One progress reporter per lease attempt.
+    *******************************************************************************/
+   public synchronized JobProgress getProgress()
+   {
+      if(progress == null)
+      {
+         progress = new JobProgress(this);
+      }
+      return (progress);
+   }
 }

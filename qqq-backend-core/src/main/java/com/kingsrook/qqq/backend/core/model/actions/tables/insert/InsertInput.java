@@ -45,7 +45,21 @@ public class InsertInput extends AbstractTableActionInput
 
    private boolean skipUniqueKeyCheck = false;
 
+   /*******************************************************************************
+    ** For inserts whose row-level errors are an expected outcome (for example a
+    ** losing writer in a race on a unique key), so InsertAction need not log them.
+    ** The errors are still returned on the records.
+    *******************************************************************************/
+   private boolean quietRecordErrors = false;
+
    private boolean dryRun = false;
+
+   /*******************************************************************************
+    ** For trusted system writes of derived values (counters, denormalized totals)
+    ** that are not business events. Required integrity listeners still run.
+    ** Record locks, field security, validation and permissions are unchanged.
+    *******************************************************************************/
+   private boolean omitRecordChangeEvents = false;
 
    private boolean omitDmlAudit = false;
    private String  auditContext = null;
@@ -207,12 +221,74 @@ public class InsertInput extends AbstractTableActionInput
 
 
    /*******************************************************************************
+    ** Getter for quietRecordErrors
+    *******************************************************************************/
+   public boolean getQuietRecordErrors()
+   {
+      return (quietRecordErrors);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for quietRecordErrors
+    *******************************************************************************/
+   public void setQuietRecordErrors(boolean quietRecordErrors)
+   {
+      this.quietRecordErrors = quietRecordErrors;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for quietRecordErrors
+    *******************************************************************************/
+   public InsertInput withQuietRecordErrors(boolean quietRecordErrors)
+   {
+      this.quietRecordErrors = quietRecordErrors;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
     ** Fluent setter for skipUniqueKeyCheck
     **
     *******************************************************************************/
    public InsertInput withSkipUniqueKeyCheck(boolean skipUniqueKeyCheck)
    {
       this.skipUniqueKeyCheck = skipUniqueKeyCheck;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for omitRecordChangeEvents
+    *******************************************************************************/
+   public boolean getOmitRecordChangeEvents()
+   {
+      return (this.omitRecordChangeEvents);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for omitRecordChangeEvents
+    *******************************************************************************/
+   public void setOmitRecordChangeEvents(boolean omitRecordChangeEvents)
+   {
+      this.omitRecordChangeEvents = omitRecordChangeEvents;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for omitRecordChangeEvents
+    *******************************************************************************/
+   public InsertInput withOmitRecordChangeEvents(boolean omitRecordChangeEvents)
+   {
+      this.omitRecordChangeEvents = omitRecordChangeEvents;
       return (this);
    }
 

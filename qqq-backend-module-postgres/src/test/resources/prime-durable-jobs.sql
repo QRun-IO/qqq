@@ -24,6 +24,7 @@ DROP TABLE IF EXISTS jobs_row_error CASCADE;
 DROP TABLE IF EXISTS jobs_event CASCADE;
 DROP TABLE IF EXISTS jobs_chunk CASCADE;
 DROP TABLE IF EXISTS jobs_worker CASCADE;
+DROP TABLE IF EXISTS jobs_log CASCADE;
 DROP TABLE IF EXISTS jobs_job CASCADE;
 DROP TABLE IF EXISTS kill_test_step_log CASCADE;
 DROP TABLE IF EXISTS kill_test_target CASCADE;
@@ -31,9 +32,22 @@ DROP TABLE IF EXISTS jobs_storage CASCADE;
 
 CREATE TABLE jobs_job
 (
+   current_phase VARCHAR(250),
+   percent_done INTEGER,
+   progress_message VARCHAR(1000),
+   bytes_done BIGINT,
+   bytes_total BIGINT,
+   eta_seconds BIGINT,
+   progress_json TEXT,
+   log_seq BIGINT,
+   log_dropped INTEGER,
+   lease_owner VARCHAR(250),
    id                        SERIAL PRIMARY KEY,
    label                     VARCHAR(250),
    process_name              VARCHAR(250) NOT NULL,
+   enlistment_key            VARCHAR(64) UNIQUE,
+   intent_fingerprint        VARCHAR(64),
+   process_revision          VARCHAR(128),
    table_name                VARCHAR(250),
    mode                      VARCHAR(20),
    status                    VARCHAR(30) NOT NULL,
@@ -115,7 +129,8 @@ CREATE TABLE jobs_row_error
    message      TEXT,
    retry_job_id INTEGER,
    resolved     BOOLEAN DEFAULT FALSE,
-   create_date  TIMESTAMPTZ
+   create_date  TIMESTAMPTZ,
+   modify_date  TIMESTAMPTZ
 );
 CREATE INDEX jobs_row_error_job_idx ON jobs_row_error (job_id);
 
@@ -129,7 +144,8 @@ CREATE TABLE jobs_event
    client_channel VARCHAR(250),
    pod            VARCHAR(250),
    detail         TEXT,
-   create_date    TIMESTAMPTZ
+   create_date    TIMESTAMPTZ,
+   modify_date    TIMESTAMPTZ
 );
 CREATE INDEX jobs_event_job_idx ON jobs_event (job_id);
 
@@ -141,7 +157,9 @@ CREATE TABLE jobs_worker
    heartbeat_at TIMESTAMPTZ,
    threads      INTEGER,
    draining     BOOLEAN,
-   version      VARCHAR(100)
+   version      VARCHAR(100),
+   create_date  TIMESTAMPTZ,
+   modify_date  TIMESTAMPTZ
 );
 
 CREATE TABLE kill_test_step_log
@@ -186,7 +204,8 @@ CREATE TABLE jobs_upload
    storage_reference  VARCHAR(1000),
    expires_at         TIMESTAMPTZ,
    job_id             INTEGER,
-   create_date        TIMESTAMPTZ
+   create_date        TIMESTAMPTZ,
+   modify_date        TIMESTAMPTZ
 );
 
 CREATE TABLE audit_table
@@ -214,7 +233,9 @@ CREATE TABLE audit
    record_id      INTEGER,
    message        VARCHAR(250),
    timestamp      TIMESTAMPTZ,
-   client_channel VARCHAR(100)
+   client_channel VARCHAR(100),
+   create_date    TIMESTAMPTZ,
+   modify_date    TIMESTAMPTZ
 );
 
 CREATE TABLE audit_detail
@@ -224,7 +245,9 @@ CREATE TABLE audit_detail
    message    VARCHAR(250),
    field_name VARCHAR(100),
    old_value  VARCHAR(250),
-   new_value  VARCHAR(250)
+   new_value  VARCHAR(250),
+   create_date TIMESTAMPTZ,
+   modify_date TIMESTAMPTZ
 );
 
 CREATE TABLE kill_test_signal
@@ -244,3 +267,100 @@ CREATE TABLE kill_test_load
    name   VARCHAR(250) NOT NULL,
    amount INTEGER
 );
+
+-- The side-effect outbox (spec section 2.13).
+DROP TABLE IF EXISTS jobs_effect CASCADE;
+CREATE TABLE jobs_effect
+(
+   id                 SERIAL PRIMARY KEY,
+   job_id             INTEGER NOT NULL REFERENCES jobs_job (id) ON DELETE CASCADE,
+   effect_name        VARCHAR(100) NOT NULL,
+   status             VARCHAR(30) NOT NULL,
+   needs_review       BOOLEAN NOT NULL DEFAULT FALSE,
+   row_key            VARCHAR(250),
+   target_name        VARCHAR(100),
+   effect_type        VARCHAR(30) NOT NULL,
+   chunk_id           INTEGER,
+   chunk_seq          INTEGER,
+   idempotency_key    VARCHAR(500) NOT NULL UNIQUE,
+   payload_json       TEXT,
+   payload_ref        VARCHAR(1000),
+   attempt            INTEGER DEFAULT 0,
+   max_attempts       INTEGER,
+   reconcile_attempts INTEGER DEFAULT 0,
+   next_attempt_at    TIMESTAMPTZ,
+   lease_owner        VARCHAR(250),
+   lease_token        VARCHAR(100),
+   lease_expires_at   TIMESTAMPTZ,
+   lease_version      INTEGER DEFAULT 0,
+   provider_ref       VARCHAR(500),
+   last_error         TEXT,
+   sent_at            TIMESTAMPTZ,
+   create_date        TIMESTAMPTZ,
+   modify_date        TIMESTAMPTZ
+);
+CREATE INDEX jobs_effect_due_idx ON jobs_effect (status, next_attempt_at);
+CREATE INDEX jobs_effect_job_idx ON jobs_effect (job_id);
+
+-- Stubs for the side-effect fault-injection tests: the rows to process, an
+-- email server log (every send; it does not dedupe), an S3 PUT log plus its
+-- object map, and the "other database" an upsert target writes to.
+DROP TABLE IF EXISTS effects_test_customer CASCADE;
+CREATE TABLE effects_test_customer
+(
+   id     SERIAL PRIMARY KEY,
+   code   VARCHAR(50) NOT NULL UNIQUE,
+   email  VARCHAR(250) NOT NULL,
+   visits INTEGER DEFAULT 0
+);
+
+DROP TABLE IF EXISTS stub_email_sent CASCADE;
+CREATE TABLE stub_email_sent
+(
+   id          SERIAL PRIMARY KEY,
+   message_id  VARCHAR(250) NOT NULL,
+   recipient   VARCHAR(250),
+   pod_id      VARCHAR(100),
+   create_date TIMESTAMPTZ DEFAULT now()
+);
+
+DROP TABLE IF EXISTS stub_s3_put CASCADE;
+CREATE TABLE stub_s3_put
+(
+   id          SERIAL PRIMARY KEY,
+   object_key  VARCHAR(500) NOT NULL,
+   pod_id      VARCHAR(100),
+   create_date TIMESTAMPTZ DEFAULT now()
+);
+
+DROP TABLE IF EXISTS stub_s3_object CASCADE;
+CREATE TABLE stub_s3_object
+(
+   object_key VARCHAR(500) PRIMARY KEY,
+   content    TEXT
+);
+
+DROP TABLE IF EXISTS other_db_customer_flag CASCADE;
+CREATE TABLE other_db_customer_flag
+(
+   id          SERIAL PRIMARY KEY,
+   code        VARCHAR(50) NOT NULL,
+   flag        VARCHAR(50),
+   modify_date TIMESTAMPTZ DEFAULT now()
+);
+
+
+CREATE TABLE jobs_log
+(
+   id BIGSERIAL PRIMARY KEY,
+   job_id INTEGER NOT NULL REFERENCES jobs_job(id) ON DELETE CASCADE,
+   chunk_id INTEGER REFERENCES jobs_chunk(id) ON DELETE SET NULL,
+   attempt INTEGER,
+   level VARCHAR(10) NOT NULL,
+   logged_at TIMESTAMP WITH TIME ZONE NOT NULL,
+   phase VARCHAR(250),
+   message VARCHAR(1000),
+   create_date TIMESTAMP WITH TIME ZONE,
+   modify_date TIMESTAMP WITH TIME ZONE
+);
+CREATE INDEX jobs_log_cursor_idx ON jobs_log(job_id, id);

@@ -27,11 +27,13 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import com.kingsrook.qqq.backend.core.actions.QBackendTransaction;
 import com.kingsrook.qqq.backend.core.actions.tables.ConditionalUpdateAction;
@@ -40,14 +42,21 @@ import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
 import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.jobs.DurableJobsMetaData;
+import com.kingsrook.qqq.backend.core.jobs.JobAdmission;
 import com.kingsrook.qqq.backend.core.jobs.SystemScope;
+import com.kingsrook.qqq.backend.core.jobs.TransactionalJobAdmission;
 import com.kingsrook.qqq.backend.core.jobs.model.ChunkOutcome;
 import com.kingsrook.qqq.backend.core.jobs.model.ChunkStatus;
 import com.kingsrook.qqq.backend.core.jobs.model.JobEventType;
 import com.kingsrook.qqq.backend.core.jobs.model.JobIdempotency;
 import com.kingsrook.qqq.backend.core.jobs.model.JobLease;
 import com.kingsrook.qqq.backend.core.jobs.model.JobStatus;
+import com.kingsrook.qqq.backend.core.jobs.progress.JobLogWriter;
+import com.kingsrook.qqq.backend.core.jobs.progress.JobProgressLifecycle;
+import com.kingsrook.qqq.backend.core.jobs.progress.JobProgressMath;
+import com.kingsrook.qqq.backend.core.jobs.progress.JobProgressSnapshot;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
+import com.kingsrook.qqq.backend.core.model.actions.tables.get.GetInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertOutput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator;
@@ -87,6 +96,7 @@ public class DurableJobStore
    private static final QLogger LOG = QLogger.getLogger(DurableJobStore.class);
 
    private final DurableJobsMetaData settings;
+   private final QBackendTransaction boundTransaction;
 
 
 
@@ -95,7 +105,45 @@ public class DurableJobStore
     *******************************************************************************/
    public DurableJobStore(DurableJobsMetaData settings)
    {
+      this(settings, null);
+   }
+
+
+
+   /*******************************************************************************
+    ** Bind native bookkeeping to an already admitted source/control transaction.
+    ** This store never commits, closes, or replaces that transaction.
+    *******************************************************************************/
+   public DurableJobStore(DurableJobsMetaData settings, QBackendTransaction transaction)
+   {
       this.settings = settings;
+      this.boundTransaction = transaction;
+   }
+
+
+
+   /*******************************************************************************
+    ** Return the explicit owner transaction, or null for the ordinary store.
+    *******************************************************************************/
+   public QBackendTransaction getTransaction()
+   {
+      return (boundTransaction);
+   }
+
+
+
+   /*******************************************************************************
+    ** Require a single connection when a caller also supplies an explicit handle.
+    *******************************************************************************/
+   private QBackendTransaction transaction(QBackendTransaction supplied) throws QException
+   {
+      if(boundTransaction != null && supplied != null && boundTransaction != supplied)
+      {
+         boundTransaction.markRollbackOnly();
+         supplied.markRollbackOnly();
+         throw (new QException("Jobs bookkeeping cannot replace its bound transaction"));
+      }
+      return (boundTransaction == null ? supplied : boundTransaction);
    }
 
 
@@ -105,6 +153,10 @@ public class DurableJobStore
     *******************************************************************************/
    public Instant now() throws QException
    {
+      if(boundTransaction instanceof TransactionalJobAdmission admission)
+      {
+         return (admission.jobDatabaseNow());
+      }
       return (new ConditionalUpdateAction().databaseNow(TABLE_CHUNK));
    }
 
@@ -114,6 +166,20 @@ public class DurableJobStore
     ** Insert a job row; return its id.
     *******************************************************************************/
    public Integer insertJob(QRecord job, QBackendTransaction transaction) throws QException
+   {
+      if(settings.isTransactionalAdmissionEnabled())
+      {
+         return (JobAdmission.insert(settings, job, transaction(transaction), admitted -> insertJobNative(job, admitted)));
+      }
+      return (insertJobNative(job, transaction(transaction)));
+   }
+
+
+
+   /*******************************************************************************
+    ** The native insert, after any required shared admission reservation.
+    *******************************************************************************/
+   private Integer insertJobNative(QRecord job, QBackendTransaction transaction) throws QException
    {
       return (SystemScope.call(() ->
       {
@@ -142,7 +208,12 @@ public class DurableJobStore
       {
          for(int i = 0; i < chunks.size(); i += 500)
          {
-            new InsertAction().execute(new InsertInput(TABLE_CHUNK).withRecords(new ArrayList<>(chunks.subList(i, Math.min(chunks.size(), i + 500)))).withTransaction(transaction));
+            InsertOutput output = new InsertAction().execute(new InsertInput(TABLE_CHUNK).withRecords(new ArrayList<>(chunks.subList(i, Math.min(chunks.size(), i + 500)))).withTransaction(transaction(transaction)));
+            if(output.getRecords().size() != Math.min(500, chunks.size() - i)
+               || output.getRecords().stream().anyMatch(record -> record.getErrors() != null && !record.getErrors().isEmpty()))
+            {
+               throw (new QException("Could not store every planned job chunk"));
+            }
          }
          return (null);
       });
@@ -155,7 +226,7 @@ public class DurableJobStore
     *******************************************************************************/
    public QRecord getJob(Integer jobId) throws QException
    {
-      return (SystemScope.call(() -> GetAction.execute(TABLE_JOB, jobId)));
+      return (SystemScope.call(() -> new GetAction().execute(new GetInput(TABLE_JOB).withPrimaryKey(jobId).withTransaction(boundTransaction)).getRecord()));
    }
 
 
@@ -165,7 +236,7 @@ public class DurableJobStore
     *******************************************************************************/
    public QRecord getChunk(Integer chunkId) throws QException
    {
-      return (SystemScope.call(() -> GetAction.execute(TABLE_CHUNK, chunkId)));
+      return (SystemScope.call(() -> new GetAction().execute(new GetInput(TABLE_CHUNK).withPrimaryKey(chunkId).withTransaction(boundTransaction)).getRecord()));
    }
 
 
@@ -175,7 +246,7 @@ public class DurableJobStore
     *******************************************************************************/
    public List<QRecord> query(String tableName, QQueryFilter filter) throws QException
    {
-      return (SystemScope.call(() -> new QueryAction().execute(new QueryInput(tableName).withFilter(filter)).getRecords()));
+      return (SystemScope.call(() -> new QueryAction().execute(new QueryInput(tableName).withFilter(filter).withTransaction(boundTransaction)).getRecords()));
    }
 
 
@@ -212,6 +283,96 @@ public class DurableJobStore
 
 
    /*******************************************************************************
+    ** Claim a job for a control action that is about to reset its chunks: succeeds
+    ** (and bumps the job's version, leaving the status as it is) only when the job
+    ** is still in one of the from-statuses and still at the version the controller
+    ** read. A loser changes nothing.
+    *******************************************************************************/
+   public boolean fenceJob(Integer jobId, Collection<JobStatus> from, Integer observedVersion) throws QException
+   {
+      Map<String, Serializable> values = new LinkedHashMap<>();
+      values.put("leaseVersion", (observedVersion == null ? 0 : observedVersion) + 1);
+      values.put("modifyDate", now());
+      return (cas(TABLE_JOB, values, new QQueryFilter()
+         .withCriteria(new QFilterCriteria("id", QCriteriaOperator.EQUALS, jobId))
+         .withCriteria(new QFilterCriteria("status", QCriteriaOperator.IN, from.stream().map(Enum::name).toList()))
+         .withCriteria(observedVersion == null ? new QFilterCriteria("leaseVersion", QCriteriaOperator.IS_BLANK) : new QFilterCriteria("leaseVersion", QCriteriaOperator.EQUALS, observedVersion)), null) == 1);
+   }
+
+
+
+   /*******************************************************************************
+    ** Compare-and-set a job's status and record its timeline event in one
+    ** transaction, so a reader that sees the new status also sees the event
+    ** (status first and event after left a window where a finished job had no
+    ** COMPLETED event yet). Returns false, writing nothing, when the job was not
+    ** in one of the from-statuses.
+    *******************************************************************************/
+   public boolean setJobStatusWithEvent(Integer jobId, Collection<JobStatus> from, JobStatus to, Map<String, Serializable> extraValues, JobEventType eventType, String detail) throws QException
+   {
+      if(boundTransaction == null && settings.isTransactionalAdmissionEnabled())
+      {
+         return (JobAdmission.transaction(settings, null, admitted ->
+            new DurableJobStore(settings, admitted).setJobStatusWithEvent(jobId, from, to, extraValues, eventType, detail)));
+      }
+      if(boundTransaction != null)
+      {
+         boolean changed = setJobStatus(jobId, from, to, extraValues);
+         if(changed && eventType != null)
+         {
+            recordRequiredEvent(jobId, null, eventType, null, null, null, detail);
+         }
+         return (changed);
+      }
+      Map<String, Serializable> values = new LinkedHashMap<>();
+      if(extraValues != null)
+      {
+         values.putAll(extraValues);
+      }
+      values.put("status", to.name());
+      values.put("modifyDate", now());
+
+      return (SystemScope.call(() ->
+      {
+         QBackendTransaction transaction = QBackendTransaction.openFor(new InsertInput(TABLE_JOB));
+         try
+         {
+            boolean changed = cas(TABLE_JOB, values, new QQueryFilter()
+               .withCriteria(new QFilterCriteria("id", QCriteriaOperator.EQUALS, jobId))
+               .withCriteria(new QFilterCriteria("status", QCriteriaOperator.IN, from.stream().map(Enum::name).toList())), transaction) == 1;
+            if(changed && eventType != null)
+            {
+               new InsertAction().execute(new InsertInput(TABLE_EVENT).withTransaction(transaction).withRecord(new QRecord()
+                  .withValue("jobId", jobId)
+                  .withValue("type", eventType.name())
+                  .withValue("detail", StringUtils.safeTruncate(detail, 4000))
+                  .withValue("createDate", Instant.now())));
+            }
+            transaction.commit();
+            return (changed);
+         }
+         catch(Exception e)
+         {
+            try
+            {
+               transaction.rollback();
+            }
+            catch(Exception rollbackException)
+            {
+               e.addSuppressed(rollbackException);
+            }
+            throw (e instanceof QException qe ? qe : new QException("Could not change the status of job " + jobId, e));
+         }
+         finally
+         {
+            transaction.close();
+         }
+      }));
+   }
+
+
+
+   /*******************************************************************************
     ** Set values on a job without a status condition (counters, reasons).
     *******************************************************************************/
    public void updateJob(Integer jobId, Map<String, Serializable> values) throws QException
@@ -222,9 +383,66 @@ public class DurableJobStore
 
 
    /*******************************************************************************
+    ** Required same-transaction intent fields must update exactly one job row.
+    *******************************************************************************/
+   public void updateRequiredJob(Integer jobId, Map<String, Serializable> values) throws QException
+   {
+      if(boundTransaction == null)
+      {
+         throw (new QException("Required Jobs fields need the source transaction"));
+      }
+      if(cas(TABLE_JOB, values, new QQueryFilter(new QFilterCriteria("id", QCriteriaOperator.EQUALS, jobId)), boundTransaction) != 1)
+      {
+         boundTransaction.markRollbackOnly();
+         throw (new QException("Required Jobs fields were not stored"));
+      }
+   }
+
+
+
+   /*******************************************************************************
     ** Try to claim one specific claimable chunk. Returns the lease if this pod won.
     *******************************************************************************/
    public Optional<JobLease> claimChunk(QRecord chunk, String podId, int leaseTtlSeconds) throws QException
+   {
+      return (claimChunk(chunk, podId, leaseTtlSeconds, null));
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether chunk claims use SELECT ... FOR UPDATE SKIP LOCKED (setting on, and
+    ** the jobs backend supports it).
+    *******************************************************************************/
+   public boolean usesSkipLockedClaims()
+   {
+      return (Boolean.TRUE.equals(settings.getUseSkipLockedClaims()) && SkipLockedClaims.isSupported(TABLE_CHUNK));
+   }
+
+
+
+   /*******************************************************************************
+    ** Claim the job's next claimable chunk (lowest seq) that no other claimer has
+    ** locked: FOR UPDATE SKIP LOCKED plus the fenced conditional update, in one
+    ** transaction.
+    *******************************************************************************/
+   public Optional<JobLease> claimNextChunkSkipLocked(Integer jobId, String podId, int leaseTtlSeconds) throws QException
+   {
+      QQueryFilter claimable = new QQueryFilter()
+         .withCriteria(new QFilterCriteria("jobId", QCriteriaOperator.EQUALS, jobId))
+         .withCriteria(new QFilterCriteria("status", QCriteriaOperator.IN, List.of(ChunkStatus.PENDING.name(), ChunkStatus.RETRY.name())))
+         .withOrderBy(new QFilterOrderBy("seq"))
+         .withLimit(1);
+      return (SkipLockedClaims.claim(TABLE_CHUNK, claimable, (locked, transaction) ->
+         locked.isEmpty() ? Optional.empty() : claimChunk(locked.get(0), podId, leaseTtlSeconds, transaction)));
+   }
+
+
+
+   /*******************************************************************************
+    ** Claim one specific chunk, optionally in a (claiming) transaction.
+    *******************************************************************************/
+   public Optional<JobLease> claimChunk(QRecord chunk, String podId, int leaseTtlSeconds, QBackendTransaction transaction) throws QException
    {
       Instant now       = now();
       Instant expiresAt = now.plusSeconds(leaseTtlSeconds);
@@ -247,11 +465,19 @@ public class DurableJobStore
       int count = cas(TABLE_CHUNK, values, new QQueryFilter()
          .withCriteria(new QFilterCriteria("id", QCriteriaOperator.EQUALS, chunk.getValueInteger("id")))
          .withCriteria(new QFilterCriteria("leaseVersion", QCriteriaOperator.EQUALS, version))
-         .withCriteria(new QFilterCriteria("status", QCriteriaOperator.IN, List.of(ChunkStatus.PENDING.name(), ChunkStatus.RETRY.name()))), null);
+         .withCriteria(new QFilterCriteria("status", QCriteriaOperator.IN, List.of(ChunkStatus.PENDING.name(), ChunkStatus.RETRY.name()))), transaction);
 
       if(count != 1)
       {
          return (Optional.empty());
+      }
+      if(attempt > 1)
+      {
+         QRecord job = getJob(chunk.getValueInteger("jobId"));
+         var snapshot = new JobProgressSnapshot().withUnitLabel("rows");
+         new JobProgressMath().update(snapshot, job, attempt, now);
+         cas(TABLE_JOB, JobLogWriter.progressValues(snapshot),
+            new QQueryFilter(new QFilterCriteria("id", QCriteriaOperator.EQUALS, chunk.getValueInteger("jobId"))), transaction);
       }
       return (Optional.of(new JobLease(chunk.getValueInteger("id"), chunk.getValueInteger("jobId"), chunk.getValueInteger("seq"), attempt, podId, token, expiresAt)));
    }
@@ -263,8 +489,18 @@ public class DurableJobStore
     *******************************************************************************/
    public boolean heartbeat(JobLease lease, int leaseTtlSeconds) throws QException
    {
+      return (heartbeat(lease, leaseTtlSeconds, null));
+   }
+
+
+
+   /*******************************************************************************
+    ** Renew under the progress transaction, holding the fence until its commit.
+    *******************************************************************************/
+   public boolean heartbeat(JobLease lease, int leaseTtlSeconds, QBackendTransaction transaction) throws QException
+   {
       Instant now = now();
-      return (cas(TABLE_CHUNK, Map.of("leaseExpiresAt", now.plusSeconds(leaseTtlSeconds), "heartbeatAt", now), fence(lease), null) == 1);
+      return (cas(TABLE_CHUNK, Map.of("leaseExpiresAt", now.plusSeconds(leaseTtlSeconds), "heartbeatAt", now, "modifyDate", now), fence(lease), transaction) == 1);
    }
 
 
@@ -369,16 +605,18 @@ public class DurableJobStore
          .withLimit(200));
       List<QRecord> reclaimed = new ArrayList<>();
 
-      Map<Integer, QRecord> jobs = new HashMap<>();
+      Map<Integer, QRecord> jobs       = new HashMap<>();
+      Set<Integer>          unreadable = new HashSet<>();
       for(QRecord chunk : expired)
       {
          Integer jobId = chunk.getValueInteger("jobId");
-         QRecord job   = jobs.computeIfAbsent(jobId, id -> getJobQuietly(id));
+         QRecord job   = jobs.computeIfAbsent(jobId, id -> getJobForReclaim(id, unreadable));
 
          int     attempt     = ValueUtils.getValueAsInteger(Objects.requireNonNullElse(chunk.getValue("attempt"), 0));
          int     maxAttempts = ValueUtils.getValueAsInteger(Objects.requireNonNullElse(chunk.getValue("maxAttempts"), 1));
          int     version     = ValueUtils.getValueAsInteger(Objects.requireNonNullElse(chunk.getValue("leaseVersion"), 0));
-         boolean idempotent  = job == null || !JobIdempotency.NONE.name().equals(job.getValueString("idempotency"));
+         // a job that could not be read is not assumed idempotent: review beats a possible second run
+         boolean idempotent  = !unreadable.contains(jobId) && (job == null || !JobIdempotency.NONE.name().equals(job.getValueString("idempotency")));
 
          ChunkStatus next = !idempotent ? ChunkStatus.NEEDS_REVIEW : (attempt >= maxAttempts ? ChunkStatus.FAILED : ChunkStatus.RETRY);
 
@@ -396,12 +634,14 @@ public class DurableJobStore
          int count = cas(TABLE_CHUNK, values, new QQueryFilter()
             .withCriteria(new QFilterCriteria("id", QCriteriaOperator.EQUALS, chunk.getValueInteger("id")))
             .withCriteria(new QFilterCriteria("leaseVersion", QCriteriaOperator.EQUALS, version))
+            .withCriteria(new QFilterCriteria("leaseExpiresAt", QCriteriaOperator.LESS_THAN, now))
             .withCriteria(new QFilterCriteria("status", QCriteriaOperator.EQUALS, ChunkStatus.RUNNING.name())), null);
 
          if(count == 1)
          {
             chunk.setValue("status", next.name());
             reclaimed.add(chunk);
+            JobProgressLifecycle.reclaimed(this, chunk);
             recordEvent(jobId, chunk.getValueInteger("id"), JobEventType.RECLAIMED, null, null, reaperPodId,
                "Chunk " + chunk.getValueInteger("seq") + " (attempt " + attempt + ") reclaimed from " + chunk.getValueString("leaseOwner") + "; now " + next.name());
             LOG.info("Reclaimed expired job chunk", logPair("jobId", jobId), logPair("chunkId", chunk.getValueInteger("id")), logPair("from", chunk.getValueString("leaseOwner")), logPair("to", next));
@@ -457,6 +697,19 @@ public class DurableJobStore
     *******************************************************************************/
    public void recordEvent(Integer jobId, Integer chunkId, JobEventType type, String actorUserId, String clientChannel, String pod, String detail)
    {
+      if(boundTransaction != null)
+      {
+         try
+         {
+            recordRequiredEvent(jobId, chunkId, type, actorUserId, clientChannel, pod, detail);
+            return;
+         }
+         catch(QException error)
+         {
+            boundTransaction.markRollbackOnly();
+            throw (new IllegalStateException("Required Jobs event could not be stored", error));
+         }
+      }
       try
       {
          SystemScope.call(() -> new InsertAction().execute(new InsertInput(TABLE_EVENT).withRecord(new QRecord()
@@ -472,6 +725,28 @@ public class DurableJobStore
       catch(Exception e)
       {
          LOG.warn("Could not record a job event", e, logPair("jobId", jobId), logPair("type", type));
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Persist required history on the bound transaction; reject per-record errors.
+    *******************************************************************************/
+   public void recordRequiredEvent(Integer jobId, Integer chunkId, JobEventType type, String actorUserId, String clientChannel, String pod, String detail) throws QException
+   {
+      if(boundTransaction == null)
+      {
+         throw (new QException("Required Jobs history needs an explicit transaction"));
+      }
+      InsertOutput output = SystemScope.call(() -> new InsertAction().execute(new InsertInput(TABLE_EVENT).withTransaction(boundTransaction).withRecord(new QRecord()
+         .withValue("jobId", jobId).withValue("chunkId", chunkId).withValue("type", type.name())
+         .withValue("actorUserId", actorUserId).withValue("clientChannel", clientChannel).withValue("pod", pod)
+         .withValue("detail", StringUtils.safeTruncate(detail, 4000)).withValue("createDate", now()))));
+      if(output.getRecords().size() != 1 || (output.getRecords().get(0).getErrors() != null && !output.getRecords().get(0).getErrors().isEmpty()))
+      {
+         boundTransaction.markRollbackOnly();
+         throw (new QException("Required Jobs history was refused"));
       }
    }
 
@@ -514,6 +789,13 @@ public class DurableJobStore
       values.put("lastProgressAt", now());
       updateJob(jobId, values);
 
+      QRecord refreshed = getJob(jobId);
+      var snapshot = JobProgressLifecycle.snapshot(refreshed);
+      if((snapshot.getPhases() == null || snapshot.getPhases().isEmpty()) && snapshot.getTotal() == null && snapshot.getBytesTotal() == null)
+      {
+         new JobProgressMath().update(snapshot, refreshed, 0, now());
+         updateJob(jobId, JobLogWriter.progressValues(snapshot));
+      }
       return (chunks);
    }
 
@@ -537,18 +819,57 @@ public class DurableJobStore
     *******************************************************************************/
    private int cas(String tableName, Map<String, Serializable> values, QQueryFilter filter, QBackendTransaction transaction) throws QException
    {
-      return (SystemScope.call(() -> new ConditionalUpdateAction().execute(new ConditionalUpdateInput(tableName)
-         .withValues(new LinkedHashMap<>(values))
-         .withFilter(filter)
-         .withTransaction(transaction))));
+      QBackendTransaction effective = transaction(transaction);
+      if(settings.isTransactionalAdmissionEnabled() && TABLE_JOB.equals(tableName)
+         && values.keySet().stream().anyMatch(Set.of("status", "userId", "clientChannel", "processName")::contains))
+      {
+         return (JobAdmission.transaction(settings, effective, admitted ->
+         {
+            List<QRecord> matches = new DurableJobStore(settings, admitted).query(TABLE_JOB, filter.clone().withLimit(2));
+            if(matches.size() > 1)
+            {
+               throw (new QException("A capacity transition must address at most one job"));
+            }
+            if(matches.isEmpty())
+            {
+               return (0);
+            }
+            QRecord before = matches.get(0);
+            QRecord after = new QRecord();
+            before.getValues().forEach(after::setValue);
+            values.forEach(after::setValue);
+            JobAdmission.requireCapacity(settings, admitted, before, after);
+            return (casNative(tableName, values, filter, admitted));
+         }));
+      }
+      return (casNative(tableName, values, filter, effective));
    }
 
 
 
    /*******************************************************************************
-    **
+    ** Execute the already-admitted native compare-and-set on its exact connection.
     *******************************************************************************/
-   private QRecord getJobQuietly(Integer jobId)
+   private int casNative(String tableName, Map<String, Serializable> values, QQueryFilter filter, QBackendTransaction transaction) throws QException
+   {
+      ////////////////////////////////////////////////////////////////////////////////
+      // a conditional update is not an UpdateAction, so nothing sets the row's     //
+      // modifyDate for it: every one carries it, in the statement it already runs //
+      // (a caller that read the database clock for the write passes that value)   //
+      ////////////////////////////////////////////////////////////////////////////////
+      Map<String, Serializable> valuesToSet = new LinkedHashMap<>(values);
+      valuesToSet.putIfAbsent("modifyDate", Instant.now());
+      return (SystemScope.call(() -> new ConditionalUpdateAction().execute(new ConditionalUpdateInput(tableName)
+         .withValues(valuesToSet).withFilter(filter).withTransaction(transaction))));
+   }
+
+
+
+   /*******************************************************************************
+    ** Read a job for the reclaim decision; a failed read is recorded so the caller does
+    ** not treat the job as idempotent.
+    *******************************************************************************/
+   private QRecord getJobForReclaim(Integer jobId, Set<Integer> unreadable)
    {
       try
       {
@@ -556,6 +877,7 @@ public class DurableJobStore
       }
       catch(Exception e)
       {
+         unreadable.add(jobId);
          return (null);
       }
    }

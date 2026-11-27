@@ -40,7 +40,9 @@ import com.kingsrook.qqq.backend.core.alerts.NotificationSeverity;
 import com.kingsrook.qqq.backend.core.alerts.NotificationSignal;
 import com.kingsrook.qqq.backend.core.alerts.QAlerts;
 import com.kingsrook.qqq.backend.core.context.QContext;
+import com.kingsrook.qqq.backend.core.jobs.DurableJobsTables;
 import com.kingsrook.qqq.backend.core.jobs.model.JobStatus;
+import com.kingsrook.qqq.backend.core.jobs.progress.JobProgressLifecycle;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.realtime.RealtimeBus;
@@ -63,6 +65,7 @@ public final class JobSignals
 
    public static final String ALERT_JOB_FAILED  = "jobs.job-failed";
    public static final String ALERT_JOB_STALLED = "jobs.job-stalled";
+   public static final String ALERT_EFFECT_UNRESOLVED = "jobs.effect-unresolved";
    public static final String HEARTBEAT_REAPER  = "jobs.reaper";
 
    public static final String EVENT_STATUS   = "job.status";
@@ -124,7 +127,13 @@ public final class JobSignals
       data.put("rowsTotal", rowsTotal);
       data.put("rowsFailed", intValue(job, "rowsFailed"));
       data.put("rowsPerSecond", Math.round(rowsPerSec * 10) / 10.0);
-      data.put("etaSeconds", etaSeconds);
+      data.put("etaSeconds", job.getValue("etaSeconds") == null ? etaSeconds : job.getValue("etaSeconds"));
+      data.put("currentPhase", job.getValueString("currentPhase"));
+      data.put("percent", JobProgressLifecycle.snapshot(job).getPercent());
+      data.put("message", job.getValueString("progressMessage"));
+      data.put("bytesDone", job.getValueLong("bytesDone"));
+      data.put("bytesTotal", job.getValueLong("bytesTotal"));
+      data.put("logSeq", job.getValueLong("logSeq"));
       publish(jobId, job.getValueString("userId"), EVENT_PROGRESS, data);
    }
 
@@ -221,6 +230,36 @@ public final class JobSignals
          .withSummary(why)
          .withRecordRef(AlertRecordRef.of(TABLE_JOB, jobId))
          .withLink(AlertLink.toRecord(TABLE_JOB, jobId, "Open the job")));
+   }
+
+
+
+   /*******************************************************************************
+    ** Raise the alert for an outbox effect whose delivery could not be
+    ** determined and that is queued for review (deduped per effect).
+    *******************************************************************************/
+   public static void effectUnresolved(QRecord effect)
+   {
+      Integer jobId    = effect.getValueInteger("jobId");
+      Integer effectId = effect.getValueInteger("id");
+      QAlerts.raise(new AlertSignal()
+         .withAlertTypeName(ALERT_EFFECT_UNRESOLVED)
+         .withDedupKey(String.valueOf(effectId))
+         .withSeverity(AlertSeverity.WARNING)
+         .withTitle("Effect " + effect.getValueString("effectName") + " of job " + jobId + " needs review")
+         .withSummary("It may or may not have been delivered to " + effect.getValueString("targetName") + ", and the target's lookup could not tell. Mark it sent, resend it, or skip it.")
+         .withRecordRef(AlertRecordRef.of(DurableJobsTables.TABLE_EFFECT, effectId))
+         .withLink(AlertLink.toRecord(TABLE_JOB, jobId, "Open the job")));
+   }
+
+
+
+   /*******************************************************************************
+    ** Resolve an effect's review alert.
+    *******************************************************************************/
+   public static void effectResolved(Integer effectId, String how)
+   {
+      QAlerts.resolve(ALERT_EFFECT_UNRESOLVED, String.valueOf(effectId), how);
    }
 
 

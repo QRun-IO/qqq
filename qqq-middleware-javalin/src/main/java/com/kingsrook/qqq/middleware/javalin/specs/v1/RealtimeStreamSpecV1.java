@@ -21,9 +21,11 @@
 package com.kingsrook.qqq.middleware.javalin.specs.v1;
 
 
+import java.io.Serializable;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
@@ -36,6 +38,7 @@ import com.kingsrook.qqq.middleware.javalin.specs.BasicResponse;
 import com.kingsrook.qqq.middleware.javalin.specs.v1.responses.components.RealtimeChannelRevokedEventV1;
 import com.kingsrook.qqq.middleware.javalin.specs.v1.responses.components.RealtimeEventV1;
 import com.kingsrook.qqq.middleware.javalin.specs.v1.responses.components.RealtimeHelloEventV1;
+import com.kingsrook.qqq.middleware.javalin.specs.v1.responses.components.RealtimeJobProgressEventV1;
 import com.kingsrook.qqq.middleware.javalin.specs.v1.responses.components.RealtimeMetaDataChangedEventV1;
 import com.kingsrook.qqq.middleware.javalin.specs.v1.responses.components.RealtimeRecordChangedEventV1;
 import com.kingsrook.qqq.middleware.javalin.specs.v1.responses.components.RealtimeRecordDeletedEventV1;
@@ -73,7 +76,7 @@ public class RealtimeStreamSpecV1 extends AbstractEndpointSpec<RealtimeExecutor.
          .withShortSummary("Open the realtime event stream")
          .withLongDescription("SSE invalidation hints. Each event has id <connectionId>:<sequence>, an event name and JSON data. "
             + "hello identifies the connection; comment pings maintain it. Last-Event-ID replays retained events on the same pod and session, otherwise resync asks clients to refetch. "
-            + "Core event payloads use the Realtime*EventV1 components. Qbits publish through RealtimeBus with their own event names, such as presence.changed and comment.added, described by RealtimeEventV1. "
+            + "Core event payloads use the Realtime*EventV1 components. job.progress uses RealtimeJobProgressEventV1; an advancing logSeq tells clients to poll the job log. Qbits publish through RealtimeBus with their own event names, such as presence.changed and comment.added, described by RealtimeEventV1. "
             + "Subscriptions require a separate POST; session-ended closes the stream and channel-revoked removes a subscription."));
    }
 
@@ -109,6 +112,7 @@ public class RealtimeStreamSpecV1 extends AbstractEndpointSpec<RealtimeExecutor.
    public Map<String, Schema> defineComponentSchemas()
    {
       Map<String, Schema> schemas = new LinkedHashMap<>();
+      schemas.put("RealtimeJobProgressEventV1", new RealtimeJobProgressEventV1().toSchema());
       schemas.put("RealtimeHelloEventV1", new RealtimeHelloEventV1().toSchema());
       schemas.put("RealtimeRecordChangedEventV1", new RealtimeRecordChangedEventV1().toSchema());
       schemas.put("RealtimeRecordDeletedEventV1", new RealtimeRecordDeletedEventV1().toSchema());
@@ -173,7 +177,8 @@ public class RealtimeStreamSpecV1 extends AbstractEndpointSpec<RealtimeExecutor.
    {
       RealtimeHub.Attachment attachment = output.hub.connect(QContext.getQSession(), context.header("Last-Event-ID"));
       context.contentType("text/event-stream");
-      context.header("Cache-Control", "no-cache");
+      // Compression middleware must not buffer incremental frames behind a gzip transform.
+      context.header("Cache-Control", "no-cache, no-transform");
       context.header("X-Accel-Buffering", "no");
       context.res().setCharacterEncoding("UTF-8");
       context.async(config -> config.timeout = 0, () ->
@@ -202,7 +207,7 @@ public class RealtimeStreamSpecV1 extends AbstractEndpointSpec<RealtimeExecutor.
                   }
                   else
                   {
-                     client.sendEvent(frame.event(), JsonUtils.toJson(frame.data()), frame.id());
+                     client.sendEvent(frame.event(), toEventDataJson(frame.data()), frame.id());
                   }
                }
             }
@@ -220,6 +225,19 @@ public class RealtimeStreamSpecV1 extends AbstractEndpointSpec<RealtimeExecutor.
             }
          });
       });
+   }
+
+
+
+   /*******************************************************************************
+    ** Serialize an event's data for the stream.  Empty lists, maps and strings
+    ** are kept (as the JSON endpoints keep them), so a schema's non-nullable
+    ** array (e.g. presence viewers: []) holds on the stream too; only nulls are
+    ** omitted (JsonUtils' default, NON_EMPTY, dropped empty values - #1354).
+    *******************************************************************************/
+   static String toEventDataJson(Map<String, Serializable> data)
+   {
+      return (JsonUtils.toJsonCustomized(data, builder -> builder.serializationInclusion(JsonInclude.Include.NON_NULL)));
    }
 
 

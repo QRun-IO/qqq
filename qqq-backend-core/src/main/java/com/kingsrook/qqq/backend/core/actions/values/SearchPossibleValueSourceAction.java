@@ -30,6 +30,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -37,12 +38,17 @@ import java.util.stream.Collectors;
 import com.kingsrook.qqq.backend.core.actions.customizers.QCodeLoader;
 import com.kingsrook.qqq.backend.core.actions.permissions.CorePermissionEnforcer;
 import com.kingsrook.qqq.backend.core.actions.permissions.FieldSecurityLockHelper;
+import com.kingsrook.qqq.backend.core.actions.permissions.PermissionsHelper;
+import com.kingsrook.qqq.backend.core.actions.permissions.SystemTablePermissions;
+import com.kingsrook.qqq.backend.core.actions.permissions.TablePermissionSubType;
 import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.FieldAccessHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.exceptions.QPermissionDeniedException;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
+import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.CriteriaOption;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterCriteria;
@@ -105,6 +111,19 @@ public class SearchPossibleValueSourceAction
       {
          FieldAccessHelper.assertCriteriaAllowed(possibleValueSource.getTableName(), null, input.getDefaultQueryFilter(), null, false);
          FieldAccessHelper.assertCriteriaAllowed(possibleValueSource.getTableName(), null, input.getPickerFilter(), null, false);
+      }
+
+      //////////////////////////////////////////////////////////////////////////
+      // except for QQQ's system tables (audit, query statistics, sessions):   //
+      // a user's own search of a source over one of them (e.g., a standalone  //
+      // possible-value request) needs READ on that table, so their contents   //
+      // can't be listed through possible values by users who can't query them //
+      //////////////////////////////////////////////////////////////////////////
+      if(possibleValueSource != null && SystemTablePermissions.isSystemTable(possibleValueSource.getTableName())
+         && QInputSource.USER.equals(input.getInputSource()) && QContext.getAuthorizedActionScopeDepth() == 0
+         && !PermissionsHelper.hasTablePermission(input, possibleValueSource.getTableName(), TablePermissionSubType.READ))
+      {
+         throw (new QPermissionDeniedException("Permission denied."));
       }
 
       try(CorePermissionEnforcer.AuthorizedScope ignored = CorePermissionEnforcer.openAuthorizedScope())
@@ -248,6 +267,37 @@ public class SearchPossibleValueSourceAction
 
 
    /*******************************************************************************
+    ** For a table source whose id field is numeric, convert the requested ids to
+    ** that type - an id that is not a number is a bad request (rather than a
+    ** failed query).  Ids for other id types are passed through unchanged.
+    *******************************************************************************/
+   private static List<Serializable> convertIdsToNumericIdFieldType(QTableMetaData table, String idFieldName, List<Serializable> idList) throws QBadRequestException
+   {
+      QFieldMetaData idField = table.getFields() == null ? null : table.getFields().get(idFieldName);
+      if(idField == null || idField.getType() == null || !idField.getType().isNumeric())
+      {
+         return (idList);
+      }
+
+      List<Serializable> rs = new ArrayList<>();
+      for(Serializable id : idList)
+      {
+         try
+         {
+            rs.add(ValueUtils.getValueAsFieldType(idField.getType(), id));
+         }
+         catch(Exception e)
+         {
+            String message = "Id [" + id + "] is not a valid " + idField.getType().name().toLowerCase(Locale.ROOT) + " id for " + table.getLabel() + ".";
+            throw (new QBadRequestException(message, e).withFieldError("ids", message));
+         }
+      }
+      return (rs);
+   }
+
+
+
+   /*******************************************************************************
     ** The input list of ids might come through as a type that isn't the same as
     ** the type of the ids in the enum (e.g., strings from a frontend, integers
     ** in an enum).  So, this method type-converts them.
@@ -307,8 +357,8 @@ public class SearchPossibleValueSourceAction
 
    /*******************************************************************************
     ** OR a criteria per search field into the filter: strings by the given
-    ** operator (case-insensitively for a picker's CONTAINS, as record search
-    ** does - PostgreSQL's LIKE is case-sensitive), dates/date-times by
+    ** operator, ignoring case (as record search does - PostgreSQL's and H2's
+    ** LIKE are case-sensitive; QRun-IO/qqq#1339), dates/date-times by
     ** equality, other types as integers.
     *******************************************************************************/
    private void addSearchCriteria(QQueryFilter queryFilter, QTableMetaData table, List<String> searchFields, String searchTerm, QCriteriaOperator stringOperator)
@@ -324,12 +374,7 @@ public class SearchPossibleValueSourceAction
             QFieldMetaData field = table.getField(valueField);
             if(field.getType().equals(QFieldType.STRING))
             {
-               QFilterCriteria criteria = new QFilterCriteria(valueField, stringOperator, List.of(searchTerm));
-               if(QCriteriaOperator.CONTAINS.equals(stringOperator))
-               {
-                  criteria.withOption(CriteriaOption.CASE_INSENSITIVE);
-               }
-               queryFilter.addCriteria(criteria);
+               queryFilter.addCriteria(new QFilterCriteria(valueField, stringOperator, List.of(searchTerm)).withOption(CriteriaOption.CASE_INSENSITIVE));
             }
             else if(field.getType().equals(QFieldType.DATE))
             {
@@ -408,7 +453,7 @@ public class SearchPossibleValueSourceAction
 
       if(input.getIdList() != null)
       {
-         queryFilter.addCriteria(new QFilterCriteria(idField, QCriteriaOperator.IN, input.getIdList()));
+         queryFilter.addCriteria(new QFilterCriteria(idField, QCriteriaOperator.IN, convertIdsToNumericIdFieldType(table, idField, input.getIdList())));
       }
       else if(StringUtils.hasContent(input.getSearchTerm()))
       {
@@ -570,7 +615,7 @@ public class SearchPossibleValueSourceAction
 
       if(input.getIdList() != null)
       {
-         queryFilter.addCriteria(new QFilterCriteria(table.getPrimaryKeyField(), QCriteriaOperator.IN, input.getIdList()));
+         queryFilter.addCriteria(new QFilterCriteria(table.getPrimaryKeyField(), QCriteriaOperator.IN, convertIdsToNumericIdFieldType(table, table.getPrimaryKeyField(), input.getIdList())));
       }
       else if(input.getLabelList() != null)
       {

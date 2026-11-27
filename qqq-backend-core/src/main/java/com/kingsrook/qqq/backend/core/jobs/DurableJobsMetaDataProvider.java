@@ -26,7 +26,10 @@ import java.util.List;
 import java.util.function.Consumer;
 import com.kingsrook.qqq.backend.core.actions.ai.AiFieldMetaData;
 import com.kingsrook.qqq.backend.core.actions.ai.DataClassification;
+import com.kingsrook.qqq.backend.core.actions.permissions.AvailablePermission;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.jobs.effects.EffectStatus;
+import com.kingsrook.qqq.backend.core.jobs.effects.JobEffectType;
 import com.kingsrook.qqq.backend.core.jobs.model.ChunkStatus;
 import com.kingsrook.qqq.backend.core.jobs.model.JobEventType;
 import com.kingsrook.qqq.backend.core.jobs.model.JobIdempotency;
@@ -35,20 +38,29 @@ import com.kingsrook.qqq.backend.core.jobs.model.JobSemantics;
 import com.kingsrook.qqq.backend.core.jobs.model.JobSourceType;
 import com.kingsrook.qqq.backend.core.jobs.model.JobStatus;
 import com.kingsrook.qqq.backend.core.jobs.processes.JobControlProcesses;
+import com.kingsrook.qqq.backend.core.jobs.processes.JobEffectReviewProcesses;
+import com.kingsrook.qqq.backend.core.jobs.progress.JobLogPermissions;
 import com.kingsrook.qqq.backend.core.jobs.uploads.UploadRefs;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.audits.AuditLevel;
 import com.kingsrook.qqq.backend.core.model.metadata.audits.QAuditRules;
+import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.DisplayFormat;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.DynamicDefaultValueBehavior;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.joins.JoinOn;
 import com.kingsrook.qqq.backend.core.model.metadata.joins.JoinType;
 import com.kingsrook.qqq.backend.core.model.metadata.joins.QJoinMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.layout.QIcon;
+import com.kingsrook.qqq.backend.core.model.metadata.permissions.DeclaredPermissionsMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.permissions.QPermissionRules;
+import com.kingsrook.qqq.backend.core.model.metadata.possiblevalues.PossibleValueEnum;
 import com.kingsrook.qqq.backend.core.model.metadata.possiblevalues.QPossibleValueSource;
 import com.kingsrook.qqq.backend.core.model.metadata.security.QSecurityKeyType;
 import com.kingsrook.qqq.backend.core.model.metadata.security.RecordSecurityLock;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.Association;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.ExposedJoin;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QFieldSection;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.Tier;
@@ -56,11 +68,14 @@ import com.kingsrook.qqq.backend.core.model.metadata.tables.UniqueKey;
 import com.kingsrook.qqq.backend.core.processes.implementations.bulk.insert.assist.BulkLoadUploadSources;
 import static com.kingsrook.qqq.backend.core.jobs.DurableJobsTables.DEFAULT_MAX_ATTEMPTS;
 import static com.kingsrook.qqq.backend.core.jobs.DurableJobsTables.DEFAULT_PRIORITY;
+import static com.kingsrook.qqq.backend.core.jobs.DurableJobsTables.PERMISSION_ADMIN;
 import static com.kingsrook.qqq.backend.core.jobs.DurableJobsTables.SECURITY_KEY_USER;
 import static com.kingsrook.qqq.backend.core.jobs.DurableJobsTables.SECURITY_KEY_USER_ALL_ACCESS;
 import static com.kingsrook.qqq.backend.core.jobs.DurableJobsTables.TABLE_CHUNK;
+import static com.kingsrook.qqq.backend.core.jobs.DurableJobsTables.TABLE_EFFECT;
 import static com.kingsrook.qqq.backend.core.jobs.DurableJobsTables.TABLE_EVENT;
 import static com.kingsrook.qqq.backend.core.jobs.DurableJobsTables.TABLE_JOB;
+import static com.kingsrook.qqq.backend.core.jobs.DurableJobsTables.TABLE_LOG;
 import static com.kingsrook.qqq.backend.core.jobs.DurableJobsTables.TABLE_ROW_ERROR;
 import static com.kingsrook.qqq.backend.core.jobs.DurableJobsTables.TABLE_UPLOAD;
 import static com.kingsrook.qqq.backend.core.jobs.DurableJobsTables.TABLE_WORKER;
@@ -102,13 +117,17 @@ public class DurableJobsMetaDataProvider
       addEnumPvs(instance, JobSourceType.NAME, JobSourceType.values());
       addEnumPvs(instance, JobIdempotency.NAME, JobIdempotency.values());
       addEnumPvs(instance, JobSemantics.NAME, JobSemantics.values());
+      addEnumPvs(instance, JobEffectType.NAME, JobEffectType.values());
+      addEnumPvs(instance, EffectStatus.NAME, EffectStatus.values());
 
       instance.addTable(enrich(defineJobTable(backendName), backendDetailEnricher));
       instance.addTable(enrich(defineChunkTable(backendName), backendDetailEnricher));
       instance.addTable(enrich(defineRowErrorTable(backendName), backendDetailEnricher));
       instance.addTable(enrich(defineEventTable(backendName), backendDetailEnricher));
+      instance.addTable(enrich(defineLogTable(backendName), backendDetailEnricher));
       instance.addTable(enrich(defineWorkerTable(backendName), backendDetailEnricher));
       instance.addTable(enrich(defineUploadTable(backendName), backendDetailEnricher));
+      instance.addTable(enrich(defineEffectTable(backendName), backendDetailEnricher));
 
       ////////////////////////////////////////////////////////////////////////
       // assisted bulk load (profile, suggestMapping, validate) reads files //
@@ -122,11 +141,21 @@ public class DurableJobsMetaDataProvider
       instance.addJoin(childJoin(TABLE_CHUNK));
       instance.addJoin(childJoin(TABLE_ROW_ERROR));
       instance.addJoin(childJoin(TABLE_EVENT));
+      instance.addJoin(childJoin(TABLE_LOG));
+      instance.addJoin(childJoin(TABLE_EFFECT));
 
       for(var process : JobControlProcesses.defineAll())
       {
          instance.addProcess(process);
       }
+      JobEffectReviewProcesses.defineAll().forEach(instance::addProcess);
+
+      ///////////////////////////////////////////////////////////////////////////////
+      // jobs_admin (see any job, control any job) belongs to no table or process, //
+      // so declare it - else permission listings would never offer it             //
+      ///////////////////////////////////////////////////////////////////////////////
+      DeclaredPermissionsMetaData.ofOrWithNew(instance).withPermission(new AvailablePermission()
+         .withName(PERMISSION_ADMIN).withObjectName("Jobs").withObjectType("Jobs").withPermissionType("Admin"));
    }
 
 
@@ -163,7 +192,7 @@ public class DurableJobsMetaDataProvider
    /*******************************************************************************
     **
     *******************************************************************************/
-   private static <T extends com.kingsrook.qqq.backend.core.model.metadata.possiblevalues.PossibleValueEnum<String>> void addEnumPvs(QInstance instance, String name, T[] values)
+   private static <T extends PossibleValueEnum<String>> void addEnumPvs(QInstance instance, String name, T[] values)
    {
       if(instance.getPossibleValueSource(name) == null)
       {
@@ -178,6 +207,15 @@ public class DurableJobsMetaDataProvider
     *******************************************************************************/
    private static QTableMetaData enrich(QTableMetaData table, Consumer<QTableMetaData> backendDetailEnricher)
    {
+      if(!TABLE_LOG.equals(table.getName()))
+      {
+         ///////////////////////////////////////////////////////////////////////////////
+         // kernel tables are written by the jobs kernel only (the log table has its //
+         // own, read-permission-checking, equivalent)                                //
+         ///////////////////////////////////////////////////////////////////////////////
+         table.withPermissionRules(new QPermissionRules().withCustomPermissionChecker(new QCodeReference(JobTablePermissions.class)));
+      }
+
       if(backendDetailEnricher != null)
       {
          backendDetailEnricher.accept(table);
@@ -261,12 +299,37 @@ public class DurableJobsMetaDataProvider
 
 
    /*******************************************************************************
+    ** The standard createDate: when the row was written.  QQQ sets it in the
+    ** insert.
+    *******************************************************************************/
+   private static QFieldMetaData createDate()
+   {
+      return (readOnly("createDate", QFieldType.DATE_TIME).withBehavior(DynamicDefaultValueBehavior.CREATE_DATE));
+   }
+
+
+
+   /*******************************************************************************
+    ** The standard modifyDate: when the row was last written.  QQQ sets it in every
+    ** insert and update made through its actions; the kernel's conditional updates
+    ** set it in the statement they run (see DurableJobStore).
+    *******************************************************************************/
+   private static QFieldMetaData modifyDate()
+   {
+      return (readOnly("modifyDate", QFieldType.DATE_TIME).withBehavior(DynamicDefaultValueBehavior.MODIFY_DATE));
+   }
+
+
+
+   /*******************************************************************************
     ** jobs_job: one row per durable job.
     *******************************************************************************/
    public QTableMetaData defineJobTable(String backendName)
    {
       return (new QTableMetaData()
          .withName(TABLE_JOB)
+         .withAssociation(new Association().withName(TABLE_LOG).withAssociatedTableName(TABLE_LOG).withJoinName(childJoinName(TABLE_LOG)))
+         .withExposedJoin(new ExposedJoin().withJoinTable(TABLE_LOG).withJoinPath(List.of(childJoinName(TABLE_LOG))).withLabel("Log"))
          .withLabel("Job")
          .withIcon(new QIcon("pending_actions"))
          .withBackendName(backendName)
@@ -278,6 +341,10 @@ public class DurableJobsMetaDataProvider
          .withField(readOnly("id", QFieldType.INTEGER))
          .withField(field("label", QFieldType.STRING).withMaxLength(250))
          .withField(readOnly("processName", QFieldType.STRING).withLabel("Process").withMaxLength(250))
+         .withField(confidential(readOnly("enlistmentKey", QFieldType.STRING).withMaxLength(64)))
+         .withField(confidential(readOnly("intentFingerprint", QFieldType.STRING).withMaxLength(64)))
+         .withField(readOnly("processRevision", QFieldType.STRING).withMaxLength(128))
+         .withUniqueKey(new UniqueKey("enlistmentKey"))
          .withField(readOnly("tableName", QFieldType.STRING).withLabel("Table").withMaxLength(250))
          .withField(readOnly("mode", QFieldType.STRING).withPossibleValueSourceName(JobMode.NAME).withMaxLength(20))
          .withField(readOnly("status", QFieldType.STRING).withPossibleValueSourceName(JobStatus.NAME).withMaxLength(30))
@@ -293,6 +360,16 @@ public class DurableJobsMetaDataProvider
          .withField(readOnly("semantics", QFieldType.STRING).withPossibleValueSourceName(JobSemantics.NAME).withMaxLength(20))
          .withField(readOnly("chunkSize", QFieldType.INTEGER))
          .withField(readOnly("maxParallelChunks", QFieldType.INTEGER))
+         .withField(readOnly("currentPhase", QFieldType.STRING).withMaxLength(250))
+         .withField(readOnly("percentDone", QFieldType.INTEGER))
+         .withField(readOnly("progressMessage", QFieldType.STRING).withMaxLength(1000))
+         .withField(readOnly("bytesDone", QFieldType.LONG))
+         .withField(readOnly("bytesTotal", QFieldType.LONG))
+         .withField(readOnly("etaSeconds", QFieldType.LONG))
+         .withField(readOnly("progressJson", QFieldType.TEXT))
+         .withField(readOnly("logSeq", QFieldType.LONG))
+         .withField(readOnly("logDropped", QFieldType.INTEGER))
+         .withField(readOnly("leaseOwner", QFieldType.STRING).withMaxLength(250))
          .withField(readOnly("rowsTotal", QFieldType.INTEGER).withDisplayFormat(DisplayFormat.COMMAS))
          .withField(readOnly("rowsDone", QFieldType.INTEGER).withDisplayFormat(DisplayFormat.COMMAS))
          .withField(readOnly("rowsOk", QFieldType.INTEGER).withLabel("Rows OK").withDisplayFormat(DisplayFormat.COMMAS))
@@ -314,9 +391,9 @@ public class DurableJobsMetaDataProvider
          .withField(readOnly("createDate", QFieldType.DATE_TIME))
          .withField(readOnly("modifyDate", QFieldType.DATE_TIME))
          .withSection(new QFieldSection("identity", new QIcon("badge"), Tier.T1, List.of("id", "label", "status", "statusReason", "processName", "tableName", "mode", "userId")))
-         .withSection(new QFieldSection("progress", "Progress", new QIcon("speed"), Tier.T2, List.of("rowsTotal", "rowsDone", "rowsOk", "rowsFailed", "chunksTotal", "chunksDone", "chunksFailed", "lastProgressAt", "errorMessage")))
+         .withSection(new QFieldSection("progress", "Progress", new QIcon("speed"), Tier.T2, List.of("currentPhase", "percentDone", "progressMessage", "bytesDone", "bytesTotal", "etaSeconds", "rowsTotal", "rowsDone", "rowsOk", "rowsFailed", "chunksTotal", "chunksDone", "chunksFailed", "lastProgressAt", "errorMessage")))
          .withSection(new QFieldSection("settings", "Settings", new QIcon("tune"), Tier.T2, List.of("priority", "notifyEmail", "sourceType", "idempotency", "semantics", "chunkSize", "maxParallelChunks", "parentJobId", "savedBulkLoadProfileId", "clientChannel")))
-         .withSection(new QFieldSection("data", "Data", new QIcon("data_object"), Tier.T3, List.of("summaryJson", "outputStorageJson", "sourceJson", "paramsJson", "credentialScopeJson", "leaseVersion")))
+         .withSection(new QFieldSection("data", "Data", new QIcon("data_object"), Tier.T3, List.of("progressJson", "logSeq", "logDropped", "leaseOwner", "summaryJson", "outputStorageJson", "sourceJson", "paramsJson", "credentialScopeJson", "leaseVersion", "enlistmentKey", "intentFingerprint", "processRevision")))
          .withSection(new QFieldSection("dates", new QIcon("calendar_month"), Tier.T3, List.of("queuedAt", "startedAt", "finishedAt", "createDate", "modifyDate"))));
    }
 
@@ -394,9 +471,62 @@ public class DurableJobsMetaDataProvider
          .withField(readOnly("retryJobId", QFieldType.INTEGER).withLabel("Retry Job").withPossibleValueSourceName(TABLE_JOB))
          .withField(field("resolved", QFieldType.BOOLEAN).withDefaultValue(false))
          .withField(readOnly("createDate", QFieldType.DATE_TIME))
+         .withField(modifyDate())
          .withSection(new QFieldSection("identity", new QIcon("badge"), Tier.T1, List.of("id", "jobId", "chunkId", "rowNumber", "recordPk")))
          .withSection(new QFieldSection("error", "Error", new QIcon("error_outline"), Tier.T2, List.of("fieldName", "errorCode", "message", "retryJobId", "resolved")))
-         .withSection(new QFieldSection("dates", new QIcon("calendar_month"), Tier.T3, List.of("createDate"))));
+         .withSection(new QFieldSection("dates", new QIcon("calendar_month"), Tier.T3, List.of("createDate", "modifyDate"))));
+   }
+
+
+
+   /*******************************************************************************
+    ** jobs_effect: the transactional outbox of side effects outside the job's
+    ** database (spec section 2.13). Written in the chunk's transaction; delivered
+    ** by the dispatcher; idempotencyKey is unique (jobId:chunkSeq:rowKey:effect).
+    *******************************************************************************/
+   public QTableMetaData defineEffectTable(String backendName)
+   {
+      return (new QTableMetaData()
+         .withName(TABLE_EFFECT)
+         .withLabel("Job Effect")
+         .withIcon(new QIcon("outbox"))
+         .withBackendName(backendName)
+         .withPrimaryKeyField("id")
+         .withRecordLabelFormat("%s %s")
+         .withRecordLabelFields("effectName", "rowKey")
+         .withUniqueKey(new UniqueKey("idempotencyKey"))
+         .withRecordSecurityLock(ownerLock(TABLE_JOB + ".userId", List.of(childJoinName(TABLE_EFFECT))))
+         .withField(readOnly("id", QFieldType.INTEGER))
+         .withField(readOnly("jobId", QFieldType.INTEGER).withLabel("Job").withPossibleValueSourceName(TABLE_JOB))
+         .withField(readOnly("effectName", QFieldType.STRING).withLabel("Effect").withMaxLength(100))
+         .withField(readOnly("status", QFieldType.STRING).withPossibleValueSourceName(EffectStatus.NAME).withMaxLength(30))
+         .withField(readOnly("needsReview", QFieldType.BOOLEAN).withDefaultValue(false))
+         .withField(readOnly("rowKey", QFieldType.STRING).withLabel("Row Key").withMaxLength(250))
+         .withField(readOnly("targetName", QFieldType.STRING).withLabel("Target").withMaxLength(100))
+         .withField(readOnly("effectType", QFieldType.STRING).withPossibleValueSourceName(JobEffectType.NAME).withMaxLength(30))
+         .withField(readOnly("chunkId", QFieldType.INTEGER).withLabel("Chunk").withPossibleValueSourceName(TABLE_CHUNK))
+         .withField(readOnly("chunkSeq", QFieldType.INTEGER).withLabel("Chunk Sequence"))
+         .withField(readOnly("idempotencyKey", QFieldType.STRING).withMaxLength(500))
+         .withField(confidential(readOnly("payloadJson", QFieldType.TEXT).withLabel("Payload")))
+         .withField(readOnly("payloadRef", QFieldType.STRING).withLabel("Payload Object").withMaxLength(1000))
+         .withField(readOnly("attempt", QFieldType.INTEGER).withDefaultValue(0))
+         .withField(readOnly("maxAttempts", QFieldType.INTEGER))
+         .withField(readOnly("reconcileAttempts", QFieldType.INTEGER).withDefaultValue(0))
+         .withField(readOnly("nextAttemptAt", QFieldType.DATE_TIME))
+         .withField(readOnly("leaseOwner", QFieldType.STRING).withMaxLength(250))
+         .withField(readOnly("leaseToken", QFieldType.STRING).withMaxLength(100))
+         .withField(readOnly("leaseExpiresAt", QFieldType.DATE_TIME))
+         .withField(readOnly("leaseVersion", QFieldType.INTEGER).withDefaultValue(0))
+         .withField(readOnly("providerRef", QFieldType.STRING).withLabel("Provider Reference").withMaxLength(500))
+         .withField(confidential(readOnly("lastError", QFieldType.TEXT)))
+         .withField(readOnly("sentAt", QFieldType.DATE_TIME))
+         .withField(readOnly("createDate", QFieldType.DATE_TIME))
+         .withField(readOnly("modifyDate", QFieldType.DATE_TIME))
+         .withSection(new QFieldSection("identity", new QIcon("badge"), Tier.T1, List.of("id", "jobId", "effectName", "status", "needsReview", "rowKey")))
+         .withSection(new QFieldSection("delivery", "Delivery", new QIcon("outbox"), Tier.T2, List.of("targetName", "effectType", "attempt", "maxAttempts", "reconcileAttempts", "nextAttemptAt", "providerRef", "lastError", "sentAt")))
+         .withSection(new QFieldSection("source", "Source", new QIcon("input"), Tier.T2, List.of("chunkId", "chunkSeq", "idempotencyKey", "payloadJson", "payloadRef")))
+         .withSection(new QFieldSection("lease", "Lease", new QIcon("lock_clock"), Tier.T3, List.of("leaseOwner", "leaseToken", "leaseExpiresAt", "leaseVersion")))
+         .withSection(new QFieldSection("dates", new QIcon("calendar_month"), Tier.T3, List.of("createDate", "modifyDate"))));
    }
 
 
@@ -426,8 +556,9 @@ public class DurableJobsMetaDataProvider
          .withField(readOnly("actorUserId", QFieldType.STRING).withLabel("Actor").withMaxLength(250))
          .withField(readOnly("clientChannel", QFieldType.STRING).withMaxLength(250))
          .withField(readOnly("pod", QFieldType.STRING).withMaxLength(250))
+         .withField(modifyDate())
          .withSection(new QFieldSection("identity", new QIcon("badge"), Tier.T1, List.of("id", "jobId", "type", "createDate", "chunkId")))
-         .withSection(new QFieldSection("details", "Details", new QIcon("text_snippet"), Tier.T2, List.of("actorUserId", "clientChannel", "pod", "detail"))));
+         .withSection(new QFieldSection("details", "Details", new QIcon("text_snippet"), Tier.T2, List.of("actorUserId", "clientChannel", "pod", "detail", "modifyDate"))));
    }
 
 
@@ -453,7 +584,9 @@ public class DurableJobsMetaDataProvider
          .withField(readOnly("threads", QFieldType.INTEGER))
          .withField(readOnly("draining", QFieldType.BOOLEAN))
          .withField(readOnly("version", QFieldType.STRING).withMaxLength(100))
-         .withSection(new QFieldSection("identity", new QIcon("badge"), Tier.T1, List.of("id", "podId", "threads", "draining", "version", "startedAt", "heartbeatAt"))));
+         .withField(createDate())
+         .withField(modifyDate())
+         .withSection(new QFieldSection("identity", new QIcon("badge"), Tier.T1, List.of("id", "podId", "threads", "draining", "version", "startedAt", "heartbeatAt", "createDate", "modifyDate"))));
    }
 
 
@@ -486,8 +619,37 @@ public class DurableJobsMetaDataProvider
          .withField(readOnly("expiresAt", QFieldType.DATE_TIME))
          .withField(readOnly("jobId", QFieldType.INTEGER).withLabel("Last Job").withPossibleValueSourceName(TABLE_JOB))
          .withField(readOnly("createDate", QFieldType.DATE_TIME))
+         .withField(modifyDate())
          .withSection(new QFieldSection("identity", new QIcon("badge"), Tier.T1, List.of("id", "fileName", "userId", "sizeBytes", "contentType", "expiresAt", "jobId")))
-         .withSection(new QFieldSection("storage", "Storage", new QIcon("folder"), Tier.T2, List.of("ref", "storageTableName", "storageReference", "createDate"))));
+         .withSection(new QFieldSection("storage", "Storage", new QIcon("folder"), Tier.T2, List.of("ref", "storageTableName", "storageReference", "createDate", "modifyDate"))));
    }
 
+
+
+   /*******************************************************************************
+    ** Append-only redacted log, secured through the parent job.
+    *******************************************************************************/
+   public QTableMetaData defineLogTable(String backendName)
+   {
+      return (new QTableMetaData()
+         .withName(TABLE_LOG)
+         .withLabel("Job Log")
+         .withBackendName(backendName)
+         .withPrimaryKeyField("id")
+         .withRecordLabelFormat("%s")
+         .withRecordLabelFields("message")
+         .withPermissionRules(new QPermissionRules().withCustomPermissionChecker(new QCodeReference(JobLogPermissions.class)))
+         .withRecordSecurityLock(ownerLock(TABLE_JOB + ".userId", List.of(childJoinName(TABLE_LOG))))
+         .withField(readOnly("id", QFieldType.LONG))
+         .withField(readOnly("jobId", QFieldType.INTEGER).withPossibleValueSourceName(TABLE_JOB))
+         .withField(readOnly("chunkId", QFieldType.INTEGER).withPossibleValueSourceName(TABLE_CHUNK))
+         .withField(readOnly("attempt", QFieldType.INTEGER))
+         .withField(readOnly("level", QFieldType.STRING).withMaxLength(10))
+         .withField(readOnly("loggedAt", QFieldType.DATE_TIME))
+         .withField(readOnly("phase", QFieldType.STRING).withMaxLength(250))
+         .withField(readOnly("message", QFieldType.STRING).withMaxLength(1000))
+         .withField(createDate())
+         .withField(modifyDate())
+         .withSection(new QFieldSection("log", new QIcon("notes"), Tier.T1, List.of("id", "loggedAt", "level", "phase", "message", "jobId", "chunkId", "attempt", "createDate", "modifyDate"))));
+   }
 }

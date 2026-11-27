@@ -143,6 +143,17 @@ public class Branding implements ToSchema
    /***************************************************************************
     **
     ***************************************************************************/
+   @OpenAPIDescription("Gravatar default-image style (the d= parameter, e.g. identicon or mp) used for user avatars.")
+   public String getGravatarDefault()
+   {
+      return (this.wrapped.getGravatarDefault());
+   }
+
+
+
+   /***************************************************************************
+    **
+    ***************************************************************************/
    @OpenAPIDescription("Banners to display, keyed by the slot where each is shown.")
    @OpenAPIMapValueType(value = BrandingBanner.class, useRef = true)
    public Map<String, BrandingBanner> getBanners()

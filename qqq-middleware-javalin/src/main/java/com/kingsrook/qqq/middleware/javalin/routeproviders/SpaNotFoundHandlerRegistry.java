@@ -164,6 +164,18 @@ public class SpaNotFoundHandlerRegistry
       /////////////////////////////////////////////////////////////////////////
       for(SpaNotFoundHandler handler : handlers)
       {
+         ////////////////////////////////////////////////////////////////////////
+         // the /qqq namespace belongs to middleware routes - an unknown route //
+         // there is a 404, not the root (catch-all) SPA's HTML page.  An SPA  //
+         // explicitly hosted under /qqq still gets its own deep links.        //
+         ////////////////////////////////////////////////////////////////////////
+         if("/".equals(handler.path) && isMiddlewareNamespacePath(requestPath))
+         {
+            QJavalinUtils.respondWithError(ctx, org.eclipse.jetty.http.HttpStatus.Code.NOT_FOUND, "No middleware route " + ctx.method() + " " + requestPath);
+            ctx.contentType("application/json");
+            return;
+         }
+
          LOG.debug("Checking handler", logPair("requestPath", requestPath), logPair("handlerPath", handler.path), logPair("matches", pathMatches(requestPath, handler.path)));
          if(pathMatches(requestPath, handler.path))
          {
@@ -180,6 +192,17 @@ public class SpaNotFoundHandlerRegistry
       // No handler matched - let it 404 naturally //
       ///////////////////////////////////////////////
       LOG.debug("No SPA handler matched path, letting 404", logPair("path", requestPath), logPair("registeredHandlers", handlers.size()));
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether a path is in the /qqq middleware namespace (e.g. /qqq, /qqq/v2/x),
+    ** which the root catch-all SPA must never answer.
+    *******************************************************************************/
+   static boolean isMiddlewareNamespacePath(String requestPath)
+   {
+      return (requestPath != null && SpaPathUtils.isPathUnderPrefix(requestPath, "/qqq"));
    }
 
 

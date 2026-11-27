@@ -23,6 +23,8 @@ package com.kingsrook.qqq.backend.core.modules.backend.implementations.memory;
 
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.math.MathContext;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -30,6 +32,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -600,7 +603,7 @@ public class MemoryRecordStore
          crossProduct.add(productRecord);
       }
 
-      for(QueryJoin queryJoin : queryJoins)
+      for(QueryJoin queryJoin : orderJoinsByDependency(table, queryJoins))
       {
          QTableMetaData      nextTable        = joinsContext.getTable(queryJoin.getJoinTable());
          Collection<QRecord> nextTableRecords = snapshot(getTableData(nextTable));
@@ -650,6 +653,38 @@ public class MemoryRecordStore
       }
 
       return (crossProduct);
+   }
+
+
+
+   /*******************************************************************************
+    ** Order query joins so that each one comes after the join that provides its
+    ** base table (alias).  e.g., the joins for a multi-hop exposed join can be
+    ** listed far-table first, but the cross product must reach the intermediate
+    ** table before joining onward from it.  Otherwise, original order is kept.
+    *******************************************************************************/
+   static List<QueryJoin> orderJoinsByDependency(QTableMetaData mainTable, List<QueryJoin> queryJoins)
+   {
+      Set<String>     present   = new HashSet<>(Set.of(mainTable.getName()));
+      List<QueryJoin> remaining = new ArrayList<>(queryJoins);
+      List<QueryJoin> ordered   = new ArrayList<>();
+
+      Set<String> producedByAJoin = new HashSet<>();
+      queryJoins.forEach(queryJoin -> producedByAJoin.add(queryJoin.getJoinTableOrItsAlias()));
+
+      while(!remaining.isEmpty())
+      {
+         QueryJoin next = remaining.stream()
+            .filter(queryJoin -> queryJoin.getBaseTableOrAlias() == null || present.contains(queryJoin.getBaseTableOrAlias()) || !producedByAJoin.contains(queryJoin.getBaseTableOrAlias()))
+            .findFirst()
+            .orElse(remaining.get(0));
+
+         remaining.remove(next);
+         ordered.add(next);
+         present.add(next.getJoinTableOrItsAlias());
+      }
+
+      return (ordered);
    }
 
 
@@ -1286,6 +1321,13 @@ public class MemoryRecordStore
       queryInput.setShouldFetchHeavyFields(true);
       queryInput.setFilter(clonedOrNewFilter(aggregateInput.getFilter()));
       queryInput.getFilter().setOrderBys(List.of());
+
+      //////////////////////////////////////////////////////////////////////////
+      // as in SQL, a filter's skip/limit do not window the source rows of an //
+      // aggregate - AggregateInput.limit windows the grouped output instead. //
+      //////////////////////////////////////////////////////////////////////////
+      queryInput.getFilter().setSkip(null);
+      queryInput.getFilter().setLimit(null);
       List<QRecord> queryResult = query(queryInput);
 
       List<AggregateResult> results    = new ArrayList<>();
@@ -1295,7 +1337,12 @@ public class MemoryRecordStore
       /////////////////////
       // do the group-by //
       /////////////////////
-      ListingHash<List<Serializable>, QRecord> bins = new ListingHash<>();
+      ///////////////////////////////////////////////////////////////////////////
+      // bins are keyed by SQL-equality of the group-by values (e.g., 1.0 equals //
+      // 1.00, and equal byte arrays are equal), keeping the first-seen values.  //
+      ///////////////////////////////////////////////////////////////////////////
+      Map<List<Object>, List<Serializable>> binValues = new LinkedHashMap<>();
+      ListingHash<List<Object>, QRecord>    bins      = new ListingHash<>();
       for(QRecord record : queryResult)
       {
          List<Serializable> groupByValues = new ArrayList<>(groupBys.size());
@@ -1313,15 +1360,27 @@ public class MemoryRecordStore
             groupByValues.add(groupByValue);
          }
 
-         bins.add(groupByValues, record);
+         List<Object> binKey = groupByValues.stream().map(MemoryRecordStore::aggregateEqualityKey).toList();
+         binValues.putIfAbsent(binKey, groupByValues);
+         bins.add(binKey, record);
+      }
+
+      ////////////////////////////////////////////////////////////////////////////
+      // as in SQL, an aggregate without group-bys yields exactly one row, even  //
+      // when no records match (e.g., COUNT = 0, SUM = null).                    //
+      ////////////////////////////////////////////////////////////////////////////
+      if(groupBys.isEmpty() && bins.isEmpty())
+      {
+         binValues.put(List.of(), List.of());
+         bins.put(List.of(), new ArrayList<>());
       }
 
       ////////////////////////
       // do the aggregating //
       ////////////////////////
-      for(Map.Entry<List<Serializable>, List<QRecord>> entry : bins.entrySet())
+      for(Map.Entry<List<Object>, List<QRecord>> entry : bins.entrySet())
       {
-         List<Serializable> groupByValueList = entry.getKey();
+         List<Serializable> groupByValueList = binValues.get(entry.getKey());
          List<QRecord>      records          = entry.getValue();
 
          AggregateResult aggregateResult = new AggregateResult();
@@ -1425,6 +1484,11 @@ public class MemoryRecordStore
          results.sort(comparator);
       }
 
+      if(aggregateInput.getLimit() != null && aggregateInput.getLimit() >= 0 && results.size() > aggregateInput.getLimit())
+      {
+         results = new ArrayList<>(results.subList(0, aggregateInput.getLimit()));
+      }
+
       AggregateOutput aggregateOutput = new AggregateOutput();
       aggregateOutput.setResults(results);
       return (aggregateOutput);
@@ -1479,11 +1543,14 @@ public class MemoryRecordStore
 
          case COUNT_DISTINCT -> records.stream()
             .filter(r -> r.getValue(fieldName) != null)
-            .map(r -> r.getValue(fieldName))
+            .map(r -> aggregateEqualityKey(r.getValue(fieldName)))
             .collect(Collectors.toSet())
             .size();
 
-         case SUM -> switch(fieldType)
+         ////////////////////////////////////////////////
+         // as in SQL, SUM over only nulls is null     //
+         ////////////////////////////////////////////////
+         case SUM -> records.stream().noneMatch(r -> r.getValue(fieldName) != null) ? (Serializable) null : (Serializable) switch(fieldType)
          {
             case INTEGER -> records.stream()
                .filter(r -> r.getValue(fieldName) != null)
@@ -1560,17 +1627,43 @@ public class MemoryRecordStore
                .mapToLong(r -> r.getValueLong(fieldName))
                .average()
                .stream().boxed().findFirst().orElse(null);
-            case DECIMAL -> records.stream()
-               .filter(r -> r.getValue(fieldName) != null)
-               .mapToDouble(r -> r.getValueBigDecimal(fieldName).doubleValue())
-               .average()
-               .stream().boxed().map(d -> new BigDecimal(d)).findFirst().orElse(null);
+            case DECIMAL ->
+            {
+               ///////////////////////////////////////////////////////////////////
+               // exact decimal arithmetic (not double), as SQL averages decimals //
+               ///////////////////////////////////////////////////////////////////
+               List<BigDecimal> values = records.stream()
+                  .filter(r -> r.getValue(fieldName) != null)
+                  .map(r -> r.getValueBigDecimal(fieldName))
+                  .toList();
+               yield values.isEmpty() ? null : values.stream().reduce(BigDecimal.ZERO, BigDecimal::add).divide(BigDecimal.valueOf(values.size()), MathContext.DECIMAL128);
+            }
             default -> throw (new IllegalArgumentException("Cannot perform " + operator + " aggregate on " + fieldType + " field."));
          };
          default -> throw (new IllegalArgumentException("Unsupported legacy aggregate " + operator));
       };
 
       return ValueUtils.getValueAsFieldType(fieldType, aggregateValue);
+   }
+
+
+
+   /*******************************************************************************
+    ** A key for a value under SQL equality, for aggregate grouping and distinct
+    ** counting:  decimals that compare equal regardless of scale (1.0 vs 1.00)
+    ** share a key, as do byte arrays with equal contents.
+    *******************************************************************************/
+   private static Object aggregateEqualityKey(Serializable value)
+   {
+      if(value instanceof BigDecimal bigDecimal)
+      {
+         return (bigDecimal.signum() == 0 ? BigDecimal.ZERO : bigDecimal.stripTrailingZeros());
+      }
+      else if(value instanceof byte[] bytes)
+      {
+         return (ByteBuffer.wrap(bytes));
+      }
+      return (value);
    }
 
 

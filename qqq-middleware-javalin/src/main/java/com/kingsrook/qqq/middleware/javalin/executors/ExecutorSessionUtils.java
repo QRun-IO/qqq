@@ -26,6 +26,7 @@ import java.net.UnknownHostException;
 import java.util.HashMap;
 import java.util.Map;
 import com.kingsrook.qqq.backend.core.context.QContext;
+import com.kingsrook.qqq.backend.core.context.RequestIds;
 import com.kingsrook.qqq.backend.core.exceptions.QAuthenticationException;
 import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
 import com.kingsrook.qqq.backend.core.exceptions.QModuleDispatchException;
@@ -186,6 +187,7 @@ public class ExecutorSessionUtils
          setUserTimezoneOffsetMinutesInSession(context, session);
          setUserTimezoneInSession(context, session);
          setClientChannelInSession(context, qInstance, session);
+         RequestIds.applyToSession(session);
 
          return (session);
       }

@@ -21,6 +21,7 @@
 package com.kingsrook.qqq.backend.core.actions.reporting;
 
 
+import java.util.ArrayList;
 import java.util.List;
 import com.kingsrook.qqq.backend.core.BaseTest;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
@@ -28,6 +29,7 @@ import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.UniqueKey;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 
 /*******************************************************************************
@@ -108,6 +110,73 @@ class RecordPipeTest extends BaseTest
       assertEquals(3, outputRecords.get(2).getValue("id"));
       assertEquals(4, outputRecords.get(3).getValue("id"));
       assertEquals(5, outputRecords.get(4).getValue("id"));
+   }
+
+
+
+   /*******************************************************************************
+    ** Single-record post-processing may remove, replace or expand the record -
+    ** and a callback that throws leaves no stale state behind (#491).
+    *******************************************************************************/
+   @Test
+   void testSingleRecordPostProcessingCanRemoveOrExpand() throws QException
+   {
+      RecordPipe recordPipe = new RecordPipe();
+      recordPipe.setPostRecordActions(records ->
+      {
+         Integer id = records.get(0).getValueInteger("id");
+         if(id == 1)
+         {
+            records.clear();
+         }
+         else if(id == 10)
+         {
+            records.add(new QRecord().withValue("id", 11));
+         }
+         else if(id == 99)
+         {
+            throw (new QException("callback failed"));
+         }
+      });
+
+      recordPipe.addRecord(new QRecord().withValue("id", 1));
+      assertEquals(0, recordPipe.consumeAvailableRecords().size());
+
+      recordPipe.addRecord(new QRecord().withValue("id", 10));
+      assertEquals(List.of(10, 11), recordPipe.consumeAvailableRecords().stream().map(r -> r.getValueInteger("id")).toList());
+
+      assertThrows(QException.class, () -> recordPipe.addRecord(new QRecord().withValue("id", 99)));
+      recordPipe.addRecord(new QRecord().withValue("id", 5));
+      assertEquals(List.of(5), recordPipe.consumeAvailableRecords().stream().map(r -> r.getValueInteger("id")).toList());
+      assertEquals(3, recordPipe.getTotalRecordCount());
+   }
+
+
+
+   /*******************************************************************************
+    ** Once terminated, writes (single, bulk, or terminated by a callback) are
+    ** neither accepted nor counted (#492).
+    *******************************************************************************/
+   @Test
+   void testNoWritesAcceptedOrCountedAfterTermination() throws QException
+   {
+      RecordPipe recordPipe = new RecordPipe();
+      recordPipe.addRecord(new QRecord().withValue("id", 1));
+      recordPipe.terminate();
+
+      recordPipe.addRecord(new QRecord().withValue("id", 2));
+      recordPipe.addRecords(new ArrayList<>(List.of(new QRecord().withValue("id", 3), new QRecord().withValue("id", 4))));
+      assertEquals(1, recordPipe.getTotalRecordCount());
+      assertEquals(0, recordPipe.countAvailableRecords());
+
+      ////////////////////////////////////////////////////////////////
+      // a post-record callback that terminates the pipe mid-write //
+      ////////////////////////////////////////////////////////////////
+      RecordPipe callbackPipe = new RecordPipe();
+      callbackPipe.setPostRecordActions(records -> callbackPipe.terminate());
+      callbackPipe.addRecord(new QRecord().withValue("id", 1));
+      callbackPipe.addRecords(new ArrayList<>(List.of(new QRecord().withValue("id", 2))));
+      assertEquals(0, callbackPipe.getTotalRecordCount());
    }
 
 }

@@ -25,6 +25,7 @@ import java.io.Serializable;
 import java.lang.reflect.Field;
 import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -32,6 +33,7 @@ import com.kingsrook.qqq.backend.core.BaseTest;
 import com.kingsrook.qqq.backend.core.actions.reporting.BufferedRecordPipe;
 import com.kingsrook.qqq.backend.core.actions.reporting.RecordPipe;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.exceptions.QUserFacingException;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.utils.SleepUtils;
 import org.junit.jupiter.api.AfterEach;
@@ -82,6 +84,47 @@ class AsyncRecordPipeLoopTest extends BaseTest
          pipe.terminate();
          assertTrue(producerFinished.await(5, TimeUnit.SECONDS), "Test-owned producer must finish during cleanup");
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** Cancelling the parent job stops the loop, and reaches the supplier (its
+    ** job is cancelled), instead of the work running on (#479, #480).
+    *******************************************************************************/
+   @Test
+   void testParentCancellationStopsLoopAndSupplier() throws Exception
+   {
+      AsyncJobStatus   parentStatus   = new AsyncJobStatus();
+      AsyncJobCallback parentCallback = new NonPersistedAsyncJobCallback(UUID.randomUUID(), parentStatus);
+      RecordPipe       pipe           = new RecordPipe(10);
+      CountDownLatch   producerDone   = new CountDownLatch(1);
+      AtomicInteger    produced       = new AtomicInteger(0);
+
+      assertThatThrownBy(() -> new AsyncRecordPipeLoop().withParentCallback(parentCallback).run("Cancelled parent", null, pipe, callback ->
+      {
+         try
+         {
+            while(!callback.wasCancelRequested())
+            {
+               pipe.addRecord(new QRecord());
+               if(produced.incrementAndGet() == 25)
+               {
+                  parentStatus.setCancelRequested(true);
+               }
+               SleepUtils.sleep(5, TimeUnit.MILLISECONDS);
+            }
+            return (true);
+         }
+         finally
+         {
+            producerDone.countDown();
+         }
+      }, () -> pipe.consumeAvailableRecords().size()))
+         .isInstanceOf(QUserFacingException.class)
+         .hasMessageContaining("cancelled");
+
+      assertTrue(producerDone.await(5, TimeUnit.SECONDS), "The supplier must observe the cancellation");
    }
 
 

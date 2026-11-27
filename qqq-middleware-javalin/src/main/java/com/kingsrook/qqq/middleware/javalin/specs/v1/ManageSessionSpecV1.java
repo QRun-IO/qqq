@@ -245,6 +245,7 @@ public class ManageSessionSpecV1 extends AbstractEndpointSpec<ManageSessionInput
       manageSessionInput.setCodeVerifier(getRequestParam(context, "codeVerifier"));
       manageSessionInput.setRedirectUri(getRequestParam(context, "redirectUri"));
       manageSessionInput.setSessionUUID(getRequestParam(context, "sessionUUID"));
+      manageSessionInput.setUserActivityAgeSeconds(context.header(ExecutorSessionUtils.USER_ACTIVITY_AGE_HEADER));
 
       String authorization = context.header("Authorization");
       if(authorization != null && authorization.startsWith(BASIC_PREFIX))

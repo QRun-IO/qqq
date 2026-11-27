@@ -38,6 +38,7 @@ import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModu
 import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModuleInterface;
 import com.kingsrook.qqq.backend.core.modules.authentication.implementations.Auth0AuthenticationModule;
 import com.kingsrook.qqq.backend.core.modules.authentication.implementations.OAuth2AuthenticationModule;
+import com.kingsrook.qqq.backend.core.modules.authentication.implementations.UserInactivitySupport;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import com.kingsrook.qqq.middleware.javalin.executors.io.ManageSessionInput;
 import com.kingsrook.qqq.middleware.javalin.executors.io.ManageSessionOutputInterface;
@@ -86,6 +87,7 @@ public class ManageSessionExecutor extends AbstractMiddlewareExecutor<ManageSess
       }
       putIfPresent(authContext, "sessionUUID", input.getSessionUUID());
       putIfPresent(authContext, "uuid", input.getSessionUUID());
+      putIfPresent(authContext, UserInactivitySupport.USER_ACTIVITY_AGE_SECONDS_KEY, input.getUserActivityAgeSeconds());
 
       /////////////////////////////////
       // (try to) create the session //

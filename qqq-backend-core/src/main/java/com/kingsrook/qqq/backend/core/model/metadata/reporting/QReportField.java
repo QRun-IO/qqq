@@ -28,7 +28,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 /*******************************************************************************
  ** Field within a report
  *******************************************************************************/
-public class QReportField
+public class QReportField implements Cloneable
 {
    private String     name;
    private String     label;
@@ -53,6 +53,25 @@ public class QReportField
     *******************************************************************************/
    public QReportField()
    {
+   }
+
+
+
+   /*******************************************************************************
+    ** Copy of this field (all of its attributes are immutable values, so a
+    ** shallow copy is independent of the original).
+    *******************************************************************************/
+   @Override
+   public QReportField clone()
+   {
+      try
+      {
+         return ((QReportField) super.clone());
+      }
+      catch(CloneNotSupportedException e)
+      {
+         throw new AssertionError(e);
+      }
    }
 
 

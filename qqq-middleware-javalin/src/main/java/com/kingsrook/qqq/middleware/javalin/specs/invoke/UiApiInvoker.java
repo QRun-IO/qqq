@@ -71,6 +71,7 @@ public class UiApiInvoker
    public static final String INVOKED_BY_HEADER  = "X-QQQ-Invoked-By";
    public static final String TIMEZONE_HEADER    = "X-QQQ-UserTimezone";
    public static final String CLIENT_CHANNEL_HEADER = "X-QQQ-Client";
+   public static final String USER_ACTIVITY_AGE_HEADER = "X-QQQ-User-Activity-Age";
 
    /*******************************************************************************
     ** Credentials and the client channel are always set server side. Reserve all
@@ -78,7 +79,7 @@ public class UiApiInvoker
     ** request metadata, even when an optional server-side value is absent.
     *******************************************************************************/
    private static final List<String> RESERVED_HEADERS = List.of("Cookie", "Authorization", "X-Api-Key", "Content-Type", "Accept",
-      CLIENT_CHANNEL_HEADER, INVOKED_BY_HEADER, TIMEZONE_HEADER, UiApiInProcessSessions.HEADER);
+      CLIENT_CHANNEL_HEADER, INVOKED_BY_HEADER, TIMEZONE_HEADER, UiApiInProcessSessions.HEADER, USER_ACTIVITY_AGE_HEADER);
 
    private static final ThreadLocal<Integer> DEPTH = ThreadLocal.withInitial(() -> 0);
 

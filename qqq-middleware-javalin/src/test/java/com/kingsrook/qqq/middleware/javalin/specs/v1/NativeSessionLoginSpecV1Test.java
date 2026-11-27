@@ -139,7 +139,7 @@ class NativeSessionLoginSpecV1Test extends SpecTestBase
    void configuredPublicDescriptorAndFeature()
    {
       JSONObject version = new JSONObject(Unirest.get(getBaseUrlAndPath() + "/version").asString().getBody());
-      assertEquals("1.11.0", version.getString("apiVersion"));
+      assertEquals("1.12.0", version.getString("apiVersion"));
       assertTrue(version.getJSONArray("features").toList().contains("nativeSessionLogin"));
       String body = Unirest.get(getBaseUrlAndPath() + "/metaData/authentication").asString().getBody();
       JSONObject values = new JSONObject(body).getJSONObject("values");

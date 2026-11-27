@@ -94,18 +94,25 @@ public class LogoutSpecV1 extends AbstractEndpointSpec<LogoutInput, LogoutRespon
    public LogoutResponseV1 serveRequest(AbstractMiddlewareVersion abstractMiddlewareVersion, Context context) throws Exception
    {
       context.header("Cache-Control", "no-store");
+      boolean bearer = ExecutorSessionUtils.isBearerAuthorization(context.header("Authorization"));
       try
       {
          return (super.serveRequest(abstractMiddlewareVersion, context));
       }
       finally
       {
-
          ///////////////////////////////////////////////////////////////////////////
          // Expire both cookie aliases even when local invalidation fails.        //
+         // sessionId is also issued (by modules that use it) on every request; a //
+         // stale one would otherwise shadow the next sign-in's sessionUUID.      //
+         // A bearer credential's logout never clears the browser's cookies, and  //
+         // neither does a request refused at the credential boundary (403).      //
          ///////////////////////////////////////////////////////////////////////////
-         context.removeCookie(QJavalinImplementation.SESSION_UUID_COOKIE_NAME);
-         context.removeCookie(QJavalinImplementation.SESSION_ID_COOKIE_NAME);
+         if(!bearer && context.statusCode() != 403)
+         {
+            context.removeCookie(QJavalinImplementation.SESSION_UUID_COOKIE_NAME);
+            context.removeCookie(QJavalinImplementation.SESSION_ID_COOKIE_NAME);
+         }
       }
    }
 
@@ -119,11 +126,12 @@ public class LogoutSpecV1 extends AbstractEndpointSpec<LogoutInput, LogoutRespon
    {
       LogoutInput logoutInput = new LogoutInput();
       logoutInput.setSessionUUID(context.cookie(QJavalinImplementation.SESSION_UUID_COOKIE_NAME));
-      if(logoutInput.getSessionUUID() == null && (context.cookie(QJavalinImplementation.SESSION_ID_COOKIE_NAME) != null || context.header("Authorization") != null))
+      if(logoutInput.getSessionUUID() != null || context.cookie(QJavalinImplementation.SESSION_ID_COOKIE_NAME) != null || context.header("Authorization") != null)
       {
          try
          {
             logoutInput.setSessionUUID(ExecutorSessionUtils.setupSession(context, qInstance).getUuid());
+            checkCredentialScopeOperation(context);
          }
          catch(QAuthenticationException ignored)
          {

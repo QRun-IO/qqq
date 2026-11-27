@@ -55,6 +55,7 @@ import com.kingsrook.qqq.backend.core.model.actions.AbstractTableActionInput;
 import com.kingsrook.qqq.backend.core.model.actions.consistentread.ConsistentReadInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryLockMode;
 import com.kingsrook.qqq.backend.core.model.metadata.QBackendMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableBackendDetails;
@@ -86,11 +87,33 @@ public class RDBMSBackendModule implements QBackendModuleInterface
 {
    private static final QLogger LOG = QLogger.getLogger(RDBMSBackendModule.class);
 
+   ///////////////////////////////////////////////////////////////////////////////////
+   // how long one statement of findMissingColumns may take, and the SQLStates    //
+   // that mean "there is no such column" (42703 on PostgreSQL, 42S22 on MySQL    //
+   // and H2) and "there is no such table" (42P01 on PostgreSQL, 42S02 on MySQL   //
+   // and H2)                                                                      //
+   ///////////////////////////////////////////////////////////////////////////////////
+   static final int COLUMN_PROBE_TIMEOUT_SECONDS = 5;
+
+   private static final Set<String> UNDEFINED_COLUMN_SQL_STATES = Set.of("42703", "42S22");
+   private static final Set<String> UNDEFINED_TABLE_SQL_STATES  = Set.of("42P01", "42S02");
+
    public static final String NAME = "rdbms";
 
    static
    {
       QBackendModuleDispatcher.registerBackendModule(new RDBMSBackendModule());
+   }
+
+
+
+   /*******************************************************************************
+    ** Close only this application's providers after all dependent work stops.
+    *******************************************************************************/
+   @Override
+   public void afterApplicationStop(QInstance instance)
+   {
+      ConnectionManager.closeConnectionProviders(instance);
    }
 
    /*******************************************************************************
@@ -110,7 +133,8 @@ public class RDBMSBackendModule implements QBackendModuleInterface
          @Override
          public HealthCheckOutcome run(HealthCheckInput input)
          {
-            try(Connection connection = ConnectionManager.getConnection(rdbms);
+            QInstance owner = input.getQInstance() == null ? QContext.getQInstance() : input.getQInstance();
+            try(Connection connection = ConnectionManager.getConnection(owner, rdbms);
                 Statement statement = connection.createStatement())
             {
                long remaining = Duration.between(Instant.now(), input.getDeadline()).toMillis();
@@ -132,7 +156,12 @@ public class RDBMSBackendModule implements QBackendModuleInterface
                return (HealthCheckOutcome.down(HealthRedactor.redactThrowable(e)));
             }
 
-            return (withPoolMetrics(HealthCheckOutcome.up("Database reachable"), rdbms));
+            HealthCheckOutcome outcome = HealthCheckOutcome.up("Database reachable").withDetails(new HealthDetails().withValue("vendor", rdbms.getVendor()));
+            if(!com.kingsrook.qqq.backend.core.health.HealthChecksMetaData.ofOrWithNew(owner).getNodeLocalChecksEnabled() && !ConnectionManager.getPoolMetrics(owner, rdbms).isEmpty())
+            {
+               return (withPoolMetrics(outcome, owner, rdbms));
+            }
+            return (outcome);
          }
       });
    }
@@ -140,19 +169,45 @@ public class RDBMSBackendModule implements QBackendModuleInterface
 
 
    /*******************************************************************************
+    ** Pool pressure is JVM-local; shared connectivity checks do not own this state.
+    *******************************************************************************/
+   @Override
+   public HealthCheck getNodeLocalHealthCheck(QBackendMetaData backend)
+   {
+      if(((RDBMSBackendMetaData) backend).getConnectionProvider() == null)
+      {
+         return (null);
+      }
+      return (input -> withPoolMetrics(HealthCheckOutcome.up("Connection pool healthy"),
+         input.getQInstance() == null ? QContext.getQInstance() : input.getQInstance(), (RDBMSBackendMetaData) backend));
+   }
+
+
+
+   /*******************************************************************************
     ** Add the backend's connection pool gauges (when it has a pool) as metrics
-    ** and details. Threads waiting for a checkout, or suspected leaked
-    ** connections, make a reachable database DEGRADED.
+    ** and details. Only sustained waits, new checkout timeouts or active leaks
+    ** degrade pool health; already failed connectivity is never weakened.
     *******************************************************************************/
    public static HealthCheckOutcome withPoolMetrics(HealthCheckOutcome outcome, RDBMSBackendMetaData rdbms)
+   {
+      return withPoolMetrics(outcome, QContext.getQInstance(), rdbms);
+   }
+
+
+
+   /*******************************************************************************
+    ** Explicit application ownership keeps health results out of foreign pools.
+    *******************************************************************************/
+   public static HealthCheckOutcome withPoolMetrics(HealthCheckOutcome outcome, QInstance owner, RDBMSBackendMetaData rdbms)
    {
       HealthDetails details = new HealthDetails().withValue("vendor", rdbms.getVendor());
       outcome.withDetails(details);
 
-      Map<String, Number> pool = ConnectionManager.getPoolMetrics(rdbms);
+      Map<String, Number> pool = ConnectionManager.getPoolMetrics(owner, rdbms);
       if(pool.isEmpty())
       {
-         return (outcome);
+         return (outcome.getStatus() == HealthStatus.UP ? outcome.withStatus(HealthStatus.UNKNOWN).withMessage("Connection pool not initialized or not pooled") : outcome);
       }
 
       List<HealthMetric> metrics = new ArrayList<>();
@@ -163,11 +218,13 @@ public class RDBMSBackendModule implements QBackendModuleInterface
       });
       outcome.withMetrics(metrics);
 
-      long waiting = pool.getOrDefault("threadsAwaitingCheckout", 0).longValue();
-      long leaks   = pool.getOrDefault("suspectedLeaks", 0).longValue();
-      if(waiting > 0 || leaks > 0)
+      HealthStatus pressure = ConnectionManager.getPoolPressureStatus(owner, rdbms, pool);
+      if(outcome.getStatus() == HealthStatus.UP && pressure != HealthStatus.UP)
       {
-         outcome.withStatus(HealthStatus.DEGRADED).withMessage("Database reachable; connection pool under pressure (" + waiting + " waiting, " + leaks + " suspected leaks)");
+         outcome.withStatus(pressure).withMessage(pressure == HealthStatus.DEGRADED
+            ? "Connection pool pressure (" + pool.get("threadsAwaitingCheckout") + " waiting, " + pool.get("suspectedLeaks")
+               + " suspected leaks, " + pool.get("checkoutTimeouts") + " total checkout timeouts): sustained waiters, new timeout or active leak"
+            : "Connection pool metrics unavailable");
       }
       return (outcome);
    }
@@ -289,14 +346,16 @@ public class RDBMSBackendModule implements QBackendModuleInterface
    @Override
    public QBackendTransaction openTransaction(AbstractTableActionInput input) throws QException
    {
+      Connection connection = null;
       try
       {
          LOG.debug("Opening transaction");
-         Connection connection = AbstractRDBMSAction.getConnection(input);
+         connection = AbstractRDBMSAction.getConnection(input);
          return (new RDBMSTransaction(connection));
       }
       catch(Exception e)
       {
+         closeFailedTransactionConnection(connection, e);
          throw new QException("Error opening transaction: " + e.getMessage(), e);
       }
    }
@@ -309,6 +368,7 @@ public class RDBMSBackendModule implements QBackendModuleInterface
    @Override
    public Optional<QBackendTransaction> openConsistentReadTransaction(ConsistentReadInput input) throws QException
    {
+      Connection connection = null;
       try
       {
          RDBMSBackendMetaData backend = (RDBMSBackendMetaData) QContext.getQInstance().getBackend(input.getBackendName());
@@ -323,18 +383,143 @@ public class RDBMSBackendModule implements QBackendModuleInterface
          }
 
          LOG.debug("Opening consistent-read transaction", logPair("backendName", input.getBackendName()));
-         Connection connection = ConnectionManager.getConnection(backend);
+         connection = ConnectionManager.getConnection(backend);
          return (Optional.of(new RDBMSConsistentReadTransaction(connection, backend.getActionStrategy(), input)));
       }
       catch(QException e)
       {
+         closeFailedTransactionConnection(connection, e);
          throw (e);
       }
       catch(Exception e)
       {
+         closeFailedTransactionConnection(connection, e);
          throw new QException("Error opening consistent-read transaction: " + e.getMessage(), e);
       }
    }
+
+
+   /*******************************************************************************
+    ** No transaction owner was returned: close its acquired checkout, preserving
+    ** the primary failure. JDBC close is a no-op if subclass cleanup closed it.
+    *******************************************************************************/
+   private static void closeFailedTransactionConnection(Connection connection, Exception failure)
+   {
+      if(connection != null)
+      {
+         try
+         {
+            connection.close();
+         }
+         catch(Exception closeFailure)
+         {
+            if(closeFailure != failure)
+            {
+               failure.addSuppressed(closeFailure);
+            }
+         }
+      }
+   }
+
+
+   /*******************************************************************************
+    ** Ask the database which of a table's columns are missing: a statement that
+    ** selects the column and returns no rows is refused, with the SQLState for an
+    ** undefined column, when the column is not there.  Nothing else is read as
+    ** "missing":
+    ** - a table that is not there at all (the SQLState for an undefined table) has
+    **   no missing columns;
+    ** - any other refusal (the account may not read the table or the column, the
+    **   table is locked, the statement timed out) is logged once, with the table's
+    **   name and the SQLState, as "could not check", and reports nothing;
+    ** - a database that cannot be reached is an exception.
+    ** Each statement gives up after COLUMN_PROBE_TIMEOUT_SECONDS (not configurable).
+    ** A backend whose connection depends on a variant cannot be asked without one.
+    *******************************************************************************/
+   @Override
+   public List<String> findMissingColumns(QBackendMetaData backend, QTableMetaData table, Collection<String> fieldNames) throws QException
+   {
+      List<String> rs = new ArrayList<>();
+      if(!(backend instanceof RDBMSBackendMetaData rdbmsBackend) || Boolean.TRUE.equals(backend.getUsesVariants()))
+      {
+         return (rs);
+      }
+
+      Connection connection;
+      try
+      {
+         connection = ConnectionManager.getConnection(rdbmsBackend);
+      }
+      catch(SQLException e)
+      {
+         throw new QException("Could not connect to the database of backend " + backend.getName() + " to check its columns: " + e.getMessage(), e);
+      }
+
+      try(connection)
+      {
+         String quote     = rdbmsBackend.getActionStrategy().getIdentifierQuoteString();
+         String tableName = AbstractRDBMSAction.getTableName(table);
+         String sqlState  = probe(connection, "1", quote + tableName + quote);
+         if(sqlState != null)
+         {
+            if(!UNDEFINED_TABLE_SQL_STATES.contains(sqlState))
+            {
+               LOG.warn("Could not check a table for its standard date columns as the application started: the database refused to read it.", logPair("tableName", tableName), logPair("sqlState", sqlState));
+            }
+            return (rs);
+         }
+
+         for(String fieldName : fieldNames)
+         {
+            String column = AbstractRDBMSAction.getColumnName(table.getField(fieldName));
+            sqlState = probe(connection, quote + column + quote, quote + tableName + quote);
+            if(sqlState == null)
+            {
+               continue;
+            }
+
+            if(UNDEFINED_COLUMN_SQL_STATES.contains(sqlState))
+            {
+               rs.add(tableName + "." + column);
+            }
+            else
+            {
+               LOG.warn("Could not check a table for its standard date columns as the application started: the database refused to read a column.", logPair("tableName", tableName), logPair("columnName", column), logPair("sqlState", sqlState));
+               return (rs);
+            }
+         }
+      }
+      catch(SQLException e)
+      {
+         LOG.warn("Error closing the connection used to check a table's columns", e, logPair("tableName", table.getName()));
+      }
+
+      return (rs);
+   }
+
+
+
+   /*******************************************************************************
+    ** Ask the database to select the expression from the table (no rows come
+    ** back).  Null when it accepted; otherwise the SQLState of its refusal ("" when
+    ** the driver gave none).
+    *******************************************************************************/
+   private static String probe(Connection connection, String expression, String table)
+   {
+      try(Statement statement = connection.createStatement())
+      {
+         statement.setQueryTimeout(COLUMN_PROBE_TIMEOUT_SECONDS);
+         try(ResultSet ignored = statement.executeQuery("SELECT " + expression + " FROM " + table + " WHERE 1 = 0"))
+         {
+            return (null);
+         }
+      }
+      catch(SQLException e)
+      {
+         return (e.getSQLState() == null ? "" : e.getSQLState());
+      }
+   }
+
 
 
    /*******************************************************************************

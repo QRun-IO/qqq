@@ -203,7 +203,7 @@ public class IsolatedSpaRouteProvider implements QJavalinRouteProviderInterface
          }
          catch(URISyntaxException e)
          {
-            throw new IllegalArgumentException("Invalid static files resource: " + staticFilesPath, e);
+            throw new RuntimeException("Invalid file system resource: " + staticFilesPath, e);
          }
          staticFileConfig.hostedPath = spaPath;
          staticFileConfig.location = Location.EXTERNAL;
@@ -613,7 +613,7 @@ public class IsolatedSpaRouteProvider implements QJavalinRouteProviderInterface
                   fileName = spaIndexFile.substring(spaIndexFile.lastIndexOf('/') + 1);
                }
 
-               File indexFile = new File(new File(resource.toURI()), fileName);
+               File indexFile = Path.of(resource.toURI()).resolve(fileName).toFile();
                LOG.debug("Loading SPA index from filesystem",
                   logPair("indexFile", indexFile.getAbsolutePath()),
                   logPair("exists", indexFile.exists()));

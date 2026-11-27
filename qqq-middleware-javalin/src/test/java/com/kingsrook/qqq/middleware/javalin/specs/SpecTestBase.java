@@ -102,6 +102,10 @@ public abstract class SpecTestBase
    @BeforeEach
    void beforeEach() throws Exception
    {
+      //////////////////////////////////////////////////////////////////////
+      // Restart each fixture and let the OS reserve an available port.  //
+      // A guessed or incremented port may belong to an unrelated server. //
+      //////////////////////////////////////////////////////////////////////
       if(service != null)
       {
          service.stop();

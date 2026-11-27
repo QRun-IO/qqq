@@ -210,6 +210,33 @@ The context exposes the instance, session and transaction. Inner queries reuse
 the transaction only within the same backend; a different backend cannot share
 that transaction.
 
+The criterion's field and the selected field may differ in type in one way: an
+integer (`INTEGER` or `LONG`) on one side and a string on the other, as with a
+link table that keeps the keys of any table as text. On PostgreSQL, SQLite and
+H2 the native SELECT compares them as text, by rendering the integer side with
+the backend strategy's `getIntegerAsStringExpression` (PostgreSQL and SQLite
+`CAST(x AS TEXT)`, H2 `CAST(x AS VARCHAR(20))`). Text that is not a number
+matches no key and is never an error, and the string column keeps its index. The
+integer column's own index does not serve this comparison; where a small
+sub-query filters a large table, an index on the same expression restores it
+(PostgreSQL: `CREATE INDEX ... ON ticket ((CAST(id AS TEXT)))`). Fields of one
+type are compared exactly as written.
+
+Compared as text, a number key matches only the canonical decimal text of the
+number. Stored text such as `01`, `+1`, `-0`, `1_000` or a number with
+surrounding spaces does not match; on H2, `01`, `+1`, `-0` and surrounding
+spaces matched before. The rule goes by the field types in the meta-data, so a
+field declared as a string over a column that is really an integer now fails on
+PostgreSQL in this comparison (text against integer); declare its real type.
+
+MySQL, Aurora MySQL and MariaDB (any vendor name that contains `mysql` or
+`mariadb`) are unchanged: the statement carries no cast and the database
+compares the two implicitly. That is fast (it uses the integer column's index),
+but the comparison is made in floating point, so it can match wrongly in rare
+cases: text that is not a number matches key 0, and a key beyond 2^53 matches
+its neighbours. Where a record with key 0 can exist, narrow such a sub-query to
+rows whose text is a number (for a link table, by its table name).
+
 Include the virtual field in the table's `searchFields` to enable default quick
 search. Its `expandSearchTerm` filter is ORed with normal text-field matches.
 Returning null means no match. After trimming, a term beginning with `#` and at

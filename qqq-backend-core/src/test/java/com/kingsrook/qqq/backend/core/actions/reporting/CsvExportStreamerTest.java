@@ -109,6 +109,29 @@ class CsvExportStreamerTest extends BaseTest
 
 
    /*******************************************************************************
+    ** Titles and headers with delimiters, quotes and line feeds are written as
+    ** single quoted cells (as data is), so they can't break record structure (#471).
+    *******************************************************************************/
+   @Test
+   void testTitleAndHeadersAreEscaped() throws Exception
+   {
+      ByteArrayOutputStream out      = new ByteArrayOutputStream();
+      CsvExportStreamer     streamer = new CsvExportStreamer();
+      List<QFieldMetaData> fields = List.of(
+         new QFieldMetaData("a", QFieldType.STRING).withLabel("Say \"Hi\", Bob"),
+         new QFieldMetaData("b", QFieldType.STRING).withLabel("Two\nLines"));
+
+      streamer.start(buildExportInput(out, true, "Sales, \"Q1\"\nDraft"), fields, "label", null);
+
+      String[] lines = out.toString(StandardCharsets.UTF_8).split("\n", -1);
+      assertThat(lines[0]).isEqualTo("\"Sales, \"\"Q1\"\" Draft\"");
+      assertThat(lines[1]).isEqualTo("\"Say \"\"Hi\"\", Bob\",\"Two Lines\"");
+      assertThat(lines).hasSize(3);
+   }
+
+
+
+   /*******************************************************************************
     ** addRecords writes each record as a CSV row after start.
     *******************************************************************************/
    @Test

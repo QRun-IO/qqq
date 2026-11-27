@@ -88,6 +88,13 @@ public class QJavalinTestBase
    public void beforeEach() throws Exception
    {
       TestUtils.primeTestDatabase();
+
+      ////////////////////////////////////////////////////////////////////
+      // session cookies are a JVM-wide static that an earlier test's    //
+      // QApplicationJavalinServer.start() may have turned HttpOnly; put //
+      // the default back so the order tests run in does not matter.     //
+      ////////////////////////////////////////////////////////////////////
+      QJavalinImplementation.setSessionCookieHttpOnly(false);
    }
 
 

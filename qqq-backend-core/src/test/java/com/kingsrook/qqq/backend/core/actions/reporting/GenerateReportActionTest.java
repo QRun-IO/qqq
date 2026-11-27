@@ -45,6 +45,8 @@ import com.kingsrook.qqq.backend.core.actions.reporting.excel.poi.ExcelPoiBasedS
 import com.kingsrook.qqq.backend.core.actions.reporting.excel.poi.PoiExcelStylerInterface;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.exceptions.QReportingException;
+import com.kingsrook.qqq.backend.core.model.actions.reporting.ExportInput;
 import com.kingsrook.qqq.backend.core.model.actions.reporting.ReportDestination;
 import com.kingsrook.qqq.backend.core.model.actions.reporting.ReportFormat;
 import com.kingsrook.qqq.backend.core.model.actions.reporting.ReportInput;
@@ -56,6 +58,7 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperat
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterCriteria;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterOrderBy;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
+import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.DisplayFormat;
@@ -1074,6 +1077,232 @@ public class GenerateReportActionTest extends BaseTest
       reportInput.setReportDestination(new ReportDestination().withReportFormat(ReportFormat.JSON).withReportOutputStream(new ByteArrayOutputStream()));
       assertThatThrownBy(() -> new GenerateReportAction().execute(reportInput))
          .hasMessageContaining("Missing value for criteria on field: birthDate");
+   }
+
+
+
+
+   /*******************************************************************************
+    ** A data source used by two TABLE views feeds its summary once (not once per
+    ** table view) (#475) - and totals used by a formula are available even when
+    ** the total row is hidden (#477).
+    *******************************************************************************/
+   @Test
+   void testSummaryOverTwoTableViewsWithHiddenTotalRow() throws Exception
+   {
+      QInstance qInstance = QContext.getQInstance();
+      QReportMetaData report = new QReportMetaData()
+         .withName(REPORT_NAME)
+         .withDataSources(List.of(new QReportDataSource().withName("persons").withSourceTable(TestUtils.TABLE_NAME_PERSON_MEMORY).withQueryFilter(new QQueryFilter())))
+         .withViews(List.of(
+            new QReportView().withName("table1").withLabel("Table 1").withDataSourceName("persons").withType(ReportType.TABLE)
+               .withColumns(List.of(new QReportField().withName("id"))),
+            new QReportView().withName("table2").withLabel("Table 2").withDataSourceName("persons").withType(ReportType.TABLE)
+               .withColumns(List.of(new QReportField().withName("firstName"))),
+            new QReportView().withName("summary").withLabel("Summary").withDataSourceName("persons").withType(ReportType.SUMMARY)
+               .withSummaryFields(List.of("firstName"))
+               .withIncludeTotalRow(false)
+               .withOrderByFields(List.of(new QFilterOrderBy("firstName")))
+               .withColumns(List.of(
+                  new QReportField().withName("personCount").withLabel("Person Count").withFormula("${pivot.count.id}"),
+                  new QReportField().withName("share").withLabel("Share").withFormula("=DIVIDE(${pivot.count.id},${total.count.id})")))));
+      qInstance.addReport(report);
+      insertPersonRecords(qInstance);
+
+      JSONArray  summaryRows = new JSONArray(runToString(ReportFormat.JSON, report.getName())).getJSONObject(2).getJSONArray("data");
+      JSONObject darin       = summaryRows.getJSONObject(0);
+      assertEquals("Darin", darin.getString("firstName"));
+      assertEquals(3, darin.getInt("personCount"));
+      assertEquals(0, new BigDecimal("0.5").compareTo(darin.getBigDecimal("share")));
+      assertEquals(3, summaryRows.length());
+   }
+
+
+
+   /*******************************************************************************
+    ** Each summary view's totals come from its own data source only - not mixed
+    ** with another view's (#476).
+    *******************************************************************************/
+   @Test
+   void testSummaryTotalsAreScopedToTheirView() throws Exception
+   {
+      QInstance qInstance = QContext.getQInstance();
+      QReportMetaData report = new QReportMetaData()
+         .withName(REPORT_NAME)
+         .withDataSources(List.of(
+            new QReportDataSource().withName("persons").withSourceTable(TestUtils.TABLE_NAME_PERSON_MEMORY).withQueryFilter(new QQueryFilter()),
+            new QReportDataSource().withName("shapes").withSourceTable(TestUtils.TABLE_NAME_SHAPE).withQueryFilter(new QQueryFilter())))
+         .withViews(List.of(
+            new QReportView().withName("personSummary").withLabel("People").withDataSourceName("persons").withType(ReportType.SUMMARY)
+               .withSummaryFields(List.of("firstName")).withIncludeTotalRow(true)
+               .withColumns(List.of(new QReportField().withName("count").withLabel("Count").withFormula("${pivot.count.id}"))),
+            new QReportView().withName("shapeSummary").withLabel("Shapes").withDataSourceName("shapes").withType(ReportType.SUMMARY)
+               .withSummaryFields(List.of("name")).withIncludeTotalRow(true)
+               .withColumns(List.of(new QReportField().withName("count").withLabel("Count").withFormula("${pivot.count.id}")))));
+      qInstance.addReport(report);
+      insertPersonRecords(qInstance);
+      TestUtils.insertDefaultShapes(qInstance);
+
+      JSONArray views      = new JSONArray(runToString(ReportFormat.JSON, report.getName()));
+      JSONArray personRows = views.getJSONObject(0).getJSONArray("data");
+      JSONArray shapeRows  = views.getJSONObject(1).getJSONArray("data");
+      assertEquals(6, personRows.getJSONObject(personRows.length() - 1).getInt("count"));
+      assertEquals(3, shapeRows.getJSONObject(shapeRows.length() - 1).getInt("count"));
+   }
+
+
+
+   /*******************************************************************************
+    ** A SUMMARY view's customizer runs (before its data is grouped/rendered) -
+    ** not only TABLE views' customizers (#482).
+    *******************************************************************************/
+   @Test
+   void testSummaryViewCustomizer() throws Exception
+   {
+      QInstance qInstance = QContext.getQInstance();
+      QReportMetaData report = defineSimplePersonTableAndSummaryByFirstNameReport();
+      report.getViews().get(1).setViewCustomizer(new QCodeReference(AddExtraCountColumnCustomizer.class));
+      qInstance.addReport(report);
+      insertPersonRecords(qInstance);
+
+      JSONArray summaryRows = new JSONArray(runToString(ReportFormat.JSON, report.getName())).getJSONObject(1).getJSONArray("data");
+      assertEquals(3, summaryRows.getJSONObject(0).getInt("extraCount"));
+      assertEquals(1, report.getViews().get(1).getColumns().size());
+   }
+
+
+
+   /***************************************************************************
+    ** view customizer that adds a column (to the clone it is given)
+    ***************************************************************************/
+   public static class AddExtraCountColumnCustomizer implements java.util.function.Function<QReportView, QReportView>
+   {
+      /***************************************************************************
+       **
+       ***************************************************************************/
+      @Override
+      public QReportView apply(QReportView view)
+      {
+         view.getColumns().add(new QReportField().withName("extraCount").withLabel("Extra Count").withFormula("${pivot.count.id}"));
+         return (view);
+      }
+   }
+
+
+
+
+   /*******************************************************************************
+    ** The export streamer is closed once, whether the report succeeds or fails -
+    ** and a close error does not replace the report's own error (#467).
+    *******************************************************************************/
+   @Test
+   void testStreamerIsClosedOnSuccessAndFailure() throws Exception
+   {
+      QInstance qInstance = QContext.getQInstance();
+      QReportMetaData report = defineSimplePersonTableAndSummaryByFirstNameReport();
+      qInstance.addReport(report);
+      insertPersonRecords(qInstance);
+
+      LifecycleStreamer.reset(false, false);
+      runWithStreamer(report.getName());
+      assertEquals(1, LifecycleStreamer.closeCount);
+
+      LifecycleStreamer.reset(true, false);
+      assertThatThrownBy(() -> runWithStreamer(report.getName())).hasMessageContaining("addRecords failed");
+      assertEquals(1, LifecycleStreamer.closeCount);
+
+      LifecycleStreamer.reset(true, true);
+      assertThatThrownBy(() -> runWithStreamer(report.getName()))
+         .hasMessageContaining("addRecords failed")
+         .satisfies(e -> assertThat(e.getSuppressed()).anyMatch(s -> s.getMessage().contains("close failed")));
+      assertEquals(1, LifecycleStreamer.closeCount);
+   }
+
+
+
+   /***************************************************************************
+    **
+    ***************************************************************************/
+   private void runWithStreamer(String reportName) throws QException
+   {
+      ReportInput reportInput = new ReportInput();
+      reportInput.setReportName(reportName);
+      reportInput.setReportDestination(new ReportDestination().withReportFormat(ReportFormat.JSON).withReportOutputStream(new ByteArrayOutputStream()));
+      reportInput.setOverrideExportStreamerSupplier(LifecycleStreamer::new);
+      new GenerateReportAction().execute(reportInput);
+   }
+
+
+
+   /***************************************************************************
+    ** streamer that records close calls, and can fail on demand
+    ***************************************************************************/
+   public static class LifecycleStreamer implements ExportStreamerInterface
+   {
+      static int     closeCount  = 0;
+      static boolean failRecords = false;
+      static boolean failClose   = false;
+
+
+
+      /***************************************************************************
+       **
+       ***************************************************************************/
+      static void reset(boolean failRecords, boolean failClose)
+      {
+         LifecycleStreamer.closeCount = 0;
+         LifecycleStreamer.failRecords = failRecords;
+         LifecycleStreamer.failClose = failClose;
+      }
+
+
+
+      /***************************************************************************
+       **
+       ***************************************************************************/
+      @Override
+      public void start(ExportInput exportInput, List<QFieldMetaData> fields, String label, QReportView view)
+      {
+      }
+
+
+
+      /***************************************************************************
+       **
+       ***************************************************************************/
+      @Override
+      public void addRecords(List<QRecord> recordList) throws QReportingException
+      {
+         if(failRecords)
+         {
+            throw (new QReportingException("addRecords failed"));
+         }
+      }
+
+
+
+      /***************************************************************************
+       **
+       ***************************************************************************/
+      @Override
+      public void finish()
+      {
+      }
+
+
+
+      /***************************************************************************
+       **
+       ***************************************************************************/
+      @Override
+      public void close() throws QReportingException
+      {
+         closeCount++;
+         if(failClose)
+         {
+            throw (new QReportingException("close failed"));
+         }
+      }
    }
 
 }

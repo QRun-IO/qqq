@@ -18,7 +18,7 @@
  * limitations under the License.
  */
 
-package com.kingsrook.qqq.backend.core.actions.collaboration;
+package com.kingsrook.qqq.backend.core.actions.records.features;
 
 
 import java.util.ArrayList;
@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.WeakHashMap;
+import com.kingsrook.qqq.backend.core.actions.collaboration.RuntimeMetaDataOverlay;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.collaboration.RecordFeature;
 import com.kingsrook.qqq.backend.core.model.metadata.collaboration.RecordFeatureOverride;
@@ -51,9 +52,10 @@ public class RecordFeaturesResolver
 
 
    /*******************************************************************************
-    **
+    ** Drop the cached resolutions of an instance.  Public so the runtime
+    ** metadata overlay (actions.collaboration) can call it on refresh.
     *******************************************************************************/
-   static void invalidate(QInstance instance)
+   public static void invalidate(QInstance instance)
    {
       CACHE.remove(instance);
    }

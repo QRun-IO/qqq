@@ -23,6 +23,7 @@ package com.kingsrook.qqq.backend.core.actions.tables;
 
 import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -30,7 +31,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import com.kingsrook.qqq.backend.core.actions.ActionHelper;
-import com.kingsrook.qqq.backend.core.actions.collaboration.RecordReferenceSecurityHelper;
 import com.kingsrook.qqq.backend.core.actions.customizers.QCodeLoader;
 import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizerInterface;
 import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizers;
@@ -40,6 +40,7 @@ import com.kingsrook.qqq.backend.core.actions.permissions.CorePermissionEnforcer
 import com.kingsrook.qqq.backend.core.actions.permissions.PermissionEnforcement;
 import com.kingsrook.qqq.backend.core.actions.permissions.TablePermissionSubType;
 import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.FieldAccessHelper;
+import com.kingsrook.qqq.backend.core.actions.records.references.RecordReferenceSecurityHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.GetActionCacheHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.QueryStatManager;
 import com.kingsrook.qqq.backend.core.actions.tables.query.VirtualFieldValueProviders;
@@ -430,6 +431,16 @@ public class GetAction
       queryInput.setFilter(filter);
       queryInput.setCommonParamsFrom(getInput);
       queryInput.setInputSource(getInput.getInputSource());
+
+      ///////////////////////////////////////////////////////////////////////////
+      // carry routing hints (e.g., read-only replica) over to the query.  copy //
+      // the set, so the query can't mutate the caller's get-input hints.       //
+      ///////////////////////////////////////////////////////////////////////////
+      if(getInput.getQueryHints() != null)
+      {
+         queryInput.setQueryHints(EnumSet.copyOf(getInput.getQueryHints()));
+      }
+
       return queryInput;
    }
 

@@ -513,6 +513,38 @@ class QueryStatManagerTest extends BaseTest
 
 
    /*******************************************************************************
+    ** queryStat.sessionId is readable by queryStat.read holders, so it must hold a
+    ** non-reversible correlation digest, never the session UUID itself (#1263).
+    *******************************************************************************/
+   @Test
+   void testSessionIdIsNotStoredInClear() throws Exception
+   {
+      QTableMetaData table = QContext.getQInstance().getTable(TestUtils.TABLE_NAME_PERSON_MEMORY);
+      table.withCapability(Capability.QUERY_STATS);
+
+      String sessionUuid = QContext.getQSession().getUuid();
+      assertThat(sessionUuid).isNotBlank();
+
+      runAllActionsOnPersonTable("Homer");
+
+      String expectedDigest = QueryStatManager.hashSessionId(sessionUuid);
+      assertThat(expectedDigest).hasSize(32).doesNotContain(sessionUuid);
+      assertThat(QueryStatManager.getInstance().getQueryStats())
+         .isNotEmpty()
+         .allMatch(qs -> expectedDigest.equals(qs.getSessionId()))
+         .noneMatch(qs -> sessionUuid.equals(qs.getSessionId()));
+
+      ////////////////////////////////////////////////////////////////////
+      // stable for one session, distinct across sessions, null-tolerant //
+      ////////////////////////////////////////////////////////////////////
+      assertEquals(expectedDigest, QueryStatManager.hashSessionId(sessionUuid));
+      assertThat(QueryStatManager.hashSessionId(sessionUuid + "x")).isNotEqualTo(expectedDigest);
+      assertNull(QueryStatManager.hashSessionId(null));
+   }
+
+
+
+   /*******************************************************************************
     **
     *******************************************************************************/
    @Test

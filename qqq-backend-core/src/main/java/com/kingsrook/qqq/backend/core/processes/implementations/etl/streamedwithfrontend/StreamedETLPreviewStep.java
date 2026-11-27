@@ -23,6 +23,7 @@ package com.kingsrook.qqq.backend.core.processes.implementations.etl.streamedwit
 
 import java.util.ArrayList;
 import java.util.List;
+import com.kingsrook.qqq.backend.core.actions.async.AsyncJobCallback;
 import com.kingsrook.qqq.backend.core.actions.async.AsyncRecordPipeLoop;
 import com.kingsrook.qqq.backend.core.actions.processes.BackendStep;
 import com.kingsrook.qqq.backend.core.actions.reporting.RecordPipe;
@@ -127,15 +128,28 @@ public class StreamedETLPreviewStep extends BaseStreamedETLStep implements Backe
       //    return;
       // }
 
-      List<QRecord> previewRecordList = new ArrayList<>();
-      new AsyncRecordPipeLoop().run("StreamedETLPreview>Extract>" + runBackendStepInput.getProcessName(), PROCESS_OUTPUT_RECORD_LIST_LIMIT, recordPipe, (status) ->
-         {
-            runBackendStepInput.setAsyncJobCallback(status);
-            extractStep.run(runBackendStepInput, runBackendStepOutput);
-            return (runBackendStepOutput);
-         },
-         () -> (consumeRecordsFromPipe(recordPipe, transformStep, runBackendStepInput, runBackendStepOutput, previewRecordList))
-      );
+      ////////////////////////////////////////////////////////////////////////////
+      // the extract runs with the loop's (child) job callback - so the preview //
+      // limit's cancellation reaches its query - but the step input's own      //
+      // (parent) callback is restored after, not left replaced by the child's. //
+      ////////////////////////////////////////////////////////////////////////////
+      List<QRecord>    previewRecordList = new ArrayList<>();
+      AsyncJobCallback parentCallback    = runBackendStepInput.hasAsyncJobCallback() ? runBackendStepInput.getAsyncJobCallback() : null;
+      try
+      {
+         new AsyncRecordPipeLoop().withParentCallback(parentCallback).run("StreamedETLPreview>Extract>" + runBackendStepInput.getProcessName(), PROCESS_OUTPUT_RECORD_LIST_LIMIT, recordPipe, (status) ->
+            {
+               runBackendStepInput.setAsyncJobCallback(status);
+               extractStep.run(runBackendStepInput, runBackendStepOutput);
+               return (runBackendStepOutput);
+            },
+            () -> (consumeRecordsFromPipe(recordPipe, transformStep, runBackendStepInput, runBackendStepOutput, previewRecordList))
+         );
+      }
+      finally
+      {
+         runBackendStepInput.setAsyncJobCallback(parentCallback);
+      }
 
       updateRecordsWithDisplayValuesAndPossibleValues(runBackendStepInput, previewRecordList);
       runBackendStepOutput.setRecords(previewRecordList);

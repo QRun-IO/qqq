@@ -65,6 +65,13 @@ public class RunScheduledReportExecuteStep implements BackendStep
    public void run(RunBackendStepInput runBackendStepInput, RunBackendStepOutput runBackendStepOutput) throws QException
    {
       Integer scheduledReportId = null;
+
+      ////////////////////////////////////////////////////////////////////////////
+      // the report runs as the schedule's owner (for their security keys) - but //
+      // the caller's session is restored afterward, so work that continues on   //
+      // this thread does not run as the owner.                                 //
+      ////////////////////////////////////////////////////////////////////////////
+      QSession callerSession = QContext.getQSession();
       try
       {
          List<QRecord> records = runBackendStepInput.getRecords();
@@ -123,6 +130,10 @@ public class RunScheduledReportExecuteStep implements BackendStep
       {
          LOG.warn("Error running scheduled report", e, logPair("id", scheduledReportId));
          throw (new QException("Error running scheduled report", e));
+      }
+      finally
+      {
+         QContext.setQSession(callerSession);
       }
    }
 

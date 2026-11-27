@@ -32,7 +32,6 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonInclude.Include;
-import com.kingsrook.qqq.backend.core.actions.collaboration.RecordFeatureSummaryHelper;
 import com.kingsrook.qqq.backend.core.actions.collaboration.RuntimeMetaDataOverlay;
 import com.kingsrook.qqq.backend.core.actions.metadata.personalization.TableMetaDataPersonalizerAction;
 import com.kingsrook.qqq.backend.core.actions.permissions.CorePermissionEnforcer;
@@ -40,6 +39,7 @@ import com.kingsrook.qqq.backend.core.actions.permissions.PermissionsHelper;
 import com.kingsrook.qqq.backend.core.actions.permissions.TablePermissionSubType;
 import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.FieldAccessHelper;
 import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.FieldAccessTier;
+import com.kingsrook.qqq.backend.core.actions.records.features.RecordFeatureSummaryHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.picker.RelatedRecordPickerAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
@@ -61,6 +61,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.help.HelpContentVisibility;
 import com.kingsrook.qqq.backend.core.model.metadata.help.QHelpContent;
 import com.kingsrook.qqq.backend.core.model.metadata.layout.QIcon;
 import com.kingsrook.qqq.backend.core.model.metadata.menus.QMenu;
+import com.kingsrook.qqq.backend.core.model.metadata.permissions.QPermissionRules;
 import com.kingsrook.qqq.backend.core.model.metadata.sharing.ShareableTableMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.Association;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.Capability;
@@ -280,9 +281,9 @@ public class QFrontendTableMetaData
       setCapabilities(backendForTable, tableMetaData);
 
       readPermission = PermissionsHelper.hasTablePermission(actionInput, tableMetaData.getName(), TablePermissionSubType.READ);
-      insertPermission = PermissionsHelper.hasTablePermission(actionInput, tableMetaData.getName(), TablePermissionSubType.INSERT);
-      editPermission = PermissionsHelper.hasTablePermission(actionInput, tableMetaData.getName(), TablePermissionSubType.EDIT);
-      deletePermission = PermissionsHelper.hasTablePermission(actionInput, tableMetaData.getName(), TablePermissionSubType.DELETE);
+      insertPermission = hasWritePermission(actionInput, tableMetaData, TablePermissionSubType.INSERT);
+      editPermission = hasWritePermission(actionInput, tableMetaData, TablePermissionSubType.EDIT);
+      deletePermission = hasWritePermission(actionInput, tableMetaData, TablePermissionSubType.DELETE);
 
       ///////////////////////////////////////////////////////////////////////////////
       // advertise search fields only to sessions that may search (read) the table //
@@ -309,6 +310,36 @@ public class QFrontendTableMetaData
       }
 
       this.helpContents = HelpContentVisibility.filter(tableMetaData.getHelpContent());
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether to offer a write of the table.  A table with a custom permission
+    ** checker is asked with an input of the kind the write itself uses (as the
+    ** bulk processes ask), not with the input of the meta data request: a checker
+    ** written before it was told the permission sub-type knows a write only by
+    ** the class of its input, and answered this question as it answers a read -
+    ** so the interface offered Create, Edit and Delete that the write then
+    ** refused.  A checker that fails on the bare input is taken to refuse.
+    *******************************************************************************/
+   private static boolean hasWritePermission(AbstractActionInput actionInput, QTableMetaData tableMetaData, TablePermissionSubType permissionSubType)
+   {
+      QPermissionRules rules = PermissionsHelper.getEffectivePermissionRules(tableMetaData, QContext.getQInstance());
+      if(rules == null || rules.getCustomPermissionChecker() == null)
+      {
+         return (PermissionsHelper.hasTablePermission(actionInput, tableMetaData.getName(), permissionSubType));
+      }
+
+      try
+      {
+         return (PermissionsHelper.hasTablePermission(PermissionsHelper.tableActionInputFor(tableMetaData.getName(), permissionSubType), tableMetaData.getName(), permissionSubType));
+      }
+      catch(RuntimeException e)
+      {
+         LOG.warn("Custom permission checker failed when asked whether to offer a write; not offering it", e, logPair("tableName", tableMetaData.getName()), logPair("permissionSubType", permissionSubType));
+         return (false);
+      }
    }
 
 

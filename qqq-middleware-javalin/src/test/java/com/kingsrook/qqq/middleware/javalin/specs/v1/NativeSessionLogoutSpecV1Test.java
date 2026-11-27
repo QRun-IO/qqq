@@ -169,7 +169,19 @@ class NativeSessionLogoutSpecV1Test extends SpecTestBase
       }
       assertEquals("{}", logout(null, request(CALLBACK), null).getBody());
       assertEquals("{}", logout("not-a-session", request(CALLBACK), null).getBody());
-      assertEquals("{}", logout(seed(), request(CALLBACK), "Bearer synthetic-invalid").getBody());
+
+      ///////////////////////////////////////////////////////////////////////////////
+      // a bearer credential combined with a session cookie is refused at the      //
+      // credential boundary (403): no private hint is returned, and the cookie's  //
+      // own session is neither used nor ended                                     //
+      ///////////////////////////////////////////////////////////////////////////////
+      String mixedUuid = seed();
+      HttpResponse<String> mixed = logout(mixedUuid, request(CALLBACK), "Bearer synthetic-invalid");
+      assertEquals(403, mixed.getStatus());
+      assertFalse(mixed.getBody().contains(TOKEN));
+      assertEquals(200, Unirest.post(getBaseUrlAndPath() + "/manageSession").header("Cookie", "sessionUUID=" + mixedUuid)
+         .header("Content-Type", "application/json").body("{}").asString().getStatus());
+
       HttpResponse<String> bearerOnly = logout(null, request(CALLBACK), "Bearer synthetic-invalid");
       assertFalse(bearerOnly.getBody().contains(TOKEN));
       assertEquals("{}", logout(seed(-60), request(CALLBACK), null).getBody());
@@ -240,7 +252,7 @@ class NativeSessionLogoutSpecV1Test extends SpecTestBase
    void capabilityIsConditionalAndVersioned()
    {
       JSONObject version = new JSONObject(Unirest.get(getBaseUrlAndPath() + "/version").asString().getBody());
-      assertEquals("1.11.0", version.getString("apiVersion"));
+      assertEquals("1.12.0", version.getString("apiVersion"));
       assertTrue(version.getJSONArray("features").toList().contains("nativeSessionLogout"));
       String body = Unirest.get(getBaseUrlAndPath() + "/metaData/authentication").asString().getBody();
       JSONObject data = new JSONObject(body).getJSONObject("values").getJSONObject("nativeSessionLogout");

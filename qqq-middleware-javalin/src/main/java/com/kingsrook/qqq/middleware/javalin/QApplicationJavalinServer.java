@@ -106,7 +106,7 @@ public class QApplicationJavalinServer
    private Boolean                              serveFrontendMaterialDashboard      = null;
    private Boolean                              serveFrontendNext                   = null;
    private String                               frontendMaterialDashboardHostedPath = "/";
-   private boolean                              serveLegacyUnversionedMiddlewareAPI = true;
+   private boolean                              serveLegacyUnversionedMiddlewareAPI = false;
    private Boolean                              strictUiApiRoutes                   = null;
    private List<AbstractMiddlewareVersion>      middlewareVersionList               = List.of(new MiddlewareVersionV1());
    private List<QJavalinRouteProviderInterface> additionalRouteProviders            = null;
@@ -212,6 +212,15 @@ public class QApplicationJavalinServer
       addRouteProvider(new BrandingAssetsRouteProvider());
 
       LOG.info("Admin dashboard selection", LogUtils.logPair("next", serveNext), LogUtils.logPair("materialDashboard", serveMaterial));
+
+      ////////////////////////////////////////////////////////////////////////
+      // the Material Dashboard calls the legacy unversioned API, which is  //
+      // off by default (QRun-IO/qqq#1152): it must be turned on explicitly //
+      ////////////////////////////////////////////////////////////////////////
+      if(serveMaterial && !serveLegacyUnversionedMiddlewareAPI)
+      {
+         LOG.warn("The Material Dashboard is served, but the legacy unversioned middleware API it calls is not.  Call withServeLegacyUnversionedMiddlewareAPI(true) to serve it.");
+      }
 
       ///////////////////////////////////////////////////////////////////////
       // session cookies are HttpOnly unless the Material Dashboard, which //
@@ -352,8 +361,10 @@ public class QApplicationJavalinServer
          }
 
          config.routes.before((Context context) -> context.header("Content-Type", "application/json"));
+         config.routes.before(RequestIdJavalinHandlers::before);
          config.routes.before(UnitOfWorkJavalinHandlers::before);
          config.routes.after(UnitOfWorkJavalinHandlers::after);
+         config.routes.after(RequestIdJavalinHandlers::after);
          config.routes.after(QJavalinImplementation::clearQContext);
 
          addNullResponseCharsetFixer(config);
@@ -1035,7 +1046,9 @@ public class QApplicationJavalinServer
 
 
    /*******************************************************************************
-    ** Getter for serveLegacyUnversionedMiddlewareAPI
+    ** Getter for serveLegacyUnversionedMiddlewareAPI: whether the deprecated
+    ** unversioned routes of QJavalinImplementation (the Material Dashboard API)
+    ** are served.  Defaults to false (QRun-IO/qqq#1152).
     *******************************************************************************/
    public boolean getServeLegacyUnversionedMiddlewareAPI()
    {

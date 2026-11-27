@@ -18,23 +18,22 @@
  * limitations under the License.
  */
 
-package com.kingsrook.qqq.backend.core.actions.collaboration;
+package com.kingsrook.qqq.backend.core.actions.records.references;
 
 
+import java.util.Optional;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
-import com.kingsrook.qqq.backend.core.model.data.QRecord;
-import com.kingsrook.qqq.backend.core.model.metadata.collaboration.RecordFeatureSummary;
 import com.kingsrook.qqq.backend.core.model.metadata.collaboration.RecordReference;
 
 
 /*******************************************************************************
- ** Contribute optional summary values and namespaced extensions for one visible record.
+ ** Empty means access could not be determined.
  *******************************************************************************/
-public interface RecordFeatureSummaryProviderInterface
+public interface RecordAccessCheckerInterface
 {
    /*******************************************************************************
-    ** Contribute optional summary values and namespaced extensions for one visible record.
+    ** Empty means access could not be determined.
     *******************************************************************************/
-   void contribute(RecordReference reference, QRecord parent, RecordFeatureSummary summary) throws QException;
+   Optional<Boolean> canRead(String userId, RecordReference ref) throws QException;
 
 }

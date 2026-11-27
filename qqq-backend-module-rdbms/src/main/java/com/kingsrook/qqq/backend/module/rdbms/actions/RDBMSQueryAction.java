@@ -276,6 +276,8 @@ public class RDBMSQueryAction extends AbstractRDBMSAction implements QueryInterf
                actionTimeoutHelper.cancel();
             }
 
+            closeStatementQuietly();
+
             if(needToCloseConnection)
             {
                connection.close();
@@ -372,6 +374,14 @@ public class RDBMSQueryAction extends AbstractRDBMSAction implements QueryInterf
             // todo - other sql grammars?
             sql.append(" OFFSET ").append(filter.getSkip());
          }
+      }
+      else if(filter != null && filter.getSkip() != null && filter.getSkip() > 0)
+      {
+         //////////////////////////////////////////////////////////////////////////
+         // a skip without a limit must still skip.  several dialects (MySQL,    //
+         // SQLite) only allow OFFSET after a LIMIT, so give a no-op upper bound. //
+         //////////////////////////////////////////////////////////////////////////
+         sql.append(" LIMIT ").append(Integer.MAX_VALUE).append(" OFFSET ").append(filter.getSkip());
       }
 
       if(queryInput.getLockMode() == QueryLockMode.FOR_UPDATE_SKIP_LOCKED)
@@ -534,10 +544,6 @@ public class RDBMSQueryAction extends AbstractRDBMSAction implements QueryInterf
             List<QFieldMetaData> joinFieldList = joinTable.getFields().values()
                .stream().filter(field -> fieldNamesToInclude == null || fieldNamesToInclude.contains(tableNameOrAlias + "." + field.getName()))
                .toList();
-            if(joinFieldList.isEmpty())
-            {
-               continue;
-            }
 
             /////////////////////////////////////////////////////
             // map to columns, wrapping heavy fields as needed //
@@ -555,6 +561,15 @@ public class RDBMSQueryAction extends AbstractRDBMSAction implements QueryInterf
             // add virtual fields if there are any //
             /////////////////////////////////////////
             addVirtualFieldsToSelection(joinTable, tableNameOrAlias, fieldNamesToInclude, joinColumns, params, selectionFieldList, true);
+
+            ////////////////////////////////////////////////////////////////////////////
+            // only skip a join that contributes nothing at all - a join whose only   //
+            // requested fields are virtual still has columns to select (#531)        //
+            ////////////////////////////////////////////////////////////////////////////
+            if(joinColumns.isEmpty())
+            {
+               continue;
+            }
 
             ////////////////////////////////////////////////////////////////////////////////////////////////
             // append to output objects.                                                                  //
@@ -593,7 +608,12 @@ public class RDBMSQueryAction extends AbstractRDBMSAction implements QueryInterf
                continue;
             }
 
-            if(fieldNamesToInclude != null && !fieldNamesToInclude.contains(virtualField.getName()))
+            ///////////////////////////////////////////////////////////////////////
+            // a join table's fields are requested by their qualified name (e.g., //
+            // alias.fieldName), the main table's by their bare name             //
+            ///////////////////////////////////////////////////////////////////////
+            String requestedName = isJoinField ? tableNameOrAlias + "." + virtualField.getName() : virtualField.getName();
+            if(fieldNamesToInclude != null && !fieldNamesToInclude.contains(requestedName))
             {
                continue;
             }

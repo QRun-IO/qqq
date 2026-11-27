@@ -26,19 +26,20 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import com.kingsrook.qqq.backend.core.actions.ActionHelper;
 import com.kingsrook.qqq.backend.core.actions.async.AsyncJobManager;
 import com.kingsrook.qqq.backend.core.actions.async.AsyncJobState;
 import com.kingsrook.qqq.backend.core.actions.async.AsyncJobStatus;
-import com.kingsrook.qqq.backend.core.actions.interfaces.CountInterface;
 import com.kingsrook.qqq.backend.core.actions.metadata.personalization.TableMetaDataPersonalizerAction;
 import com.kingsrook.qqq.backend.core.actions.permissions.CorePermissionEnforcer;
 import com.kingsrook.qqq.backend.core.actions.permissions.PermissionEnforcement;
 import com.kingsrook.qqq.backend.core.actions.permissions.PermissionsHelper;
 import com.kingsrook.qqq.backend.core.actions.permissions.TablePermissionSubType;
 import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.FieldAccessHelper;
+import com.kingsrook.qqq.backend.core.actions.tables.CountAction;
 import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
@@ -46,6 +47,7 @@ import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.exceptions.QReportingException;
 import com.kingsrook.qqq.backend.core.exceptions.QUserFacingException;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
+import com.kingsrook.qqq.backend.core.model.actions.AbstractActionInput;
 import com.kingsrook.qqq.backend.core.model.actions.reporting.ExportInput;
 import com.kingsrook.qqq.backend.core.model.actions.reporting.ExportOutput;
 import com.kingsrook.qqq.backend.core.model.actions.reporting.ReportFormat;
@@ -306,7 +308,7 @@ public class ExportAction
       QueryAction queryAction = new QueryAction();
       QueryInput  queryInput  = new QueryInput();
       queryInput.setTableName(exportInput.getTableName());
-      queryInput.setFilter(exportInput.getQueryFilter());
+      queryInput.setFilter(exportInput.getQueryFilter() == null ? null : exportInput.getQueryFilter().clone());
       queryInput.setInputSource(exportInput.getInputSource());
       if(enforce)
       {
@@ -323,7 +325,7 @@ public class ExportAction
       {
          queryInput.setFilter(new QQueryFilter());
       }
-      queryInput.getFilter().setLimit(exportInput.getLimit());
+      queryInput.getFilter().setLimit(getEffectiveLimit(exportInput));
       queryInput.setShouldTranslatePossibleValues(true);
       queryInput.withQueryHint(QueryHint.POTENTIALLY_LARGE_NUMBER_OF_RESULTS);
       queryInput.withQueryHint(QueryHint.MAY_USE_READ_ONLY_BACKEND);
@@ -358,26 +360,140 @@ public class ExportAction
       views.add(new QReportView()
          .withName("export"));
 
-      reportStreamer.preRun(exportInput.getReportDestination(), views);
-      reportStreamer.start(exportInput, fields, "Sheet 1", views.get(0));
+      ExportOutput exportOutput;
 
-      //////////////////////////////////////////
-      // run the query action as an async job //
-      //////////////////////////////////////////
-      AsyncJobManager asyncJobManager = new AsyncJobManager();
-      String          queryJobUUID    = asyncJobManager.startJob("ReportAction>QueryAction", (status) -> (queryAction.execute(queryInput, "export")));
-      LOG.info("Started query job [" + queryJobUUID + "] for report");
+      ////////////////////////////////////////////////////////////////////////
+      // the streamer is closed (its resources released) whether the export  //
+      // succeeds or fails - a close error never replaces the primary error. //
+      ////////////////////////////////////////////////////////////////////////
+      try
+      {
+         reportStreamer.preRun(exportInput.getReportDestination(), views);
+         reportStreamer.start(exportInput, fields, "Sheet 1", views.get(0));
 
+         //////////////////////////////////////////
+         // run the query action as an async job //
+         //////////////////////////////////////////
+         ////////////////////////////////////////////////////////////////////////
+         // the query job gets its own callback, so cancelling the job (e.g.,  //
+         // when the export's parent job is cancelled) reaches the query.      //
+         ////////////////////////////////////////////////////////////////////////
+         AsyncJobManager asyncJobManager = new AsyncJobManager();
+         String queryJobUUID = asyncJobManager.startJob("ReportAction>QueryAction", (status) ->
+         {
+            queryInput.setAsyncJobCallback(status);
+            return (queryAction.execute(queryInput, "export"));
+         });
+         LOG.info("Started query job [" + queryJobUUID + "] for report");
+
+         long recordCount     = 0;
+         long reportStartTime = System.currentTimeMillis();
+
+         try
+         {
+            recordCount = consumeQueryJob(exportInput, asyncJobManager, queryJobUUID, recordPipe, reportStreamer, fields);
+         }
+         catch(QException | RuntimeException | Error e)
+         {
+            ////////////////////////////////////////////////////////////////////////
+            // if consuming fails (or is cancelled), stop the producer:  cancel   //
+            // its job, and terminate the pipe so it can't block on a full pipe.  //
+            ////////////////////////////////////////////////////////////////////////
+            recordPipe.terminate();
+            try
+            {
+               asyncJobManager.cancelJob(queryJobUUID);
+            }
+            catch(RuntimeException cancellationFailure)
+            {
+               e.addSuppressed(cancellationFailure);
+            }
+            throw (e);
+         }
+
+         long reportEndTime = System.currentTimeMillis();
+         LOG.info((countFromPreExecute != null
+            ? String.format("Processed %,d of %,d records", recordCount, countFromPreExecute)
+            : String.format("Processed %,d records", recordCount))
+            + String.format(" at end of report in %,d ms (%.2f records/second).", (reportEndTime - reportStartTime), 1000d * (recordCount / (.001d + (reportEndTime - reportStartTime)))));
+
+         //////////////////////////////////////////////////////////////////
+         // Critical:  we must close the stream here as our final action //
+         //////////////////////////////////////////////////////////////////
+         reportStreamer.finish();
+
+         try
+         {
+            exportInput.getReportDestination().getReportOutputStream().close();
+         }
+         catch(Exception e)
+         {
+            throw (new QReportingException("Error completing report", e));
+         }
+
+         exportOutput = new ExportOutput();
+         exportOutput.setRecordCount(recordCount);
+      }
+      catch(QException | RuntimeException | Error e)
+      {
+         ExportAction.closeStreamer(reportStreamer, e);
+         throw (e);
+      }
+      ExportAction.closeStreamer(reportStreamer, null);
+
+      return (exportOutput);
+   }
+
+
+
+   /*******************************************************************************
+    ** Close an export streamer (see ExportStreamerInterface.close).  If the export
+    ** already failed (primary != null), a close failure is attached to it as
+    ** suppressed (and the primary error is what propagates); otherwise a close
+    ** failure is thrown.
+    *******************************************************************************/
+   static void closeStreamer(ExportStreamerInterface streamer, Throwable primary) throws QReportingException
+   {
+      if(streamer == null)
+      {
+         return;
+      }
+
+      try
+      {
+         streamer.close();
+      }
+      catch(Exception e)
+      {
+         if(primary != null)
+         {
+            primary.addSuppressed(e);
+            return;
+         }
+         throw (e instanceof QReportingException qre ? qre : new QReportingException("Error closing report streamer", e));
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Consume the query job's records from the pipe into the streamer, until the
+    ** job ends - failing if the job fails (rather than writing a truncated export
+    ** as a success), or if the export's own (parent) job is cancelled.
+    *******************************************************************************/
+   private long consumeQueryJob(ExportInput exportInput, AsyncJobManager asyncJobManager, String queryJobUUID, RecordPipe recordPipe, ExportStreamerInterface reportStreamer, List<QFieldMetaData> fields) throws QException
+   {
       AsyncJobState  queryJobState  = AsyncJobState.RUNNING;
       AsyncJobStatus asyncJobStatus = null;
 
       long recordCount           = 0;
       int  nextSleepMillis       = INIT_SLEEP_MS;
       long lastReceivedRecordsAt = System.currentTimeMillis();
-      long reportStartTime       = System.currentTimeMillis();
 
       while(queryJobState.equals(AsyncJobState.RUNNING))
       {
+         throwIfParentCancelled(exportInput);
+
          if(recordPipe.countAvailableRecords() == 0)
          {
             ///////////////////////////////////////////////////////////
@@ -428,6 +544,15 @@ public class ExportAction
 
       LOG.info("Query job [" + queryJobUUID + "] for report completed with status: " + asyncJobStatus);
 
+      ///////////////////////////////////////////////////////////////////////
+      // a failed query must fail the export - not finish it as a success //
+      ///////////////////////////////////////////////////////////////////////
+      if(asyncJobStatus != null && AsyncJobState.ERROR.equals(asyncJobStatus.getState()))
+      {
+         throw (new QReportingException("Error running the query for the export", asyncJobStatus.getCaughtException()));
+      }
+      throwIfParentCancelled(exportInput);
+
       ///////////////////////////////////////////////////
       // send the final records to the report streamer //
       ///////////////////////////////////////////////////
@@ -435,30 +560,41 @@ public class ExportAction
       processRecords(reportStreamer, fields, records);
       recordCount += records.size();
 
-      long reportEndTime = System.currentTimeMillis();
-      LOG.info((countFromPreExecute != null
-         ? String.format("Processed %,d of %,d records", recordCount, countFromPreExecute)
-         : String.format("Processed %,d records", recordCount))
-         + String.format(" at end of report in %,d ms (%.2f records/second).", (reportEndTime - reportStartTime), 1000d * (recordCount / (.001d + (reportEndTime - reportStartTime)))));
+      return (recordCount);
+   }
 
-      //////////////////////////////////////////////////////////////////
-      // Critical:  we must close the stream here as our final action //
-      //////////////////////////////////////////////////////////////////
-      reportStreamer.finish();
 
-      try
+
+   /*******************************************************************************
+    ** If the export is running within a job that has been asked to cancel, stop.
+    *******************************************************************************/
+   private static void throwIfParentCancelled(AbstractActionInput input) throws QException
+   {
+      if(input.hasAsyncJobCallback() && input.getAsyncJobCallback().wasCancelRequested())
       {
-         exportInput.getReportDestination().getReportOutputStream().close();
+         throw (new QUserFacingException("The export was cancelled."));
       }
-      catch(Exception e)
+   }
+
+
+
+   /*******************************************************************************
+    ** The limit for the export's query:  the query filter's own limit, narrowed
+    ** by the export's limit (when given) - never discarded or widened by it.
+    *******************************************************************************/
+   static Integer getEffectiveLimit(ExportInput exportInput)
+   {
+      Integer filterLimit = exportInput.getQueryFilter() == null ? null : exportInput.getQueryFilter().getLimit();
+      Integer exportLimit = exportInput.getLimit();
+      if(filterLimit == null)
       {
-         throw (new QReportingException("Error completing report", e));
+         return (exportLimit);
       }
-
-      ExportOutput exportOutput = new ExportOutput();
-      exportOutput.setRecordCount(recordCount);
-
-      return (exportOutput);
+      if(exportLimit == null)
+      {
+         return (filterLimit);
+      }
+      return (Math.min(filterLimit, exportLimit));
    }
 
 
@@ -539,6 +675,15 @@ public class ExportAction
             continue;
          }
 
+         ////////////////////////////////////////////////////////////////////////////
+         // skip hidden fields for USER exports - the query omits their values, so //
+         // they'd only be empty columns (whose headers still disclose the field). //
+         ////////////////////////////////////////////////////////////////////////////
+         if(field.getIsHidden() && QInputSource.USER.equals(exportInput.getInputSource()))
+         {
+            continue;
+         }
+
          returnList.add(field);
 
          //////////////////////////////////////////
@@ -574,19 +719,48 @@ public class ExportAction
 
       if(reportFormat.getMaxRows() != null)
       {
-         if(exportInput.getLimit() == null || exportInput.getLimit() > reportFormat.getMaxRows())
+         ///////////////////////////////////////////////////////////////////////
+         // the sheet's title and header rows use some of its maximum rows   //
+         ///////////////////////////////////////////////////////////////////////
+         int layoutRows  = (StringUtils.hasContent(exportInput.getTitleRow()) ? 1 : 0) + (exportInput.getIncludeHeaderRow() ? 1 : 0);
+         int maxDataRows = reportFormat.getMaxRows() - layoutRows;
+
+         Integer effectiveLimit = getEffectiveLimit(exportInput);
+         if(effectiveLimit == null || effectiveLimit > maxDataRows)
          {
-            CountInterface countInterface = backendModule.getCountInterface();
-            CountInput     countInput     = new CountInput();
+            //////////////////////////////////////////////////////////////////////////
+            // count as the export's query will read:  through CountAction, with   //
+            // the export's input source (so USER row policy applies) and joins -  //
+            // then apply the query's skip & limit (count ignores them).           //
+            //////////////////////////////////////////////////////////////////////////
+            CountInput countInput = new CountInput();
             countInput.setTableName(exportInput.getTableName());
-            countInput.setFilter(exportInput.getQueryFilter());
-            CountOutput countOutput = countInterface.execute(countInput);
-            countFromPreExecute = countOutput.getCount();
-            if(countFromPreExecute > reportFormat.getMaxRows())
+            countInput.setFilter(exportInput.getQueryFilter() == null ? null : exportInput.getQueryFilter().clone());
+            countInput.setInputSource(exportInput.getInputSource());
+            countInput.setQueryJoins(getQueryJoins(exportInput));
+            if(exportInput.getPermissionEnforcement() == PermissionEnforcement.SKIP)
+            {
+               countInput.withPermissionBypass(exportInput.getPermissionBypassReason());
+            }
+            CountOutput countOutput = new CountAction().execute(countInput);
+
+            int count = Objects.requireNonNullElse(countOutput.getCount(), 0);
+            Integer skip = exportInput.getQueryFilter() == null ? null : exportInput.getQueryFilter().getSkip();
+            if(skip != null && skip > 0)
+            {
+               count = Math.max(0, count - skip);
+            }
+            if(effectiveLimit != null)
+            {
+               count = Math.min(count, effectiveLimit);
+            }
+
+            countFromPreExecute = count;
+            if(countFromPreExecute > maxDataRows)
             {
                throw (new QUserFacingException("The requested report would include more rows ("
                   + String.format("%,d", countFromPreExecute) + ") than the maximum allowed ("
-                  + String.format("%,d", reportFormat.getMaxRows()) + ") for the selected file format (" + reportFormat + ")."));
+                  + String.format("%,d", maxDataRows) + ") for the selected file format (" + reportFormat + ")."));
             }
          }
       }

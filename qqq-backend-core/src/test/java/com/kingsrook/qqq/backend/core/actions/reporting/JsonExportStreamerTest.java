@@ -64,4 +64,20 @@ class JsonExportStreamerTest extends BaseTest
 
 
 
+   /*******************************************************************************
+    ** The same field name with different labels (e.g., in two views) gets each
+    ** label's own key, not the first one seen (#487); a blank label falls back to
+    ** the field name.
+    *******************************************************************************/
+   @Test
+   void testKeysAreScopedToLabels()
+   {
+      JsonExportStreamer streamer = new JsonExportStreamer();
+      assertEquals("firstCount", streamer.getLabelForJson(new QFieldMetaData("count", QFieldType.INTEGER).withLabel("First Count")));
+      assertEquals("secondCount", streamer.getLabelForJson(new QFieldMetaData("count", QFieldType.INTEGER).withLabel("Second Count")));
+      assertEquals("count", streamer.getLabelForJson(new QFieldMetaData("count", QFieldType.INTEGER).withLabel(" ")));
+   }
+
+
+
 }

@@ -45,6 +45,7 @@ import kong.unirest.HttpResponse;
 import kong.unirest.Unirest;
 import org.json.JSONObject;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -62,6 +63,8 @@ class TableBasedSessionSpecV1Test extends SpecTestBase
    private static final String USERNAME  = "tess.table";
    private static final String PASSWORD  = "table:pass-2026";
    private static final String FULL_NAME = "Tess Table";
+
+   private boolean previousHttpOnly;
 
 
 
@@ -143,6 +146,25 @@ class TableBasedSessionSpecV1Test extends SpecTestBase
    void disableCookieManagement()
    {
       Unirest.config().reset().enableCookieManagement(false);
+
+      ///////////////////////////////////////////////////////////////////////////////////
+      // the HttpOnly flag is static, and QApplicationJavalinServer.start() (run by    //
+      // other test classes in this JVM) turns it on; an HttpOnly sign-in omits uuid   //
+      // from the body, so pin the setting this class's assertions are written for     //
+      ///////////////////////////////////////////////////////////////////////////////////
+      previousHttpOnly = QJavalinImplementation.getSessionCookieHttpOnly();
+      QJavalinImplementation.setSessionCookieHttpOnly(false);
+   }
+
+
+
+   /***************************************************************************
+    ** restore the static setting for whichever test class runs next
+    ***************************************************************************/
+   @AfterEach
+   void restoreSessionCookieHttpOnly()
+   {
+      QJavalinImplementation.setSessionCookieHttpOnly(previousHttpOnly);
    }
 
 

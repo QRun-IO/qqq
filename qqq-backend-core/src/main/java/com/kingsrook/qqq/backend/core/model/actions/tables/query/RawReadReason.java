@@ -22,6 +22,7 @@ package com.kingsrook.qqq.backend.core.model.actions.tables.query;
 
 
 import com.kingsrook.qqq.backend.core.actions.permissions.CustomPermissionChecker;
+import com.kingsrook.qqq.backend.core.actions.permissions.TablePermissionSubType;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QPermissionDeniedException;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
@@ -101,7 +102,7 @@ public class RawReadReason
    {
       if(customPermissionChecker != null)
       {
-         customPermissionChecker.checkPermissionsThrowing(queryInput, table);
+         customPermissionChecker.checkPermissionsThrowing(queryInput, table, TablePermissionSubType.READ);
          return;
       }
 

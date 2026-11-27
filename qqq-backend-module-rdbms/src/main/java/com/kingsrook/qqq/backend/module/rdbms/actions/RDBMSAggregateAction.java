@@ -197,7 +197,7 @@ public class RDBMSAggregateAction extends AbstractRDBMSAction implements Aggrega
                      result.withGroupByValue(groupBy, value);
                   }
 
-                  for(Aggregate aggregate : aggregateInput.getAggregates())
+                  for(Aggregate aggregate : CollectionUtils.nonNullList(aggregateInput.getAggregates()))
                   {
                      JoinsContext.FieldAndTableNameOrAlias fieldAndTableNameOrAlias = joinsContext.getFieldAndTableNameOrAlias(aggregate.getFieldName(), true /* allowVirtualFields */);
                      QFieldMetaData                        field                    = fieldAndTableNameOrAlias.field();
@@ -210,8 +210,12 @@ public class RDBMSAggregateAction extends AbstractRDBMSAction implements Aggrega
                         {
                            fieldType = QFieldType.DECIMAL;
                         }
-                        else if((field.getType().isTemporal() || field.getType().equals(QFieldType.BOOLEAN)) && (aggregate.getOperator().equals(AggregateOperator.COUNT)) || aggregate.getOperator().equals(AggregateOperator.COUNT_DISTINCT))
+                        else if(aggregate.getOperator().equals(AggregateOperator.COUNT) || aggregate.getOperator().equals(AggregateOperator.COUNT_DISTINCT))
                         {
+                           ///////////////////////////////////////////////////////////////////////
+                           // a count is a whole number, whatever the type of its operand (e.g., //
+                           // STRING, BOOLEAN, BLOB) - never decode it as the operand's type    //
+                           ///////////////////////////////////////////////////////////////////////
                            fieldType = QFieldType.INTEGER;
                         }
                      }
@@ -238,6 +242,8 @@ public class RDBMSAggregateAction extends AbstractRDBMSAction implements Aggrega
          {
             logSQL(sql, params, mark);
             statementTimer.finish(sql);
+
+            closeStatementQuietly();
 
             if(needToCloseConnection)
             {
@@ -349,7 +355,7 @@ public class RDBMSAggregateAction extends AbstractRDBMSAction implements Aggrega
          rs.add(groupBy.getBucket() == null ? clause : clause + " AS " + bucketAlias(i));
       }
 
-      for(Aggregate aggregate : aggregateInput.getAggregates())
+      for(Aggregate aggregate : CollectionUtils.nonNullList(aggregateInput.getAggregates()))
       {
          rs.add(buildAggregateExpression(aggregate, joinsContext, params));
       }

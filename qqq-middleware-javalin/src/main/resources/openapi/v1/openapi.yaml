@@ -463,6 +463,10 @@ components:
         companyUrl:
           description: "URL for the company's web site."
           type: "string"
+        gravatarDefault:
+          description: "Gravatar default-image style (the d= parameter, e.g. identicon\
+            \ or mp) used for user avatars."
+          type: "string"
         icon:
           description: "Path or URL of the application's small icon image."
           type: "string"
@@ -1995,6 +1999,10 @@ components:
             companyUrl:
               description: "URL for the company's web site."
               type: "string"
+            gravatarDefault:
+              description: "Gravatar default-image style (the d= parameter, e.g. identicon\
+                \ or mp) used for user avatars."
+              type: "string"
             icon:
               description: "Path or URL of the application's small icon image."
               type: "string"
@@ -2179,6 +2187,22 @@ components:
         widgets:
           additionalProperties:
             properties:
+              collapsible:
+                description: "Whether the user may collapse and expand the widget,\
+                  \ and whether it starts open.  Omitted when the widget defines no\
+                  \ collapsible behavior."
+                properties:
+                  initiallyOpen:
+                    description: "Whether a collapsible section starts open, before\
+                      \ the user has opened or closed it."
+                    nullable: true
+                    type: "boolean"
+                  isCollapsible:
+                    description: "Whether screens that can collapse sections let the\
+                      \ user collapse and expand this one."
+                    nullable: true
+                    type: "boolean"
+                type: "object"
               defaultValues:
                 additionalProperties: true
                 description: "Frontend widget defaults, including explicit association\

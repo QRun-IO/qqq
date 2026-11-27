@@ -26,6 +26,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import io.javalin.Javalin;
 import io.javalin.config.JavalinConfig;
@@ -202,6 +203,61 @@ class SpaNotFoundHandlerRegistryTest
          HttpResponse<String> page = client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + service.port() + "/app/person"))
             .timeout(Duration.ofSeconds(5)).build(), HttpResponse.BodyHandlers.ofString());
          assertEquals("<html>spa</html>", page.body());
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Unknown routes anywhere under /qqq are a JSON 404, never the root (catch-
+    ** all) SPA page (#532); dashboard deep links and an SPA explicitly hosted
+    ** under /qqq keep working.
+    *******************************************************************************/
+   @Test
+   void testUnknownMiddlewareRouteIsNotRootSpa() throws Exception
+   {
+      AtomicInteger rootInvocations   = new AtomicInteger();
+      AtomicInteger hostedInvocations = new AtomicInteger();
+      SpaNotFoundHandlerRegistry registry = SpaNotFoundHandlerRegistry.getInstance(config);
+      registry.registerSpaHandler("/", ctx ->
+      {
+         rootInvocations.incrementAndGet();
+         ctx.status(200).result("<html>spa</html>");
+      });
+      registry.registerSpaHandler("/qqq/hosted-spa", ctx ->
+      {
+         hostedInvocations.incrementAndGet();
+         ctx.status(200).result("<html>hosted</html>");
+      });
+      service.start(0);
+      try(HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build())
+      {
+         for(String path : List.of("/qqq", "/qqq/", "/qqq/no-such-route", "/qqq/v2/metaData", "/qqq/v1/no/such/operation"))
+         {
+            HttpResponse<String> response = client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + service.port() + path))
+               .timeout(Duration.ofSeconds(5)).build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(404, response.statusCode(), path);
+            assertTrue(response.body().contains("\"code\":\"NOT_FOUND\""), path + ": " + response.body());
+            assertFalse(response.body().contains("<html>"), path);
+         }
+         assertEquals(0, rootInvocations.get());
+
+         ////////////////////////////////////////////////////////////////
+         // controls: neighbors of /qqq and dashboard deep links still //
+         // reach the root SPA; a /qqq-hosted SPA keeps its deep links //
+         ////////////////////////////////////////////////////////////////
+         for(String path : List.of("/qqqApp/person", "/app/person"))
+         {
+            HttpResponse<String> page = client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + service.port() + path))
+               .timeout(Duration.ofSeconds(5)).build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, page.statusCode(), path);
+            assertEquals("<html>spa</html>", page.body(), path);
+         }
+
+         HttpResponse<String> hosted = client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + service.port() + "/qqq/hosted-spa/deep/link"))
+            .timeout(Duration.ofSeconds(5)).build(), HttpResponse.BodyHandlers.ofString());
+         assertEquals("<html>hosted</html>", hosted.body());
+         assertEquals(1, hostedInvocations.get());
       }
    }
 

@@ -21,9 +21,12 @@
 package com.kingsrook.qqq.api.model.metadata.processes;
 
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import com.kingsrook.qqq.api.model.APIVersion;
 import com.kingsrook.qqq.api.model.metadata.ApiInstanceMetaData;
 import com.kingsrook.qqq.api.model.metadata.tables.ApiTableMetaData;
@@ -60,7 +63,13 @@ public class ApiProcessUtils
 
    private static final QLogger LOG = QLogger.getLogger(ApiProcessUtils.class);
 
-   private static Map<Pair<String, String>, Map<String, QProcessMetaData>> processApiNameMap = new HashMap<>();
+   ///////////////////////////////////////////////////////////////////////////////
+   // QInstance => (apiName,apiVersion) => processApiName => process.  keyed     //
+   // first by the QInstance object (weakly, by identity - QInstance does not   //
+   // override equals), so two instances that share an api name and version    //
+   // never resolve each other's processes, and a replaced instance is let go. //
+   ///////////////////////////////////////////////////////////////////////////////
+   private static final Map<QInstance, Map<Pair<String, String>, Map<String, QProcessMetaData>>> processApiNameMapByInstance = Collections.synchronizedMap(new WeakHashMap<>());
 
 
 
@@ -136,12 +145,15 @@ public class ApiProcessUtils
       // that is to say, a 2-level map.  The first level is keyed by (apiName,apiVersion) pairs. //
       // the second level is keyed by processApiNames.                                           //
       /////////////////////////////////////////////////////////////////////////////////////////////
+      QInstance                                               qInstance         = QContext.getQInstance();
+      Map<Pair<String, String>, Map<String, QProcessMetaData>> processApiNameMap = processApiNameMapByInstance.computeIfAbsent(qInstance, i -> new ConcurrentHashMap<>());
+
       Pair<String, String> key = new Pair<>(apiName, version);
       if(processApiNameMap.get(key) == null)
       {
          Map<String, QProcessMetaData> map = new HashMap<>();
 
-         for(QProcessMetaData process : QContext.getQInstance().getProcesses().values())
+         for(QProcessMetaData process : qInstance.getProcesses().values())
          {
             ApiProcessMetaDataContainer apiProcessMetaDataContainer = ApiProcessMetaDataContainer.of(process);
             if(apiProcessMetaDataContainer != null)

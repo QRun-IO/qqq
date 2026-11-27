@@ -70,6 +70,12 @@ public class QSession implements Serializable, Cloneable
    private String clientChannel;
 
    //////////////////////////////////////////////////////////////////////////////
+   // the correlation id of the middleware request this session serves (see   //
+   // RequestIds) - carried so async work started by the request keeps it.    //
+   //////////////////////////////////////////////////////////////////////////////
+   private String requestId;
+
+   //////////////////////////////////////////////////////////////////////////////
    // the scope of the credential (e.g. an access token) the session came from  //
    // - null when unrestricted.  Only ever narrows the user's permissions.      //
    //////////////////////////////////////////////////////////////////////////////
@@ -322,6 +328,37 @@ public class QSession implements Serializable, Cloneable
    public QSession withCredentialScope(QCredentialScope credentialScope)
    {
       this.credentialScope = credentialScope;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for requestId
+    *******************************************************************************/
+   public String getRequestId()
+   {
+      return (this.requestId);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for requestId
+    *******************************************************************************/
+   public void setRequestId(String requestId)
+   {
+      this.requestId = requestId;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for requestId
+    *******************************************************************************/
+   public QSession withRequestId(String requestId)
+   {
+      this.requestId = requestId;
       return (this);
    }
 

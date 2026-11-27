@@ -123,6 +123,10 @@ public final class JobSessions
       QSession session;
       boolean  granted   = grant != null && !grant.isEmpty();
       String   principal = ServiceIdentities.principalNameFromId(userId);
+      if(job.getValueString("enlistmentKey") != null && (!granted || !StringUtils.hasContent(String.valueOf(grant.get(0)))))
+      {
+         throw (new QPermissionDeniedException("An enlisted job requires its signed initiating-user grant."));
+      }
       if(principal != null && granted)
       {
          //////////////////////////////////////////////////////////////////
@@ -153,7 +157,14 @@ public final class JobSessions
       }
       else
       {
-         session = auth.createAutomatedSessionForUser(instance, userId);
+         ////////////////////////////////////////////////////////////////////
+         // a user-owned job with no grant (e.g. a scheduled job a user     //
+         // owns): on the user's behalf via the scheduler principal when    //
+         // declared (a real token under OAuth2), else as before            //
+         ////////////////////////////////////////////////////////////////////
+         session = ServiceIdentities.isDeclared(instance, ServiceIdentities.SCHEDULER)
+            ? ServiceIdentities.sessionOnBehalfOf(instance, ServiceIdentities.SCHEDULER, userId)
+            : auth.createAutomatedSessionForUser(instance, userId);
       }
       scope.remove(JobGrants.SCOPE_GRANT);
 

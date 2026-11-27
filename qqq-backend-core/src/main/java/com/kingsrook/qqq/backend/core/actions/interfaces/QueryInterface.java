@@ -24,6 +24,7 @@ package com.kingsrook.qqq.backend.core.actions.interfaces;
 import java.io.Serializable;
 import java.util.List;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociatedRecordDiscovery;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.StoredRowsRead;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.UniqueKeyLookup;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
@@ -81,6 +82,19 @@ public interface QueryInterface extends BaseQueryInterface
    default List<QRecord> lookupUniqueKey(UniqueKeyLookup.Input input) throws QException
    {
       throw new QException("Backend does not implement native unique-key validation");
+   }
+
+
+
+   /*******************************************************************************
+    ** Native read of the rows as stored, independent of read visibility: no record
+    ** lock is applied. Reached only through StoredRowsRead, which authorizes and
+    ** audits it. A backend that cannot do it refuses; it never answers with a
+    ** session's view.
+    *******************************************************************************/
+   default List<QRecord> readStoredRows(StoredRowsRead.Input input) throws QException
+   {
+      throw new QException("Backend does not implement stored-row reads");
    }
 
 }

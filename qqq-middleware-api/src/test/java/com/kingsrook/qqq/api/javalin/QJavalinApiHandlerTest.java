@@ -21,6 +21,7 @@
 package com.kingsrook.qqq.api.javalin;
 
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.Month;
 import java.util.ArrayList;
@@ -36,6 +37,7 @@ import com.kingsrook.qqq.backend.core.actions.tables.GetAction;
 import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
 import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.instances.AbstractQQQApplication;
 import com.kingsrook.qqq.backend.core.model.actions.tables.get.GetInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.get.GetOutput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
@@ -56,6 +58,7 @@ import com.kingsrook.qqq.backend.core.utils.JsonUtils;
 import com.kingsrook.qqq.backend.core.utils.SleepUtils;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import com.kingsrook.qqq.backend.core.utils.lambdas.UnsafeConsumer;
+import com.kingsrook.qqq.middleware.javalin.QApplicationJavalinServer;
 import com.kingsrook.qqq.middleware.javalin.QJavalinImplementation;
 import io.javalin.apibuilder.EndpointGroup;
 import kong.unirest.HttpResponse;
@@ -75,6 +78,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -104,6 +108,50 @@ class QJavalinApiHandlerTest extends BaseTest
    void clearProcessClientSession()
    {
       Unirest.config().reset();
+   }
+
+
+
+   /*******************************************************************************
+    ** Application API authentication must not depend on legacy route initialization.
+    *******************************************************************************/
+   @Test
+   void testApplicationApiWithoutLegacyRoutes() throws Exception
+   {
+      QInstance previousLegacyInstance = QJavalinImplementation.getQInstance();
+      QInstance instance = TestUtils.defineInstance();
+      QApplicationJavalinServer server = new QApplicationJavalinServer(new AbstractQQQApplication()
+      {
+         /***********************************************************************
+          ** Use the same metadata for application route registration and requests.
+          ***********************************************************************/
+         @Override
+         public QInstance defineQInstance()
+         {
+            return instance;
+         }
+      });
+      server.setPort(6281);
+      server.setServeFrontendMaterialDashboard(false);
+      server.setServeFrontendNext(false);
+      server.setServeLegacyUnversionedMiddlewareAPI(false);
+      try
+      {
+         QJavalinImplementation.setQInstance(null);
+         server.start();
+         HttpResponse<String> response = Unirest.get("http://localhost:6281/api/2023.Q1/person/query").asString();
+         assertEquals(200, response.getStatus(), response.getBody());
+         QJavalinImplementation.setQInstance(new QInstance());
+         HttpResponse<String> staleLegacyResponse = Unirest.get("http://localhost:6281/api/2023.Q1/person/query").asString();
+         assertEquals(200, staleLegacyResponse.getStatus(), staleLegacyResponse.getBody());
+         assertEquals(404, Unirest.get("http://localhost:6281/metaData").asString().getStatus());
+      }
+      finally
+      {
+         server.stop();
+         QJavalinImplementation.setQInstance(previousLegacyInstance);
+         new QJavalinApiHandler(javalinServerQInstance);
+      }
    }
 
 
@@ -1080,6 +1128,44 @@ class QJavalinApiHandlerTest extends BaseTest
          .withFailMessage("order lines should be found on order").isNotNull().isNotEmpty()
          .withFailMessage("Should have a line with id 2").filteredOn(r -> r.getValueInteger("id").equals(2)).hasSize(1)
          .withFailMessage("line with id 2 should have original quantity (42)").first().matches(r -> r.getValue("quantity").equals(42));
+   }
+
+
+
+   /*******************************************************************************
+    ** An update of several records leaves a field that is not editable out of
+    ** each record, as an update of one record does: the record is named by its
+    ** key, its editable fields are stored, and what was sent for the other is
+    ** not.
+    *******************************************************************************/
+   @Test
+   void testBulkUpdateLeavesOutWhatAnUpdateOfOneRecordLeavesOut() throws QException
+   {
+      insertSimpsons();
+      Instant sent = Instant.parse("2001-01-01T00:00:00Z");
+
+      HttpResponse<String> one = Unirest.patch(BASE_URL + "/api/" + VERSION + "/person/1")
+         .body("""
+            {"email": "homer@simpson.com", "createDate": "2001-01-01T00:00:00Z"}
+            """)
+         .asString();
+      assertEquals(HttpStatus.NO_CONTENT_204, one.getStatus(), one.getBody());
+      assertEquals("homer@simpson.com", getRecord(TestUtils.TABLE_NAME_PERSON, 1).getValueString("email"));
+      assertNotEquals(sent, getRecord(TestUtils.TABLE_NAME_PERSON, 1).getValueInstant("createDate"));
+
+      HttpResponse<String> several = Unirest.patch(BASE_URL + "/api/" + VERSION + "/person/bulk")
+         .body("""
+            [
+               {"id": 2, "email": "marge@simpson.com", "createDate": "2001-01-01T00:00:00Z"}
+            ]
+            """)
+         .asString();
+      assertEquals(HttpStatus.MULTI_STATUS_207, several.getStatus(), several.getBody());
+      JSONArray jsonArray = new JSONArray(several.getBody());
+      assertEquals(HttpStatus.NO_CONTENT_204, jsonArray.getJSONObject(0).getInt("statusCode"), several.getBody());
+      assertEquals(2, jsonArray.getJSONObject(0).getInt("id"));
+      assertEquals("marge@simpson.com", getRecord(TestUtils.TABLE_NAME_PERSON, 2).getValueString("email"));
+      assertNotEquals(sent, getRecord(TestUtils.TABLE_NAME_PERSON, 2).getValueInstant("createDate"));
    }
 
 

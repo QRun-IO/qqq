@@ -381,6 +381,32 @@ class MetaDataSpecV1Test extends SpecTestBase
 
 
    /*******************************************************************************
+    ** The build facts an About dialog shows are published by name; another APP_*
+    ** value is not.
+    *******************************************************************************/
+   @Test
+   void testBuildFactEnvironmentValuesAreAllowListed()
+   {
+      serverQInstance.getEnvironmentValues().clear();
+      serverQInstance.getEnvironmentValues().put("APP_ENVIRONMENT", "dev");
+      serverQInstance.getEnvironmentValues().put("APP_VERSION", "1.2.3-RC.4");
+      serverQInstance.getEnvironmentValues().put("APP_COMMIT", "0123456789abcdef0123456789abcdef01234567");
+      serverQInstance.getEnvironmentValues().put("APP_BUILT_AT", "2026-11-10T22:50:31Z");
+      serverQInstance.getEnvironmentValues().put("APP_STARTED_AT", "2026-11-10T23:04:09Z");
+      serverQInstance.getEnvironmentValues().put("QQQ_VERSION", "4.3.0");
+      serverQInstance.getEnvironmentValues().put("APP_SECRET", "never-published-app-secret");
+      serverQInstance.getEnvironmentValues().put("APP_VERSION_INTERNAL", "never-published-internal");
+      String body = getMetaDataBody();
+      JSONObject values = JsonUtils.toJSONObject(body).getJSONObject("environmentValues");
+      assertEquals(Set.of("APP_ENVIRONMENT", "APP_VERSION", "APP_COMMIT", "APP_BUILT_AT", "APP_STARTED_AT", "QQQ_VERSION"), values.keySet());
+      assertEquals("1.2.3-RC.4", values.getString("APP_VERSION"));
+      assertEquals("2026-11-10T22:50:31Z", values.getString("APP_BUILT_AT"));
+      assertThat(body).doesNotContain("APP_SECRET").doesNotContain("never-published").doesNotContain("APP_VERSION_INTERNAL");
+   }
+
+
+
+   /*******************************************************************************
     ** The instance's home app is published as homeAppName, and omitted when the
     ** instance designates none.
     *******************************************************************************/

@@ -1082,8 +1082,20 @@ public abstract class AbstractRDBMSAction
          String ascOrDesc = orderBy.getIsAscending() ? "ASC" : "DESC";
          if(orderBy instanceof QFilterOrderByAggregate orderByAggregate)
          {
+            ////////////////////////////////////////////////////////////////////////////
+            // resolve the operand through the joins context (so a qualified or joined //
+            // field is found, and the column is qualified with its table or alias),   //
+            // and write the operator as SQL (e.g., COUNT(DISTINCT x), not an enum name) //
+            ////////////////////////////////////////////////////////////////////////////
             Aggregate aggregate = orderByAggregate.getAggregate();
-            String    clause    = (aggregate.getOperator() + "(" + fieldExpression(null, table.getField(aggregate.getFieldName())) + ")");
+            String    sqlPrefix = aggregate.getOperator().getSqlPrefix();
+            if(sqlPrefix == null)
+            {
+               throw (new IllegalArgumentException("Ordering by aggregate operator " + aggregate.getOperator() + " is not supported here."));
+            }
+
+            JoinsContext.FieldAndTableNameOrAlias fieldAndTableNameOrAlias = joinsContext.getFieldAndTableNameOrAlias(aggregate.getFieldName(), true);
+            String                                clause                   = sqlPrefix + fieldExpression(fieldAndTableNameOrAlias.tableNameOrAlias(), fieldAndTableNameOrAlias.field()) + ")";
             clauses.add(clause + " " + ascOrDesc);
          }
          else if(orderBy instanceof QFilterOrderByGroupBy orderByGroupBy)
@@ -1423,6 +1435,32 @@ public abstract class AbstractRDBMSAction
       catch(SQLException e)
       {
          LOG.warn("Error trying to cancel query (statement)", e);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Close this action's statement (if any).  The statement is owned by the
+    ** action, even when the connection is the caller's (a transaction's): it must
+    ** be closed when the action is done with it, on success or failure, so that
+    ** statements don't pile up on a long-lived caller-owned connection.
+    *******************************************************************************/
+   protected void closeStatementQuietly()
+   {
+      PreparedStatement statementToClose = statement;
+      if(statementToClose == null)
+      {
+         return;
+      }
+
+      try
+      {
+         statementToClose.close();
+      }
+      catch(SQLException e)
+      {
+         LOG.debug("Error closing statement", e);
       }
    }
 

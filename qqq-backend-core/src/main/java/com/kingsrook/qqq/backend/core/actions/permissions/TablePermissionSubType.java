@@ -53,4 +53,15 @@ public enum TablePermissionSubType implements PermissionSubType
       return (this.permissionSuffix);
    }
 
+
+
+   /*******************************************************************************
+    ** Every table sub-type but READ is a write.
+    *******************************************************************************/
+   @Override
+   public boolean isWrite()
+   {
+      return (this != READ);
+   }
+
 }

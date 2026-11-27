@@ -142,7 +142,7 @@ public class StreamedETLExecuteStep extends BaseStreamedETLStep implements Backe
          }
 
          List<QRecord>       loadedRecordList    = new ArrayList<>();
-         AsyncRecordPipeLoop asyncRecordPipeLoop = new AsyncRecordPipeLoop();
+         AsyncRecordPipeLoop asyncRecordPipeLoop = new AsyncRecordPipeLoop().withParentCallback(runBackendStepInput.hasAsyncJobCallback() ? runBackendStepInput.getAsyncJobCallback() : null);
          if(overrideRecordPipeCapacity != null && overrideRecordPipeCapacity < asyncRecordPipeLoop.getMinRecordsToConsume())
          {
             asyncRecordPipeLoop.setMinRecordsToConsume(overrideRecordPipeCapacity);

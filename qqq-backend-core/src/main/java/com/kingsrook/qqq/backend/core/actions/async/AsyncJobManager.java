@@ -186,7 +186,10 @@ public class AsyncJobManager
       }
       catch(Throwable t)
       {
-         asyncJobStatus.setState(AsyncJobState.ERROR);
+         ////////////////////////////////////////////////////////////////////////
+         // publish the exception BEFORE the ERROR state - a consumer polling  //
+         // the state on another thread must never see ERROR without a cause.  //
+         ////////////////////////////////////////////////////////////////////////
          if(t instanceof Exception e)
          {
             asyncJobStatus.setCaughtException(e);
@@ -195,6 +198,7 @@ public class AsyncJobManager
          {
             asyncJobStatus.setCaughtException(new QException("Caught throwable", t));
          }
+         asyncJobStatus.setState(AsyncJobState.ERROR);
          AsyncJobRegistry.store(uuidAndTypeStateKey.getUuid(), asyncJobStatus, true);
 
          //////////////////////////////////////////////////////

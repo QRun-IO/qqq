@@ -33,6 +33,7 @@ import com.kingsrook.qqq.middleware.javalin.schemabuilder.annotations.OpenAPIExc
 import com.kingsrook.qqq.middleware.javalin.schemabuilder.annotations.OpenAPIHasAdditionalProperties;
 import com.kingsrook.qqq.middleware.javalin.schemabuilder.annotations.OpenAPIMapValueType;
 import com.kingsrook.qqq.middleware.javalin.specs.v1.responses.components.HelpContentV1;
+import com.kingsrook.qqq.middleware.javalin.specs.v1.responses.components.TableSectionCollapsible;
 import com.kingsrook.qqq.middleware.javalin.specs.v1.utils.HtmlText;
 
 
@@ -242,6 +243,17 @@ public class WidgetMetaData implements ToSchema
    public Map<String, List<HelpContentV1>> getHelpContent()
    {
       return (HelpContentV1.of(wrapped.getHelpContent()));
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether (and how) the widget may be collapsed.
+    *******************************************************************************/
+   @OpenAPIDescription("Whether the user may collapse and expand the widget, and whether it starts open.  Omitted when the widget defines no collapsible behavior.")
+   public TableSectionCollapsible getCollapsible()
+   {
+      return (wrapped.getCollapsible() == null ? null : new TableSectionCollapsible(wrapped.getCollapsible()));
    }
 
 

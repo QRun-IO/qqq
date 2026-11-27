@@ -115,6 +115,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.Tier;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.UniqueKey;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.automation.TableAutomationAction;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.cache.CacheUseCase;
 import com.kingsrook.qqq.backend.core.model.metadata.variants.BackendVariantSetting;
 import com.kingsrook.qqq.backend.core.model.metadata.variants.BackendVariantsConfig;
 import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModuleCustomizerInterface;
@@ -215,6 +216,27 @@ public class QInstanceValidatorTest extends BaseTest
 
       assertValidationSuccess((qInstance) -> qInstance.withRecordChangeListener(new QCodeReference(ValidRecordChangeListener.class)));
       assertValidationSuccess((qInstance) -> qInstance.setRecordChangeListeners(null));
+   }
+
+
+
+   /*******************************************************************************
+    ** Cache use-case configurations that are declared but not implemented are
+    ** rejected, rather than silently never populating the cache (#545).
+    *******************************************************************************/
+   @Test
+   void testCacheOfUnsupportedUseCases()
+   {
+      assertValidationSuccess((qInstance) -> {});
+
+      assertValidationFailureReasons((qInstance) -> qInstance.getTable(TestUtils.TABLE_NAME_PERSON_MEMORY_CACHE).getCacheOf().getUseCases().get(0).setType(CacheUseCase.Type.PRIMARY_KEY_TO_PRIMARY_KEY),
+         "useCase of type PRIMARY_KEY_TO_PRIMARY_KEY, which is not supported");
+
+      assertValidationFailureReasons((qInstance) -> qInstance.getTable(TestUtils.TABLE_NAME_PERSON_MEMORY_CACHE).getCacheOf().getUseCases().get(0).setType(CacheUseCase.Type.UNIQUE_KEY_TO_PRIMARY_KEY),
+         "useCase of type UNIQUE_KEY_TO_PRIMARY_KEY, which is not supported");
+
+      assertValidationFailureReasons((qInstance) -> qInstance.getTable(TestUtils.TABLE_NAME_PERSON_MEMORY_CACHE).getCacheOf().getUseCases().get(0).setCacheSourceMisses(true),
+         "cacheSourceMisses=true, which is not supported");
    }
 
 

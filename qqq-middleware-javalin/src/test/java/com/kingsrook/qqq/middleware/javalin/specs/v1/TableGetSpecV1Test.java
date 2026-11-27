@@ -33,6 +33,7 @@ import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QVirtualFieldMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.Capability;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.session.QSystemUserSession;
 import com.kingsrook.qqq.backend.core.utils.JsonUtils;
@@ -237,4 +238,24 @@ class TableGetSpecV1Test extends SpecTestBase
       assertFalse(JsonUtils.toJSONObject(without.getBody()).getJSONObject("record").has("associatedRecords"), without.getBody());
    }
 
+
+
+   /*******************************************************************************
+    ** A table without the TABLE_GET capability cannot be read by key (#546).
+    *******************************************************************************/
+   @Test
+   void testGetCapabilityDisabled()
+   {
+      serverQInstance.getTable("person").withoutCapability(Capability.TABLE_GET);
+      try
+      {
+         HttpResponse<String> response = Unirest.get(getBaseUrlAndPath() + "/table/person/1").asString();
+         assertEquals(HttpStatus.FORBIDDEN_403, response.getStatus(), response.getBody());
+         assertFalse(response.getBody().contains("firstName"));
+      }
+      finally
+      {
+         serverQInstance.getTable("person").withCapability(Capability.TABLE_GET);
+      }
+   }
 }

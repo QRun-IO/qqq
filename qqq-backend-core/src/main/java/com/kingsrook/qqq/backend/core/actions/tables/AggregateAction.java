@@ -67,7 +67,7 @@ public class AggregateAction
 {
    private static final QLogger LOG = QLogger.getLogger(AggregateAction.class);
 
-   private AggregateInterface aggregateInterface;
+   private volatile AggregateInterface aggregateInterface;
 
 
 
@@ -216,13 +216,17 @@ public class AggregateAction
     *******************************************************************************/
    public void cancel()
    {
-      if(aggregateInterface == null)
+      ////////////////////////////////////////////////////////////////////////
+      // read the volatile delegate once - cancel is called from other threads //
+      ////////////////////////////////////////////////////////////////////////
+      AggregateInterface delegate = aggregateInterface;
+      if(delegate == null)
       {
          LOG.warn("aggregateInterface object was null when requested to cancel");
          return;
       }
 
-      aggregateInterface.cancelAction();
+      delegate.cancelAction();
    }
 
 

@@ -613,8 +613,19 @@ public final class FieldAccessHelper
     *******************************************************************************/
    public static void applyToRecords(String tableName, List<QueryJoin> joins, List<QRecord> records, String actionName)
    {
+      applyToRecords(tableName, joins, records, actionName, new AuditFieldAccess.Ownership());
+   }
+
+
+
+   /*******************************************************************************
+    ** As applyToRecords, sharing what is already known of audit ownership - for a
+    ** caller that applies field access to the records of one result one at a time.
+    *******************************************************************************/
+   private static void applyToRecords(String tableName, List<QueryJoin> joins, List<QRecord> records, String actionName, AuditFieldAccess.Ownership auditOwnership)
+   {
       Map<String, ViewAudit> audits = new LinkedHashMap<>();
-      applyRecords(tableName, joins, records, actionName, audits, new IdentityHashMap<>());
+      applyRecords(tableName, joins, records, actionName, audits, new IdentityHashMap<>(), auditOwnership);
       for(Map.Entry<String, ViewAudit> entry : audits.entrySet())
       {
          ViewAudit audit = entry.getValue();
@@ -630,7 +641,7 @@ public final class FieldAccessHelper
    /*******************************************************************************
     ** Use each joined record identity for reveal checks; shared associated objects are masked only once.
     *******************************************************************************/
-   private static void applyRecords(String tableName, List<QueryJoin> joins, List<QRecord> records, String actionName, Map<String, ViewAudit> audits, Map<QRecord, Set<String>> visited)
+   private static void applyRecords(String tableName, List<QueryJoin> joins, List<QRecord> records, String actionName, Map<String, ViewAudit> audits, Map<QRecord, Set<String>> visited, AuditFieldAccess.Ownership auditOwnership)
    {
       if(QContext.getQInstance() == null || records == null)
       {
@@ -645,7 +656,7 @@ public final class FieldAccessHelper
       List<QRecord> visible = new ArrayList<>(records);
       try
       {
-         AuditFieldAccess.apply(tableName, joins, visible);
+         AuditFieldAccess.apply(tableName, joins, visible, auditOwnership);
       }
       catch(QException e)
       {
@@ -756,7 +767,7 @@ public final class FieldAccessHelper
          }
          for(Association association : CollectionUtils.nonNullList(table.getAssociations()))
          {
-            applyRecords(association.getAssociatedTableName(), null, CollectionUtils.nonNullMap(record.getAssociatedRecords()).get(association.getName()), actionName, audits, visited);
+            applyRecords(association.getAssociatedTableName(), null, CollectionUtils.nonNullMap(record.getAssociatedRecords()).get(association.getName()), actionName, audits, visited, auditOwnership);
          }
       }
    }
@@ -773,12 +784,20 @@ public final class FieldAccessHelper
       {
          return;
       }
+
+      //////////////////////////////////////////////////////////////////////////////
+      // field access is applied to one record at a time (each has its own table, //
+      // and its own view event) - but which tables the audit rows among them     //
+      // belong to is looked up for all of them at once, not record by record     //
+      //////////////////////////////////////////////////////////////////////////////
+      AuditFieldAccess.Ownership auditOwnership = resolveAuditOwnership(fallbackTable, records);
+
       for(QRecord record : records)
       {
          String tableName = record.getTableName() == null ? fallbackTable : record.getTableName();
          if(QContext.getQInstance().getTable(tableName) != null)
          {
-            applyToRecords(tableName, null, List.of(record), "process");
+            applyToRecords(tableName, null, List.of(record), "process", auditOwnership);
          }
          else if(resolver() != null || QContext.getQInstance().getTables().values().stream().anyMatch(table -> getTiers(table).values().stream().anyMatch(tier -> tier != FieldAccessTier.FULL)))
          {
@@ -791,6 +810,43 @@ public final class FieldAccessHelper
             }
          }
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** Look up, for all of a process's records together, the tables that the audit
+    ** rows among them belong to.  A lookup that fails is left to be made again,
+    ** and handled, where field access is applied to each record.
+    *******************************************************************************/
+   private static AuditFieldAccess.Ownership resolveAuditOwnership(String fallbackTable, List<QRecord> records)
+   {
+      AuditFieldAccess.Ownership auditOwnership     = new AuditFieldAccess.Ownership();
+      Map<String, List<QRecord>> recordsByTableName = new LinkedHashMap<>();
+      for(QRecord record : records)
+      {
+         String tableName = record.getTableName() == null ? fallbackTable : record.getTableName();
+         if(QContext.getQInstance().getTable(tableName) != null)
+         {
+            recordsByTableName.computeIfAbsent(tableName, ignored -> new ArrayList<>()).add(record);
+         }
+      }
+
+      for(Map.Entry<String, List<QRecord>> entry : recordsByTableName.entrySet())
+      {
+         try
+         {
+            AuditFieldAccess.resolveOwnership(entry.getKey(), null, entry.getValue(), auditOwnership);
+         }
+         catch(QException e)
+         {
+            ////////////////////////////////////////////////////////////////////
+            // the exception is not logged: its message may hold private data //
+            ////////////////////////////////////////////////////////////////////
+            LOG.debug("Could not resolve audit ownership for a process's records together");
+         }
+      }
+      return (auditOwnership);
    }
 
 

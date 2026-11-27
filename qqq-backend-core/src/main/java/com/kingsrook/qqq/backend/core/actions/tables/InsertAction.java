@@ -43,15 +43,19 @@ import com.kingsrook.qqq.backend.core.actions.metadata.personalization.TableMeta
 import com.kingsrook.qqq.backend.core.actions.permissions.CorePermissionEnforcer;
 import com.kingsrook.qqq.backend.core.actions.permissions.TablePermissionSubType;
 import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.FieldAccessHelper;
+import com.kingsrook.qqq.backend.core.actions.scripts.ScriptExecutionIsolation;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociationJoin;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.QueryStatManager;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.RestoreWriteHelper;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.TableWriteCapabilities;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.UniqueKeyHelper;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.UserSuppliedValueTypes;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.ValidateContingentPossibleValuesHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.ValidateRecordSecurityLockHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.listeners.RecordChangeEvent;
 import com.kingsrook.qqq.backend.core.actions.tables.listeners.RecordChangeListenerHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.listeners.RecordChangeType;
+import com.kingsrook.qqq.backend.core.actions.tables.listeners.TransactionalRecordChangeScope;
 import com.kingsrook.qqq.backend.core.actions.values.ValueBehaviorApplier;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
@@ -67,6 +71,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.Association;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.Capability;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.querystats.QueryStat;
 import com.kingsrook.qqq.backend.core.model.statusmessages.BadInputStatusMessage;
@@ -117,17 +122,19 @@ public class InsertAction extends AbstractQActionFunction<InsertInput, InsertOut
    @Override
    public InsertOutput execute(InsertInput insertInput) throws QException
    {
-      return execute(insertInput, false);
+      return execute(insertInput, null, null, false, TableWriteCapabilities.WriteOf.THE_CALLER);
    }
 
 
 
    /*******************************************************************************
     ** Replacement trees stop failed writes before presentation callbacks can hide them.
+    ** This is the insert of records that were sent with their parent: the action
+    ** that writes the parent held them to their table before it wrote the parent.
     *******************************************************************************/
    InsertOutput execute(InsertInput input, boolean failOnRecordErrors) throws QException
    {
-      return execute(input, null, null, failOnRecordErrors);
+      return execute(input, null, null, failOnRecordErrors, TableWriteCapabilities.WriteOf.RECORDS_SENT_WITH_THEIR_PARENT);
    }
 
 
@@ -148,15 +155,37 @@ public class InsertAction extends AbstractQActionFunction<InsertInput, InsertOut
          }
       }
       List<QRecord> nativeRecords = new ArrayList<>();
-      return new ReplaceResult(execute(input, nativeRecords, originals, true), nativeRecords);
+      return new ReplaceResult(execute(input, nativeRecords, originals, true, TableWriteCapabilities.WriteOf.A_REPLACE), nativeRecords);
    }
 
 
 
    /*******************************************************************************
     ** Ordinary Insert does not enable Replace's private identity bookkeeping.
+    ** The write a caller asks for is held to the table's capability, and the
+    ** records sent with its records to theirs; the inserts an action makes as
+    ** part of another write were held by that action.
     *******************************************************************************/
-   private InsertOutput execute(InsertInput insertInput, List<QRecord> nativeRecords, Set<Object> originalIdentities, boolean failOnRecordErrors) throws QException
+   private InsertOutput execute(InsertInput insertInput, List<QRecord> nativeRecords, Set<Object> originalIdentities, boolean failOnRecordErrors, TableWriteCapabilities.WriteOf writeOf) throws QException
+   {
+      boolean preview = insertInput.getDryRun();
+      try
+      {
+         return (executeWithPermissionChecks(insertInput, nativeRecords, originalIdentities, failOnRecordErrors, writeOf));
+      }
+      catch(QException | RuntimeException | LinkageError error)
+      {
+         TransactionalRecordChangeScope.failed(insertInput, RecordChangeType.INSERT, preview);
+         throw (error);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Native permission checks and the complete required transaction scope.
+    *******************************************************************************/
+   private InsertOutput executeWithPermissionChecks(InsertInput insertInput, List<QRecord> nativeRecords, Set<Object> originalIdentities, boolean failOnRecordErrors, TableWriteCapabilities.WriteOf writeOf) throws QException
    {
       CorePermissionEnforcer.checkRestoreWriteFlag(insertInput, insertInput.getFlags());
 
@@ -164,6 +193,10 @@ public class InsertAction extends AbstractQActionFunction<InsertInput, InsertOut
       if(StringUtils.hasContent(insertInput.getTableName()) && insertInput.getTable() != null)
       {
          CorePermissionEnforcer.checkTablePermissions(insertInput, TablePermissionSubType.INSERT);
+         if(writeOf == TableWriteCapabilities.WriteOf.THE_CALLER)
+         {
+            TableWriteCapabilities.checkThrowing(insertInput, Capability.TABLE_INSERT);
+         }
          enforce = CorePermissionEnforcer.shouldEnforceFieldAccess(insertInput);
          if(enforce)
          {
@@ -175,13 +208,15 @@ public class InsertAction extends AbstractQActionFunction<InsertInput, InsertOut
          }
       }
 
-      try(CorePermissionEnforcer.AuthorizedScope ignored = CorePermissionEnforcer.openAuthorizedScope())
+      try(CorePermissionEnforcer.AuthorizedScope ignored = CorePermissionEnforcer.openAuthorizedScope();
+         TransactionalRecordChangeScope transactionScope = TransactionalRecordChangeScope.open(insertInput, RecordChangeType.INSERT, insertInput.getDryRun()))
       {
-         InsertOutput insertOutput = executeInAuthorizedScope(insertInput, nativeRecords, originalIdentities, failOnRecordErrors);
+         InsertOutput insertOutput = executeInAuthorizedScope(insertInput, nativeRecords, originalIdentities, failOnRecordErrors, writeOf);
          if(enforce)
          {
             FieldAccessHelper.applyToRecords(insertInput.getTableName(), null, insertOutput.getRecords(), "insert");
          }
+         transactionScope.success();
          return (insertOutput);
       }
    }
@@ -191,7 +226,7 @@ public class InsertAction extends AbstractQActionFunction<InsertInput, InsertOut
    /*******************************************************************************
     ** The insert itself - after any permission enforcement owed to the caller.
     *******************************************************************************/
-   private InsertOutput executeInAuthorizedScope(InsertInput insertInput, List<QRecord> nativeRecords, Set<Object> originalIdentities, boolean failOnRecordErrors) throws QException
+   private InsertOutput executeInAuthorizedScope(InsertInput insertInput, List<QRecord> nativeRecords, Set<Object> originalIdentities, boolean failOnRecordErrors, TableWriteCapabilities.WriteOf writeOf) throws QException
    {
       ActionHelper.validateSession(insertInput);
 
@@ -207,14 +242,76 @@ public class InsertAction extends AbstractQActionFunction<InsertInput, InsertOut
       }
       table = TableMetaDataPersonalizerAction.execute(insertInput);
       insertInput.setTableMetaData(table);
+      TransactionalRecordChangeScope.verifyTarget(insertInput);
 
+      //////////////////////////////////////////////////////////////////////////////////
+      // records a person sends with these are held to their own tables, here, before //
+      // anything is written (records written with their parent were held with it)    //
+      //////////////////////////////////////////////////////////////////////////////////
+      if(writeOf != TableWriteCapabilities.WriteOf.RECORDS_SENT_WITH_THEIR_PARENT)
+      {
+         TableWriteCapabilities.checkRecordsSentWithThrowing(insertInput, table, insertInput.getRecords());
+      }
+
+      //////////////////////////////////////////////////////////////////////////////////
+      // a record a person sent carries what the request carried (every value of a   //
+      // form is text). give its values the types of their fields before anything    //
+      // looks at them: the validations and the customizers see the record as a java //
+      // caller would have built it.                                                 //
+      //////////////////////////////////////////////////////////////////////////////////
+      List<QRecord> everyRecord = insertInput.getRecords();
+      List<QRecord> refused     = UserSuppliedValueTypes.apply(insertInput, table, everyRecord);
+      if(refused.isEmpty())
+      {
+         return (executeTyped(insertInput, table, nativeRecords, originalIdentities, failOnRecordErrors));
+      }
+
+      //////////////////////////////////////////////////////////////////////////////////
+      // a record with a value that is not of its field's type is held out of all    //
+      // that follows (no customizer is handed it, no backend is asked to store it)  //
+      // and is put back, with its error, among the records that are returned        //
+      //////////////////////////////////////////////////////////////////////////////////
+      if(failOnRecordErrors)
+      {
+         ReplaceAction.requireSuccessfulRecords(refused, "INSERT");
+      }
+      List<QRecord> accepted = UserSuppliedValueTypes.without(everyRecord, refused);
+      InsertOutput  insertOutput;
+      insertInput.setRecords(accepted);
+      try
+      {
+         if(accepted.isEmpty())
+         {
+            insertOutput = new InsertOutput();
+            insertOutput.setRecords(new ArrayList<>());
+         }
+         else
+         {
+            insertOutput = executeTyped(insertInput, table, nativeRecords, originalIdentities, failOnRecordErrors);
+         }
+      }
+      finally
+      {
+         insertInput.setRecords(everyRecord);
+      }
+      insertOutput.setRecords(UserSuppliedValueTypes.withRefused(everyRecord, refused, insertOutput.getRecords()));
+      return (insertOutput);
+   }
+
+
+
+   /*******************************************************************************
+    ** The insert of records whose values have the types of their fields.
+    *******************************************************************************/
+   private InsertOutput executeTyped(InsertInput insertInput, QTableMetaData table, List<QRecord> nativeRecords, Set<Object> originalIdentities, boolean failOnRecordErrors) throws QException
+   {
       setAutomationStatusField(insertInput);
 
       /////////////////////////////////////////////////////////////////////////
       // run standard validators (as a preview - e.g., telling customizers  //
       // not to cause side effects - for a dry run, which then stops here). //
       /////////////////////////////////////////////////////////////////////////
-      performValidations(insertInput, insertInput.getDryRun(), false);
+      performValidationsOfThisWrite(insertInput, insertInput.getDryRun(), false);
       if(insertInput.getDryRun())
       {
          if(nativeRecords != null)
@@ -254,6 +351,7 @@ public class InsertAction extends AbstractQActionFunction<InsertInput, InsertOut
       // use the backend module to actually do the insert //
       //////////////////////////////////////////////////////
       QueryStat    queryStat    = QueryStatManager.newQueryStat(insertInput.getBackend(), table, null, InsertAction.class.getSimpleName());
+      TransactionalRecordChangeScope.beforeMutation(insertInput);
       InsertOutput insertOutput = runInsertInBackend(insertInput);
 
       if(queryStat != null)
@@ -469,15 +567,73 @@ public class InsertAction extends AbstractQActionFunction<InsertInput, InsertOut
 
 
    /*******************************************************************************
-    **
+    ** Validate records as an insert would, for a caller that shows a person what
+    ** an insert will do.  A person's insert that the table does not take is
+    ** refused here as it is by execute, and so are records sent with it that
+    ** their own tables do not take.
     *******************************************************************************/
    public void performValidations(InsertInput insertInput, boolean isPreview, boolean didAlreadyRunCustomizer) throws QException
+   {
+      TableWriteCapabilities.checkThrowing(insertInput, Capability.TABLE_INSERT);
+      if(StringUtils.hasContent(insertInput.getTableName()) && insertInput.getTable() != null)
+      {
+         ////////////////////////////////////////////////////////////////////////////////
+         // validate against the table as execute uses it: the one this caller is     //
+         // shown, with what a personalizer changes for them                          //
+         ////////////////////////////////////////////////////////////////////////////////
+         insertInput.setTableMetaData(TableMetaDataPersonalizerAction.execute(insertInput));
+         TableWriteCapabilities.checkRecordsSentWithThrowing(insertInput, insertInput.getTable(), insertInput.getRecords());
+      }
+      performValidationsOfThisWrite(insertInput, isPreview, didAlreadyRunCustomizer);
+   }
+
+
+
+   /*******************************************************************************
+    ** The validations of an insert whose capability check is its caller's.
+    *******************************************************************************/
+   private void performValidationsOfThisWrite(InsertInput insertInput, boolean isPreview, boolean didAlreadyRunCustomizer) throws QException
    {
       if(CollectionUtils.nullSafeIsEmpty(insertInput.getRecords()))
       {
          return;
       }
 
+      ///////////////////////////////////////////////////////////////////////////////////
+      // for a caller that validates without executing (a preview): the same typing   //
+      // of a person's values that execute does first (when execute already did it,   //
+      // every record here is typed and none is refused)                              //
+      ///////////////////////////////////////////////////////////////////////////////////
+      List<QRecord> everyRecord = insertInput.getRecords();
+      List<QRecord> refused     = UserSuppliedValueTypes.apply(insertInput, insertInput.getTable(), everyRecord);
+      if(refused.isEmpty())
+      {
+         performValidationsOfTyped(insertInput, isPreview, didAlreadyRunCustomizer);
+         return;
+      }
+
+      List<QRecord> accepted = UserSuppliedValueTypes.without(everyRecord, refused);
+      insertInput.setRecords(accepted);
+      try
+      {
+         if(!accepted.isEmpty())
+         {
+            performValidationsOfTyped(insertInput, isPreview, didAlreadyRunCustomizer);
+         }
+      }
+      finally
+      {
+         insertInput.setRecords(UserSuppliedValueTypes.withRefused(everyRecord, refused, insertInput.getRecords()));
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** The validations of records whose values have the types of their fields.
+    *******************************************************************************/
+   private void performValidationsOfTyped(InsertInput insertInput, boolean isPreview, boolean didAlreadyRunCustomizer) throws QException
+   {
       QTableMetaData table = insertInput.getTable();
 
       RestoreWriteFlag restoreWriteFlag = RestoreWriteFlag.from(insertInput.getFlags());
@@ -487,6 +643,11 @@ public class InsertAction extends AbstractQActionFunction<InsertInput, InsertOut
       // then we'll run it based on its WhenToRun value                //
       // note - if we already ran it, then don't re-run it!            //
       ///////////////////////////////////////////////////////////////////
+      if(skipsCustomizers(insertInput))
+      {
+         ScriptExecutionIsolation.guardCustomizerSkippedInsert(insertInput);
+      }
+
       Optional<TableCustomizerInterface> preInsertCustomizer = didAlreadyRunCustomizer || skipsCustomizers(insertInput) ? Optional.empty() : QCodeLoader.getTableCustomizer(table, TableCustomizers.PRE_INSERT_RECORD.getRole());
       runPreInsertCustomizerIfItIsTime(insertInput, isPreview, preInsertCustomizer, AbstractPreInsertCustomizer.WhenToRun.BEFORE_ALL_VALIDATIONS);
 

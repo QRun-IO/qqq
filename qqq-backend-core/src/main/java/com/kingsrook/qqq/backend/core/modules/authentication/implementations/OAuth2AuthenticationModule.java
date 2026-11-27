@@ -1986,4 +1986,23 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
       oidcProviderMetadataMemoization.clear();
    }
 
+
+
+   /*******************************************************************************
+    ** Server-mediated terminal login: a new userSession row (new uuid) for the
+    ** approving session's user and access token - never its refresh token, so
+    ** the browser keeps its own rotating refresh token, and ending either
+    ** session never ends the other.  A stateless bearer session cannot approve.
+    *******************************************************************************/
+   @Override
+   public QSession createTerminalSession(QInstance qInstance, QSession approvingSession) throws QAuthenticationException
+   {
+      if(approvingSession == null || "true".equals(approvingSession.getValue(BEARER_SESSION_VALUE_KEY)))
+      {
+         throw (new QAuthenticationException("A stored session is required to approve a terminal login."));
+      }
+      String uuid = TerminalSessionSupport.cloneUserSessionRow(qInstance, approvingSession);
+      return (createSession(qInstance, new HashMap<>(Map.of("sessionUUID", uuid))));
+   }
+
 }

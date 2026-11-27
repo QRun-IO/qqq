@@ -28,6 +28,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -1258,4 +1259,19 @@ public class Auth0AuthenticationModule implements QAuthenticationModuleInterface
       }
       return (automatedSessionForUser);
    }
+
+
+
+   /*******************************************************************************
+    ** Server-mediated terminal login: a new userSession row (new uuid) for the
+    ** approving session's user and access token, so ending either session
+    ** never ends the other.
+    *******************************************************************************/
+   @Override
+   public QSession createTerminalSession(QInstance qInstance, QSession approvingSession) throws QAuthenticationException
+   {
+      String uuid = TerminalSessionSupport.cloneUserSessionRow(qInstance, approvingSession);
+      return (createSession(qInstance, new HashMap<>(Map.of(SESSION_UUID_KEY, uuid))));
+   }
+
 }

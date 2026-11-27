@@ -134,4 +134,23 @@ public interface QAuthenticationModuleInterface
       ///////////////////////////////////////////////////////////////////////////
    }
 
+
+
+   /***************************************************************************
+    ** Mint a brand-new, independent session for the user of an already
+    ** authenticated session (server-mediated terminal login: a signed-in
+    ** browser approves a CLI/TUI login).  The new session has its own id, so
+    ** ending either session never ends the other, and it never shares a
+    ** rotating refresh token with the approving session.  Modules that cannot
+    ** do this refuse (the default).
+    **
+    ** @param qInstance the instance
+    ** @param approvingSession the authenticated session approving the login
+    ** @return the new session (its uuid is what the terminal sends as Bearer)
+    ***************************************************************************/
+   default QSession createTerminalSession(QInstance qInstance, QSession approvingSession) throws QAuthenticationException
+   {
+      throw (new QAuthenticationException("This authentication module cannot approve terminal logins."));
+   }
+
 }

@@ -1,5 +1,5 @@
 # UI API changelog (`/qqq/v1`)
-## 1.12.0 — automatic logoff after user inactivity
+## 1.12.0 — automatic logoff after user inactivity; widget collapsible and branding gravatarDefault
 
 Optional `userInactivityTimeoutSeconds` in the OAuth2 values of `GET /metaData/authentication`: the seconds without
 a user action after which the server ends a stored session. Absent means the server has no such timeout and nothing
@@ -10,6 +10,18 @@ so polling, heartbeats and session renewals cannot hold a session open. Past the
 sent it, ends the session: 401, the session and its refresh token are gone. A client should run the same timer
 itself, warn its user shortly before, and sign out when it runs out; the server is the backstop, not the user
 experience. The header is ignored without a timeout, is reserved in `UiApiInvoker`, and is not a credential.
+
+Also additive: `metaData` widgets carry `collapsible` (`isCollapsible`, `initiallyOpen`) when the
+widget declares collapsible behavior, so a dashboard can draw its collapse control and initial state
+(QRun-IO/qqq#555).  `branding` carries `gravatarDefault`, the Gravatar default-image style the
+instance declares for user avatars, matching legacy `/metaData` (QRun-IO/qqq#539).  Both are omitted
+when not declared.
+
+Behavior fixes with no schema change: an unknown route anywhere under `/qqq` is a JSON 404 even when a
+dashboard is served at `/` (QRun-IO/qqq#532); `table/{table}/query` and `table/{table}/{id}` answer
+403 for a table without the TABLE_QUERY / TABLE_GET capability, as count and export already did for
+theirs (QRun-IO/qqq#546); export and report routes answer 400 for the in-memory `LIST_OF_MAPS` format
+(QRun-IO/qqq#490).
 
 ## 1.11.0 — explicit native callback nonce policies
 

@@ -70,7 +70,7 @@ public class TableExportExecutor extends AbstractMiddlewareExecutor<TableExportI
          ReportFormat reportFormat;
          try
          {
-            reportFormat = ReportFormat.fromString(input.getFormat());
+            reportFormat = ReportFormat.fromFileFormatString(input.getFormat());
          }
          catch(QUserFacingException e)
          {

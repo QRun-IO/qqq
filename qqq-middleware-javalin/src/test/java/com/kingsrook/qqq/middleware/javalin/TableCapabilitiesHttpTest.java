@@ -78,4 +78,53 @@ class TableCapabilitiesHttpTest extends QJavalinTestBase
       assertEquals(200, export.getStatus(), export.getBody());
       assertTrue(export.getBody().startsWith("\"Id\",\"First Name\""), export.getBody());
    }
+
+
+
+   /*******************************************************************************
+    ** A table without TABLE_QUERY / TABLE_GET refuses direct query and get
+    ** requests, not only hides them from its metadata (#546).
+    *******************************************************************************/
+   @Test
+   void testDisabledQueryAndGetAreRefused() throws Exception
+   {
+      QInstance instance = TestUtils.defineInstance();
+      instance.getTable(TestUtils.TABLE_NAME_PERSON).withoutCapability(Capability.TABLE_QUERY).withoutCapability(Capability.TABLE_GET);
+      restartServerWithInstance(instance);
+
+      HttpResponse<String> query = Unirest.get(BASE_URL + "/data/person").asString();
+      assertEquals(403, query.getStatus(), query.getBody());
+      assertFalse(query.getBody().contains("firstName"));
+
+      HttpResponse<String> postQuery = Unirest.post(BASE_URL + "/data/person/query").asString();
+      assertEquals(403, postQuery.getStatus(), postQuery.getBody());
+
+      HttpResponse<String> get = Unirest.get(BASE_URL + "/data/person/1").asString();
+      assertEquals(403, get.getStatus(), get.getBody());
+      assertFalse(get.getBody().contains("firstName"));
+
+      ///////////////////////////////////////////////////////////
+      // control: the other capabilities are not affected      //
+      ///////////////////////////////////////////////////////////
+      HttpResponse<String> count = Unirest.get(BASE_URL + "/data/person/count").asString();
+      assertEquals(200, count.getStatus(), count.getBody());
+   }
+
+
+
+   /*******************************************************************************
+    ** With the capabilities (the default), query and get work.
+    *******************************************************************************/
+   @Test
+   void testEnabledQueryAndGetWork() throws Exception
+   {
+      restartServerWithInstance(TestUtils.defineInstance());
+
+      HttpResponse<String> query = Unirest.get(BASE_URL + "/data/person").asString();
+      assertEquals(200, query.getStatus(), query.getBody());
+      assertTrue(query.getBody().contains("firstName"), query.getBody());
+
+      HttpResponse<String> get = Unirest.get(BASE_URL + "/data/person/1").asString();
+      assertEquals(200, get.getStatus(), get.getBody());
+   }
 }

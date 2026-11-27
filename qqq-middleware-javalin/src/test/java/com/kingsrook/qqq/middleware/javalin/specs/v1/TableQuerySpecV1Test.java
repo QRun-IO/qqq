@@ -39,6 +39,7 @@ import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QVirtualFieldMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.Capability;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.session.QSystemUserSession;
 import com.kingsrook.qqq.backend.core.utils.JsonUtils;
@@ -436,4 +437,27 @@ class TableQuerySpecV1Test extends SpecTestBase
       assertEquals("BAD_REQUEST", jsonObject.getString("code"));
    }
 
+
+
+   /*******************************************************************************
+    ** A table without the TABLE_QUERY capability cannot be queried (#546).
+    *******************************************************************************/
+   @Test
+   void testQueryCapabilityDisabled()
+   {
+      serverQInstance.getTable("person").withoutCapability(Capability.TABLE_QUERY);
+      try
+      {
+         HttpResponse<String> response = Unirest.post(getBaseUrlAndPath() + "/table/person/query")
+            .contentType(ContentType.APPLICATION_JSON.getMimeType())
+            .body(JsonUtils.toJson(Map.of("filter", new QQueryFilter())))
+            .asString();
+         assertEquals(HttpStatus.FORBIDDEN_403, response.getStatus(), response.getBody());
+         assertFalse(response.getBody().contains("firstName"));
+      }
+      finally
+      {
+         serverQInstance.getTable("person").withCapability(Capability.TABLE_QUERY);
+      }
+   }
 }

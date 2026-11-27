@@ -69,6 +69,7 @@ import com.kingsrook.qqq.backend.core.actions.values.QValueFormatter;
 import com.kingsrook.qqq.backend.core.actions.values.SearchPossibleValueSourceAction;
 import com.kingsrook.qqq.backend.core.adapters.QInstanceAdapter;
 import com.kingsrook.qqq.backend.core.context.QContext;
+import com.kingsrook.qqq.backend.core.context.RequestIds;
 import com.kingsrook.qqq.backend.core.exceptions.QAuthenticationException;
 import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
@@ -670,6 +671,7 @@ public class QJavalinImplementation
 
          setUserTimezoneOffsetMinutesInSession(context, session);
          setUserTimezoneInSession(context, session);
+         RequestIds.applyToSession(session);
 
          return (session);
       }
@@ -1141,6 +1143,7 @@ public class QJavalinImplementation
          }
 
          PermissionsHelper.checkTablePermissionThrowing(getInput, TablePermissionSubType.READ);
+         TableCapabilities.checkCapabilityThrowing(tableName, Capability.TABLE_GET);
 
          JoinedTablePermissions.checkReadPermissions(getInput, getInput.getQueryJoins(), null);
          JoinedTablePermissions.checkAssociationReadPermissions(getInput);
@@ -1459,6 +1462,7 @@ public class QJavalinImplementation
          queryInput.withQueryHint(QueryHint.MAY_USE_READ_ONLY_BACKEND);
 
          PermissionsHelper.checkTablePermissionThrowing(queryInput, TablePermissionSubType.READ);
+         TableCapabilities.checkCapabilityThrowing(table, Capability.TABLE_QUERY);
 
          filter = QJavalinUtils.getQueryParamOrFormParam(context, "filter");
          if(filter != null)
@@ -1929,7 +1933,7 @@ public class QJavalinImplementation
       ReportFormat reportFormat;
       try
       {
-         reportFormat = ReportFormat.fromString(format);
+         reportFormat = ReportFormat.fromFileFormatString(format);
       }
       catch(QUserFacingException e)
       {
@@ -2243,8 +2247,10 @@ public class QJavalinImplementation
             }
             config.routes.before(QJavalinImplementation::hotSwapQInstance);
             config.routes.before((Context context) -> context.header("Content-Type", "application/json"));
+            config.routes.before(RequestIdJavalinHandlers::before);
             config.routes.before(UnitOfWorkJavalinHandlers::before);
             config.routes.after(UnitOfWorkJavalinHandlers::after);
+            config.routes.after(RequestIdJavalinHandlers::after);
             config.routes.after(QJavalinImplementation::clearQContext);
          }
       ).start(port);

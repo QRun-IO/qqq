@@ -58,6 +58,7 @@ import com.kingsrook.qqq.backend.core.actions.values.QPossibleValueTranslator;
 import com.kingsrook.qqq.backend.core.actions.values.QValueFormatter;
 import com.kingsrook.qqq.backend.core.actions.values.ValueBehaviorApplier;
 import com.kingsrook.qqq.backend.core.context.QContext;
+import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.actions.metadata.personalization.TableMetaDataPersonalizerInput;
@@ -100,7 +101,7 @@ public class QueryAction
    private int associationDepth;
 
    private QueryInput               queryInput;
-   private QueryInterface           queryInterface;
+   private volatile QueryInterface  queryInterface;
    private QPossibleValueTranslator qPossibleValueTranslator;
    private boolean preservePrimaryKeys;
    private final Set<String> providerIdentitiesToOmit = new HashSet<>();
@@ -218,6 +219,31 @@ public class QueryAction
 
 
    /*******************************************************************************
+    ** One policy for every backend:  a negative skip or limit is a bad request
+    ** (rather than provider-specific behavior - ignored by one, an error from
+    ** another's SQL).
+    *******************************************************************************/
+   static void validateWindow(QQueryFilter filter) throws QBadRequestException
+   {
+      if(filter == null)
+      {
+         return;
+      }
+
+      if(filter.getSkip() != null && filter.getSkip() < 0)
+      {
+         throw (new QBadRequestException("Query skip must be greater than or equal to zero."));
+      }
+
+      if(filter.getLimit() != null && filter.getLimit() < 0)
+      {
+         throw (new QBadRequestException("Query limit must be greater than or equal to zero."));
+      }
+   }
+
+
+
+   /*******************************************************************************
     ** The query itself - after any permission enforcement owed to the caller.
     *******************************************************************************/
    private QueryOutput executeInAuthorizedScope(QueryInput queryInput, boolean preservePrimaryKeys, boolean enforce, boolean enforceProviders) throws QException
@@ -240,6 +266,7 @@ public class QueryAction
       {
          throw (new QException("A table named [" + queryInput.getTableName() + "] was not found in the active QInstance"));
       }
+      validateWindow(queryInput.getFilter());
       table = TableMetaDataPersonalizerAction.execute(queryInput, enforce);
       if(table == null)
       {
@@ -931,13 +958,17 @@ public class QueryAction
     *******************************************************************************/
    public void cancel()
    {
-      if(queryInterface == null)
+      ////////////////////////////////////////////////////////////////////////
+      // read the volatile delegate once - cancel is called from other threads //
+      ////////////////////////////////////////////////////////////////////////
+      QueryInterface delegate = queryInterface;
+      if(delegate == null)
       {
          LOG.warn("queryInterface object was null when requested to cancel");
          return;
       }
 
-      queryInterface.cancelAction();
+      delegate.cancelAction();
    }
 
 

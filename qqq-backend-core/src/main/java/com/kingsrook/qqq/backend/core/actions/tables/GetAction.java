@@ -23,6 +23,7 @@ package com.kingsrook.qqq.backend.core.actions.tables;
 
 import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -430,6 +431,16 @@ public class GetAction
       queryInput.setFilter(filter);
       queryInput.setCommonParamsFrom(getInput);
       queryInput.setInputSource(getInput.getInputSource());
+
+      ///////////////////////////////////////////////////////////////////////////
+      // carry routing hints (e.g., read-only replica) over to the query.  copy //
+      // the set, so the query can't mutate the caller's get-input hints.       //
+      ///////////////////////////////////////////////////////////////////////////
+      if(getInput.getQueryHints() != null)
+      {
+         queryInput.setQueryHints(EnumSet.copyOf(getInput.getQueryHints()));
+      }
+
       return queryInput;
    }
 

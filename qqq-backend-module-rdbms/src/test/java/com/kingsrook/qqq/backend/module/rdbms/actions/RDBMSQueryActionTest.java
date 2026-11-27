@@ -130,6 +130,27 @@ public class RDBMSQueryActionTest extends RDBMSActionTest
 
 
    /*******************************************************************************
+    ** A skip without a limit must still skip rows (#529) - as must skip + limit.
+    *******************************************************************************/
+   @Test
+   public void testSkipOnlyAndSkipWithLimitWindows() throws QException
+   {
+      QueryInput queryInput = initQueryRequest();
+      queryInput.setFilter(new QQueryFilter().withOrderBy(new QFilterOrderBy("id")).withSkip(3));
+      assertEquals(List.of(4, 5), new RDBMSQueryAction().execute(queryInput).getRecords().stream().map(r -> r.getValueInteger("id")).toList());
+
+      queryInput = initQueryRequest();
+      queryInput.setFilter(new QQueryFilter().withOrderBy(new QFilterOrderBy("id")).withSkip(1).withLimit(2));
+      assertEquals(List.of(2, 3), new RDBMSQueryAction().execute(queryInput).getRecords().stream().map(r -> r.getValueInteger("id")).toList());
+
+      queryInput = initQueryRequest();
+      queryInput.setFilter(new QQueryFilter().withOrderBy(new QFilterOrderBy("id")).withSkip(0));
+      assertEquals(5, new RDBMSQueryAction().execute(queryInput).getRecords().size());
+   }
+
+
+
+   /*******************************************************************************
     **
     *******************************************************************************/
    @Test

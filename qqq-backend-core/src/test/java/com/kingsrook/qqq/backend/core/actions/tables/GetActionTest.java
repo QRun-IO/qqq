@@ -30,9 +30,11 @@ import com.kingsrook.qqq.backend.core.actions.metadata.personalization.ExamplePe
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
+import com.kingsrook.qqq.backend.core.model.actions.tables.QueryHint;
 import com.kingsrook.qqq.backend.core.model.actions.tables.get.GetInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.get.GetOutput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.CaseChangeBehavior;
@@ -219,6 +221,27 @@ class GetActionTest extends BaseTest
       assertThatThrownBy(() -> GetAction.convertGetInputToQueryInput(new GetInput(TestUtils.TABLE_NAME_PERSON_MEMORY)))
          .isInstanceOf(QException.class)
          .hasMessageContaining("Missing required input");
+   }
+
+
+
+   /*******************************************************************************
+    ** convertGetInputToQueryInput must carry query hints (e.g., read-only replica
+    ** routing) to the query, without sharing the caller's set (#513).
+    *******************************************************************************/
+   @Test
+   void testConvertGetInputToQueryInput_copiesQueryHints() throws QException
+   {
+      GetInput getInput = new GetInput(TestUtils.TABLE_NAME_PERSON_MEMORY).withPrimaryKey(1)
+         .withQueryHint(QueryHint.MAY_USE_READ_ONLY_BACKEND);
+
+      QueryInput queryInput = GetAction.convertGetInputToQueryInput(getInput);
+      assertThat(queryInput.getQueryHints()).containsExactly(QueryHint.MAY_USE_READ_ONLY_BACKEND);
+
+      queryInput.withQueryHint(QueryHint.POTENTIALLY_LARGE_NUMBER_OF_RESULTS);
+      assertThat(getInput.getQueryHints()).containsExactly(QueryHint.MAY_USE_READ_ONLY_BACKEND);
+
+      assertThat(GetAction.convertGetInputToQueryInput(new GetInput(TestUtils.TABLE_NAME_PERSON_MEMORY).withPrimaryKey(1)).getQueryHints()).isEmpty();
    }
 
 

@@ -18,7 +18,7 @@
  * limitations under the License.
  */
 
-package com.kingsrook.qqq.backend.core.actions.collaboration;
+package com.kingsrook.qqq.backend.core.actions.records.features;
 
 
 import com.kingsrook.qqq.backend.core.actions.permissions.TablePermissionSubType;

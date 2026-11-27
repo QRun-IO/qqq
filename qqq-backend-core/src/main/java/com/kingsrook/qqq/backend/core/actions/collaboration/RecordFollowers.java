@@ -23,6 +23,7 @@ package com.kingsrook.qqq.backend.core.actions.collaboration;
 
 import java.util.List;
 import com.kingsrook.qqq.backend.core.actions.customizers.QCodeLoader;
+import com.kingsrook.qqq.backend.core.actions.records.features.RecordFeaturesResolver;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.collaboration.FollowEvent;

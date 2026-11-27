@@ -18,23 +18,22 @@
  * limitations under the License.
  */
 
-package com.kingsrook.qqq.backend.core.actions.collaboration;
+package com.kingsrook.qqq.backend.core.actions.records.references;
 
 
+import java.io.Serializable;
 import java.util.List;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
-import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
-import com.kingsrook.qqq.backend.core.model.metadata.collaboration.RecordFeatureOverride;
 
 
 /*******************************************************************************
- ** Runtime feature declarations, collected only during overlay refresh.
+ ** Cleanup invoked only after successful parent deletion commit.
  *******************************************************************************/
-public interface RecordFeatureOverrideProviderInterface
+public interface RecordReferenceCleanupInterface
 {
    /*******************************************************************************
-    ** Runtime feature declarations, collected only during overlay refresh.
+    ** Cleanup invoked only after successful parent deletion commit.
     *******************************************************************************/
-   List<RecordFeatureOverride> getOverrides(QInstance instance) throws QException;
+   void onParentsDeleted(String tableName, List<Serializable> primaryKeys) throws QException;
 
 }

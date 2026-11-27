@@ -3,7 +3,7 @@
 This is the index of the shared hooks that core offers to qbits, modules and clients. For each
 contract it gives where it lives, who owns it, and which document defines it. Add a row whenever a
 PR introduces a hook that more than one consumer uses. Rename or move a contract only before GA, or
-with a deprecation period (see #1156 for the planned package moves).
+with a deprecation period (#1156 moved the generic record-reference, record-feature and data-classification contracts out of consumer-named packages).
 
 ## UI API and clients
 | Contract | Where | Owner | Doc |
@@ -20,10 +20,11 @@ with a deprecation period (see #1156 for the planned package moves).
 ## Records and features
 | Contract | Where | Owner | Doc |
 |---|---|---|---|
-| Record features metadata and feature permissions (`TableFeaturePermissionsMetaData`, `RecordFeaturePermissions`) | core `model.metadata.permissions`, `actions.collaboration` | collaboration | `COLLABORATION.md` §2 |
-| Record references and security inheritance (`RecordAccessCheckerInterface`, `RecordReferenceSecurityHelper`, `RecordReferenceCleanupInterface`) | core `actions.collaboration` (moving to `actions.records.references`, #1156) | collaboration | `COLLABORATION.md` §3 |
+| Record features metadata and feature permissions (`TableFeaturePermissionsMetaData`, `RecordFeaturePermissions`) | core `model.metadata.permissions`, `actions.records.features` | collaboration | `COLLABORATION.md` §2 |
+| Record references and security inheritance (`RecordAccessCheckerInterface`, `RecordReferenceSecurityHelper`, `RecordReferenceCleanupInterface`) | core `actions.records.references` | collaboration | `COLLABORATION.md` §3 |
 | Runtime metadata overlay (`RuntimeMetaDataProviderInterface`) | core `actions.collaboration` | collaboration | `COLLABORATION.md` §5 |
-| Followers and user sessions (`RecordFollowersProviderInterface`, `UserSessionProviderInterface`) | core `actions.collaboration` | collaboration | `COLLABORATION.md` §7 |
+| Followers (`RecordFollowersProviderInterface`) | core `actions.collaboration` | collaboration | `COLLABORATION.md` §7 |
+| User sessions for access checks (`UserSessionProviderInterface`) | core `actions.records.references` | collaboration | `COLLABORATION.md` §8.3 |
 | Related-record picker operations | `specs.v1` | picker | `RELATED-RECORD-PICKER.md` |
 | Data analysis (aggregates, pivots) | core aggregate actions, `specs.v1` | data-analysis | `DATA-ANALYSIS.md` |
 
@@ -31,7 +32,7 @@ with a deprecation period (see #1156 for the planned package moves).
 | Contract | Where | Owner | Doc |
 |---|---|---|---|
 | Field access tiers (`FieldAccessHelper`, `accessTier`, masking) | core | secured-data | `SECURED-DATA.md` §2–3 |
-| Data classification (`DataClassification`) | core `actions.ai` (moving to `model.metadata.security`, #1156) | secured-data | `SECURED-DATA.md` §5 |
+| Data classification (`DataClassification`) | core `model.metadata.security` | secured-data | `SECURED-DATA.md` §5 |
 | Audit value protection hook and token helper | core | secured-data, with qbit-worm-audit | `SECURED-DATA.md` §14 |
 | AI exposure (`AiExposure`, `AiExposurePolicy`), folding into field access | core `actions.ai` | assistant, with secured-data | `SECURED-DATA.md` §3 |
 | AI tool kernel data gateway (`AiDataGateway`) | core `actions.ai` | UI API | `UI-API-EXTENSIONS.md` §5 |

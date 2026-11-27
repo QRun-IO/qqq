@@ -18,22 +18,23 @@
  * limitations under the License.
  */
 
-package com.kingsrook.qqq.backend.core.actions.collaboration;
+package com.kingsrook.qqq.backend.core.actions.records.features;
 
 
-import java.util.Optional;
+import java.util.List;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
-import com.kingsrook.qqq.backend.core.model.session.QSession;
+import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
+import com.kingsrook.qqq.backend.core.model.metadata.collaboration.RecordFeatureOverride;
 
 
 /*******************************************************************************
- ** Build a session for another user without changing the current session.
+ ** Runtime feature declarations, collected only during overlay refresh.
  *******************************************************************************/
-public interface UserSessionProviderInterface
+public interface RecordFeatureOverrideProviderInterface
 {
    /*******************************************************************************
-    ** Build a session for another user without changing the current session.
+    ** Runtime feature declarations, collected only during overlay refresh.
     *******************************************************************************/
-   Optional<QSession> sessionForUser(String userId) throws QException;
+   List<RecordFeatureOverride> getOverrides(QInstance instance) throws QException;
 
 }

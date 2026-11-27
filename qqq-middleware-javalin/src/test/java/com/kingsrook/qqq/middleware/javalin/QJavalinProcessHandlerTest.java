@@ -578,6 +578,10 @@ class QJavalinProcessHandlerTest extends QJavalinTestBase
       assertThat(response.getHeaders().get("Content-Type").get(0)).contains("application/json");
       JSONObject jsonObject = JsonUtils.toJSONObject(response.getBody());
       assertThat(jsonObject.getString("error")).contains("Report format was not specified");
+
+      response = Unirest.get(BASE_URL + "/reports/personsReport?format=LIST_OF_MAPS&firstNamePrefix=D").asString();
+      assertEquals(400, response.getStatus());
+      assertThat(JsonUtils.toJSONObject(response.getBody()).getString("error")).contains("Unsupported report format");
    }
 
 

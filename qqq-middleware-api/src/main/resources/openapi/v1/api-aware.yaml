@@ -455,6 +455,10 @@ components:
         companyUrl:
           description: "URL for the company's web site."
           type: "string"
+        gravatarDefault:
+          description: "Gravatar default-image style (the d= parameter, e.g. identicon\
+            \ or mp) used for user avatars."
+          type: "string"
         icon:
           description: "Path or URL of the application's small icon image."
           type: "string"
@@ -1987,6 +1991,10 @@ components:
             companyUrl:
               description: "URL for the company's web site."
               type: "string"
+            gravatarDefault:
+              description: "Gravatar default-image style (the d= parameter, e.g. identicon\
+                \ or mp) used for user avatars."
+              type: "string"
             icon:
               description: "Path or URL of the application's small icon image."
               type: "string"
@@ -2166,6 +2174,22 @@ components:
         widgets:
           additionalProperties:
             properties:
+              collapsible:
+                description: "Whether the user may collapse and expand the widget,\
+                  \ and whether it starts open.  Omitted when the widget defines no\
+                  \ collapsible behavior."
+                properties:
+                  initiallyOpen:
+                    description: "Whether a collapsible section starts open, before\
+                      \ the user has opened or closed it."
+                    nullable: true
+                    type: "boolean"
+                  isCollapsible:
+                    description: "Whether screens that can collapse sections let the\
+                      \ user collapse and expand this one."
+                    nullable: true
+                    type: "boolean"
+                type: "object"
               defaultValues:
                 additionalProperties: true
                 description: "Frontend widget defaults, including explicit association\
@@ -8418,7 +8442,7 @@ info:
     \ its own\nconfiguration, identity and permission administration, audits, API\
     \ keys or secrets), exactly as if the user had\nno permission for them.\n"
   title: "QQQ Middleware API"
-  version: "1.11.0"
+  version: "1.12.0"
 openapi: "3.0.3"
 paths:
   /qqq/v1/{applicationApiPath}/{applicationApiVersion}/version:

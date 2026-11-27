@@ -1355,7 +1355,7 @@ class QApplicationJavalinServerTest
             <base""");
       }
 
-      List<String> pathsThatShouldIncludeBase = List.of("/someApp", "/someApp/someTable", "/qqq/v2/custom-spa-path");
+      List<String> pathsThatShouldIncludeBase = List.of("/someApp", "/someApp/someTable", "/someApp/v2/custom-spa-path");
       for(String requestPath : pathsThatShouldIncludeBase)
       {
          HttpResponse<String> response = Unirest.get("http://localhost:" + PORT + requestPath).asString();

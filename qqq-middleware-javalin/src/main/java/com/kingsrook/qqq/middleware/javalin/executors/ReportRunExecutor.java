@@ -89,7 +89,7 @@ public class ReportRunExecutor extends AbstractMiddlewareExecutor<ReportRunInput
          ReportFormat reportFormat;
          try
          {
-            reportFormat = ReportFormat.fromString(input.getFormat());
+            reportFormat = ReportFormat.fromFileFormatString(input.getFormat());
          }
          catch(Exception e)
          {

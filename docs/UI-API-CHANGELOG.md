@@ -1,4 +1,18 @@
 # UI API changelog (`/qqq/v1`)
+## 1.12.0 — widget collapsible and branding gravatarDefault
+
+Additions only.  `metaData` widgets carry `collapsible` (`isCollapsible`, `initiallyOpen`) when the
+widget declares collapsible behavior, so a dashboard can draw its collapse control and initial state
+(QRun-IO/qqq#555).  `branding` carries `gravatarDefault`, the Gravatar default-image style the
+instance declares for user avatars, matching legacy `/metaData` (QRun-IO/qqq#539).  Both are omitted
+when not declared.
+
+Behavior fixes with no schema change: an unknown route anywhere under `/qqq` is a JSON 404 even when a
+dashboard is served at `/` (QRun-IO/qqq#532); `table/{table}/query` and `table/{table}/{id}` answer
+403 for a table without the TABLE_QUERY / TABLE_GET capability, as count and export already did for
+theirs (QRun-IO/qqq#546); export and report routes answer 400 for the in-memory `LIST_OF_MAPS` format
+(QRun-IO/qqq#490).
+
 ## 1.11.0 — explicit native callback nonce policies
 
 Opt-in `nativeSessionCallbackNoncePolicies` advertises a configured exact-callback exception map. `nativeSessionLogin.nonceValidation` is the default policy; `nonceValidationOverrides` maps configured callback URIs to `OPTIONAL`. Unlisted callbacks retain REQUIRED. An OPTIONAL callback permits the legacy four-field PKCE session exchange; a supplied expectedNonce is always validated. The extension is absent unless explicitly configured, preserving existing hosts. An opted-in configured callback cannot bypass native validation by omitting authenticationFlow. OAuth authorization codes remain bound to their exact redirect URI and PKCE verifier at the identity provider. This does not establish executable identity or grant scanner/device permissions.

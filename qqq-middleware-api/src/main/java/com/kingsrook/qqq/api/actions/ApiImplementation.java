@@ -28,6 +28,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -337,6 +338,7 @@ public class ApiImplementation
                      if(StringUtils.hasContent(apiFieldMetaData.getReplacedByFieldName()))
                      {
                         criteria.setFieldName(apiFieldMetaData.getReplacedByFieldName());
+                        validateTypedCriteriaValues(table.getField(criteria.getFieldName()), name, criteria);
                         convertDateCriteriaValues(table.getField(criteria.getFieldName()), criteria);
                      }
                      else if(apiFieldMetaData.getCustomValueMapper() != null)
@@ -347,6 +349,7 @@ public class ApiImplementation
                      else
                      {
                         criteria.setFieldName(field.getName());
+                        validateTypedCriteriaValues(field, name, criteria);
                         convertDateCriteriaValues(field, criteria);
                      }
 
@@ -1368,6 +1371,73 @@ public class ApiImplementation
          this.negativeOperator = negativeOperator;
          this.noOfValues = noOfValues;
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** A filter value that can't be read as its field's type is the client's
+    ** error: report it as a bad request here, at the API boundary, rather than
+    ** letting the backend fail on it (an HTTP 500).  Values are only checked, not
+    ** replaced, so the backend's own coercion of valid values is unchanged.
+    ** LIKE patterns and operators without values are not typed, so not checked.
+    *******************************************************************************/
+   private static void validateTypedCriteriaValues(QFieldMetaData nativeField, String apiFieldName, QFilterCriteria criteria) throws QBadRequestException
+   {
+      if(nativeField == null || nativeField.getType() == null || criteria.getValues() == null
+         || criteria.getOperator() == QCriteriaOperator.LIKE || criteria.getOperator() == QCriteriaOperator.NOT_LIKE)
+      {
+         return;
+      }
+
+      QFieldType type = nativeField.getType();
+      for(Serializable value : criteria.getValues())
+      {
+         if(value == null)
+         {
+            continue;
+         }
+
+         String  string = ValueUtils.getValueAsString(value).trim();
+         boolean valid;
+         try
+         {
+            valid = switch(type)
+            {
+               case INTEGER, LONG, DECIMAL, DATE, TIME, DATE_TIME -> StringUtils.hasContent(string) && ValueUtils.getValueAsFieldType(type, string) != null;
+               case BOOLEAN -> Set.of("true", "false", "yes", "no").contains(string.toLowerCase(Locale.ROOT));
+               default -> true;
+            };
+         }
+         catch(Exception e)
+         {
+            valid = false;
+         }
+
+         if(!valid)
+         {
+            throw (new QBadRequestException("Invalid value [" + value + "] for field " + apiFieldName + ": expected a " + describeFieldType(type) + "."));
+         }
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** how a field type is named in a bad-request message
+    *******************************************************************************/
+   private static String describeFieldType(QFieldType type)
+   {
+      return switch(type)
+      {
+         case INTEGER, LONG -> "whole number";
+         case DECIMAL -> "number";
+         case BOOLEAN -> "boolean (true or false)";
+         case DATE -> "date (YYYY-MM-DD)";
+         case TIME -> "time (HH:MM:SS)";
+         case DATE_TIME -> "date-time (ISO-8601, e.g. 2024-01-31T12:00:00Z)";
+         default -> type.name().toLowerCase(Locale.ROOT);
+      };
    }
 
 

@@ -666,7 +666,12 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
          return (true);
       }
 
-      if(session != null && "true".equals(session.getValue(BEARER_SESSION_VALUE_KEY)))
+      if(session == null || session.getUuid() == null)
+      {
+         return (false);
+      }
+
+      if("true".equals(session.getValue(BEARER_SESSION_VALUE_KEY)))
       {
          return (isBearerSessionUnexpired(session));
       }
@@ -678,9 +683,18 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
          // near expiry, and a refresh token is stored), so a refreshable session //
          // stays valid here.                                                     //
          ///////////////////////////////////////////////////////////////////////////
-         String     accessToken = doGetAccessTokenFromSessionUUID(session.getUuid());
-         DecodedJWT jwt         = JWT.decode(accessToken);
-         if(jwt.getExpiresAtAsInstant().isBefore(Instant.now()))
+         String accessToken = doGetAccessTokenFromSessionUUID(session.getUuid());
+         if(!StringUtils.hasContent(accessToken))
+         {
+            return (false);
+         }
+
+         //////////////////////////////////////////////////////////////////////
+         // a token without an exp claim can't be shown to be unexpired, so //
+         // it does not make the session valid                               //
+         //////////////////////////////////////////////////////////////////////
+         Instant expiresAt = JWT.decode(accessToken).getExpiresAtAsInstant();
+         if(expiresAt == null || expiresAt.isBefore(Instant.now()))
          {
             LOG.debug("accessToken is expired");
             return (false);

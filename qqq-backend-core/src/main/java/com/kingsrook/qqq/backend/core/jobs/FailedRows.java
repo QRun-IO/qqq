@@ -133,6 +133,7 @@ public final class FailedRows
          .withSavedBulkLoadProfileId(savedProfileId)
          .withPriority(job.getValueInteger("priority"))
          .withNotifyEmail(job.getValueBoolean("notifyEmail"))
+         .withNotifyOnSuccess(job.getValueBoolean("notifyOnSuccess"))
          .withParentJobId(jobId)
          .withLabel("Retry of " + job.getValueString("label"))
          .withInputSource(QInputSource.SYSTEM);

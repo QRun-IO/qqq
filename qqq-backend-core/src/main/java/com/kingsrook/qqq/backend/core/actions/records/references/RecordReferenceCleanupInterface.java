@@ -18,22 +18,22 @@
  * limitations under the License.
  */
 
-package com.kingsrook.qqq.backend.core.actions.collaboration;
+package com.kingsrook.qqq.backend.core.actions.records.references;
 
 
-import java.util.Optional;
+import java.io.Serializable;
+import java.util.List;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
-import com.kingsrook.qqq.backend.core.model.metadata.collaboration.RecordReference;
 
 
 /*******************************************************************************
- ** Empty means access could not be determined.
+ ** Cleanup invoked only after successful parent deletion commit.
  *******************************************************************************/
-public interface RecordAccessCheckerInterface
+public interface RecordReferenceCleanupInterface
 {
    /*******************************************************************************
-    ** Empty means access could not be determined.
+    ** Cleanup invoked only after successful parent deletion commit.
     *******************************************************************************/
-   Optional<Boolean> canRead(String userId, RecordReference ref) throws QException;
+   void onParentsDeleted(String tableName, List<Serializable> primaryKeys) throws QException;
 
 }

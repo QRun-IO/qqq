@@ -26,11 +26,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import com.kingsrook.qqq.backend.core.actions.ActionHelper;
-import com.kingsrook.qqq.backend.core.actions.collaboration.RecordReferenceSecurityHelper;
 import com.kingsrook.qqq.backend.core.actions.interfaces.AggregateInterface;
 import com.kingsrook.qqq.backend.core.actions.metadata.personalization.TableMetaDataPersonalizerAction;
 import com.kingsrook.qqq.backend.core.actions.permissions.CorePermissionEnforcer;
 import com.kingsrook.qqq.backend.core.actions.permissions.TablePermissionSubType;
+import com.kingsrook.qqq.backend.core.actions.records.references.RecordReferenceSecurityHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.CurrentUserFilterHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.QueryStatManager;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.SelectionValidationHelper;
@@ -67,7 +67,7 @@ public class AggregateAction
 {
    private static final QLogger LOG = QLogger.getLogger(AggregateAction.class);
 
-   private AggregateInterface aggregateInterface;
+   private volatile AggregateInterface aggregateInterface;
 
 
 
@@ -216,13 +216,17 @@ public class AggregateAction
     *******************************************************************************/
    public void cancel()
    {
-      if(aggregateInterface == null)
+      ////////////////////////////////////////////////////////////////////////
+      // read the volatile delegate once - cancel is called from other threads //
+      ////////////////////////////////////////////////////////////////////////
+      AggregateInterface delegate = aggregateInterface;
+      if(delegate == null)
       {
          LOG.warn("aggregateInterface object was null when requested to cancel");
          return;
       }
 
-      aggregateInterface.cancelAction();
+      delegate.cancelAction();
    }
 
 

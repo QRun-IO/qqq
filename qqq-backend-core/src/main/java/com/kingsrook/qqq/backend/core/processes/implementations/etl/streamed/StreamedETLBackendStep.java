@@ -70,7 +70,7 @@ public class StreamedETLBackendStep implements BackendStep
          ////////////////////////////////////
          // run the async-record-pipe loop //
          ////////////////////////////////////
-         int recordCount = new AsyncRecordPipeLoop().run("StreamedETL>Extract", null, recordPipe, (status) ->
+         int recordCount = new AsyncRecordPipeLoop().withParentCallback(runBackendStepInput.hasAsyncJobCallback() ? runBackendStepInput.getAsyncJobCallback() : null).run("StreamedETL>Extract", null, recordPipe, (status) ->
             {
                basicETLExtractFunction.run(runBackendStepInput, runBackendStepOutput);
                return (runBackendStepOutput);

@@ -18,7 +18,7 @@
  * limitations under the License.
  */
 
-package com.kingsrook.qqq.backend.core.actions.ai;
+package com.kingsrook.qqq.backend.core.model.metadata.security;
 
 
 /*******************************************************************************

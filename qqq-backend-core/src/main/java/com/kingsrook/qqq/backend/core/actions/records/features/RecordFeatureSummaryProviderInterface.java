@@ -18,23 +18,23 @@
  * limitations under the License.
  */
 
-package com.kingsrook.qqq.backend.core.actions.collaboration;
+package com.kingsrook.qqq.backend.core.actions.records.features;
 
 
-import java.util.List;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
-import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
-import com.kingsrook.qqq.backend.core.model.metadata.collaboration.RecordFeatureOverride;
+import com.kingsrook.qqq.backend.core.model.data.QRecord;
+import com.kingsrook.qqq.backend.core.model.metadata.collaboration.RecordFeatureSummary;
+import com.kingsrook.qqq.backend.core.model.metadata.collaboration.RecordReference;
 
 
 /*******************************************************************************
- ** Runtime feature declarations, collected only during overlay refresh.
+ ** Contribute optional summary values and namespaced extensions for one visible record.
  *******************************************************************************/
-public interface RecordFeatureOverrideProviderInterface
+public interface RecordFeatureSummaryProviderInterface
 {
    /*******************************************************************************
-    ** Runtime feature declarations, collected only during overlay refresh.
+    ** Contribute optional summary values and namespaced extensions for one visible record.
     *******************************************************************************/
-   List<RecordFeatureOverride> getOverrides(QInstance instance) throws QException;
+   void contribute(RecordReference reference, QRecord parent, RecordFeatureSummary summary) throws QException;
 
 }

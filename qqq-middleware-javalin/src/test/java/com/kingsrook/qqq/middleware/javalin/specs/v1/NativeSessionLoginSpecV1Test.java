@@ -139,7 +139,7 @@ class NativeSessionLoginSpecV1Test extends SpecTestBase
    void configuredPublicDescriptorAndFeature()
    {
       JSONObject version = new JSONObject(Unirest.get(getBaseUrlAndPath() + "/version").asString().getBody());
-      assertEquals("1.11.0", version.getString("apiVersion"));
+      assertEquals("1.12.0", version.getString("apiVersion"));
       assertTrue(version.getJSONArray("features").toList().contains("nativeSessionLogin"));
       String body = Unirest.get(getBaseUrlAndPath() + "/metaData/authentication").asString().getBody();
       JSONObject values = new JSONObject(body).getJSONObject("values");
@@ -242,11 +242,16 @@ class NativeSessionLoginSpecV1Test extends SpecTestBase
          assertRejected(nativeRequest().put(field, JSONObject.NULL));
          assertRejected(nativeRequest().put(field, 123));
       }
-      for(String authorization : List.of("Basic Zml4dHVyZTppbnZhbGlk", "Bearer fixture-token"))
+      ///////////////////////////////////////////////////////////////////////////////
+      // another credential on the request never reaches the provider: Basic is a  //
+      // malformed native request (400); a bearer credential cannot be converted   //
+      // into a stored session at all (401, the credential-boundary rule)          //
+      ///////////////////////////////////////////////////////////////////////////////
+      for(Map.Entry<String, Integer> expected : Map.of("Basic Zml4dHVyZTppbnZhbGlk", 400, "Bearer fixture-token", 401).entrySet())
       {
          HttpResponse<String> response = Unirest.post(getBaseUrlAndPath() + "/manageSession")
-            .header("Content-Type", "application/json").header("Authorization", authorization).body(nativeRequest().toString()).asString();
-         assertEquals(400, response.getStatus());
+            .header("Content-Type", "application/json").header("Authorization", expected.getKey()).body(nativeRequest().toString()).asString();
+         assertEquals(expected.getValue(), response.getStatus(), expected.getKey());
          assertEquals(0, EXCHANGES.get());
       }
    }

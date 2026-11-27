@@ -23,9 +23,9 @@ package com.kingsrook.qqq.backend.core.logging;
 
 import com.kingsrook.qqq.backend.core.BaseTest;
 import com.kingsrook.qqq.backend.core.actions.ai.AiFieldMetaData;
-import com.kingsrook.qqq.backend.core.actions.ai.DataClassification;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
+import com.kingsrook.qqq.backend.core.model.metadata.security.DataClassification;
 import com.kingsrook.qqq.backend.core.utils.TestUtils;
 import org.apache.logging.log4j.LogManager;
 import org.junit.jupiter.api.Test;

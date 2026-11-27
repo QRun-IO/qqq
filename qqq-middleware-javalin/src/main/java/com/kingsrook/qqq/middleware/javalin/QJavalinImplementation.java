@@ -69,12 +69,14 @@ import com.kingsrook.qqq.backend.core.actions.values.QValueFormatter;
 import com.kingsrook.qqq.backend.core.actions.values.SearchPossibleValueSourceAction;
 import com.kingsrook.qqq.backend.core.adapters.QInstanceAdapter;
 import com.kingsrook.qqq.backend.core.context.QContext;
+import com.kingsrook.qqq.backend.core.context.RequestIds;
 import com.kingsrook.qqq.backend.core.exceptions.QAuthenticationException;
 import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.exceptions.QInstanceValidationException;
 import com.kingsrook.qqq.backend.core.exceptions.QModuleDispatchException;
 import com.kingsrook.qqq.backend.core.exceptions.QNotFoundException;
+import com.kingsrook.qqq.backend.core.exceptions.QPermissionDeniedException;
 import com.kingsrook.qqq.backend.core.exceptions.QUserFacingException;
 import com.kingsrook.qqq.backend.core.instances.QInstanceValidator;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
@@ -134,6 +136,7 @@ import com.kingsrook.qqq.backend.core.model.statusmessages.QStatusMessage;
 import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModuleDispatcher;
 import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModuleInterface;
 import com.kingsrook.qqq.backend.core.modules.authentication.implementations.Auth0AuthenticationModule;
+import com.kingsrook.qqq.backend.core.modules.authentication.implementations.OAuth2AuthenticationModule;
 import com.kingsrook.qqq.backend.core.utils.ClassPathUtils;
 import com.kingsrook.qqq.backend.core.utils.CollectionUtils;
 import com.kingsrook.qqq.backend.core.utils.ExceptionUtils;
@@ -177,9 +180,9 @@ import static io.javalin.apibuilder.ApiBuilder.put;
  ** /data/..., /processes/..., /widget/..., /possibleValues/..., /download/...,
  ** /reports/..., /serverInfo, /manageSession) are the legacy API of the
  ** Material Dashboard.  The UI API is the versioned /qqq/v1 (docs/UI-API-*.md);
- ** Next UI makes no calls to these routes.  They stay served (the default of
- ** QApplicationJavalinServer.serveLegacyUnversionedMiddlewareAPI) while the
- ** Material Dashboard uses them, and every response carries a Deprecation
+ ** Next UI makes no calls to these routes.  QApplicationJavalinServer serves
+ ** them only when serveLegacyUnversionedMiddlewareAPI is set to true (off by
+ ** default since QRun-IO/qqq#1152), for the Material Dashboard; every response carries a Deprecation
  ** header and a Link to the successor.  Sunset: they will be removed together
  ** with the Material Dashboard; no date is set yet (docs/UI-API-CHANGELOG.md).
  *******************************************************************************/
@@ -430,6 +433,11 @@ public class QJavalinImplementation
    {
       try
       {
+         ExecutorSessionUtils.rejectMixedBearerCookies(context);
+         if(ExecutorSessionUtils.isBearerAuthorization(context.header("Authorization")))
+         {
+            throw new QAuthenticationException("Bearer credentials cannot create a stored session.");
+         }
          Map<?, ?> map = context.bodyAsClass(Map.class);
 
          QAuthenticationModuleDispatcher qAuthenticationModuleDispatcher = new QAuthenticationModuleDispatcher();
@@ -469,7 +477,11 @@ public class QJavalinImplementation
          /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
          QContext.init(qInstance, null);
          QSession session = authenticationModule.createSession(qInstance, authContext);
-
+         ExecutorSessionUtils.rejectOperationScopeWithoutSpec(session);
+         if("true".equals(session.getValue(OAuth2AuthenticationModule.BEARER_SESSION_VALUE_KEY)))
+         {
+            throw new QAuthenticationException("Bearer credentials cannot create a stored session.");
+         }
          setSessionCookie(context, SESSION_UUID_COOKIE_NAME, session.getUuid());
 
          Map<String, Serializable> resultMap = new HashMap<>();
@@ -527,7 +539,7 @@ public class QJavalinImplementation
    /*******************************************************************************
     **
     *******************************************************************************/
-   public static QSession setupSession(Context context, AbstractActionInput input) throws QModuleDispatchException, QAuthenticationException
+   public static QSession setupSession(Context context, AbstractActionInput input) throws QModuleDispatchException, QAuthenticationException, QPermissionDeniedException
    {
       return setupSession(context, input, qInstance.getAuthentication());
    }
@@ -544,7 +556,7 @@ public class QJavalinImplementation
     ** @throws QModuleDispatchException If module dispatch fails
     ** @throws QAuthenticationException If authentication fails
     *******************************************************************************/
-   public static QSession setupSession(Context context, AbstractActionInput input, QAuthenticationMetaData authMetaData) throws QModuleDispatchException, QAuthenticationException
+   public static QSession setupSession(Context context, AbstractActionInput input, QAuthenticationMetaData authMetaData) throws QModuleDispatchException, QAuthenticationException, QPermissionDeniedException
    {
       return setupSession(context, input, authMetaData, qInstance);
    }
@@ -562,8 +574,9 @@ public class QJavalinImplementation
     ** @throws QModuleDispatchException If module dispatch fails
     ** @throws QAuthenticationException If authentication fails
     *******************************************************************************/
-   public static QSession setupSession(Context context, AbstractActionInput input, QAuthenticationMetaData authMetaData, QInstance sessionInstance) throws QModuleDispatchException, QAuthenticationException
+   public static QSession setupSession(Context context, AbstractActionInput input, QAuthenticationMetaData authMetaData, QInstance sessionInstance) throws QModuleDispatchException, QAuthenticationException, QPermissionDeniedException
    {
+      ExecutorSessionUtils.rejectMixedBearerCookies(context);
       QAuthenticationModuleDispatcher qAuthenticationModuleDispatcher = new QAuthenticationModuleDispatcher();
       QAuthenticationModuleInterface  authenticationModule            = qAuthenticationModuleDispatcher.getQModule(authMetaData);
 
@@ -646,9 +659,11 @@ public class QJavalinImplementation
             ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
             // put the sessionInstance into context - but no session yet (since, the whole point of this call is to setup the session!) //
             ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+            ExecutorSessionUtils.putUserActivityAge(context, authenticationContext);
             QContext.init(sessionInstance, null);
             session = authenticationModule.createSession(sessionInstance, authMetaData, authenticationContext);
          }
+         ExecutorSessionUtils.rejectOperationScopeWithoutSpec(session);
          com.kingsrook.qqq.backend.core.actions.profile.UserProfiles.applyIfInstalled(sessionInstance, session);
          QContext.init(sessionInstance, session, null, input);
 
@@ -662,13 +677,15 @@ public class QJavalinImplementation
          /////////////////////////////////////////////////////////////////////////////////
          // refresh cookies only for sessions created by the authentication module    //
          /////////////////////////////////////////////////////////////////////////////////
-         if(inProcessToken == null && authenticationModule.usesSessionIdCookie())
+         if(inProcessToken == null && authenticationModule.usesSessionIdCookie() && !ExecutorSessionUtils.isBearerAuthorization(context.header("Authorization"))
+            && !"true".equals(session.getValue(OAuth2AuthenticationModule.BEARER_SESSION_VALUE_KEY)))
          {
             setSessionCookie(context, SESSION_ID_COOKIE_NAME, session.getUuid());
          }
 
          setUserTimezoneOffsetMinutesInSession(context, session);
          setUserTimezoneInSession(context, session);
+         RequestIds.applyToSession(session);
 
          return (session);
       }
@@ -677,7 +694,7 @@ public class QJavalinImplementation
          ////////////////////////////////////////////////////////////////////////////////
          // if exception caught, clear out the cookie so the frontend will reauthorize //
          ////////////////////////////////////////////////////////////////////////////////
-         if(inProcessToken == null && authenticationModule.usesSessionIdCookie())
+         if(inProcessToken == null && authenticationModule.usesSessionIdCookie() && !ExecutorSessionUtils.isBearerAuthorization(context.header("Authorization")))
          {
             context.removeCookie(SESSION_ID_COOKIE_NAME);
          }
@@ -1140,6 +1157,7 @@ public class QJavalinImplementation
          }
 
          PermissionsHelper.checkTablePermissionThrowing(getInput, TablePermissionSubType.READ);
+         TableCapabilities.checkCapabilityThrowing(tableName, Capability.TABLE_GET);
 
          JoinedTablePermissions.checkReadPermissions(getInput, getInput.getQueryJoins(), null);
          JoinedTablePermissions.checkAssociationReadPermissions(getInput);
@@ -1458,6 +1476,7 @@ public class QJavalinImplementation
          queryInput.withQueryHint(QueryHint.MAY_USE_READ_ONLY_BACKEND);
 
          PermissionsHelper.checkTablePermissionThrowing(queryInput, TablePermissionSubType.READ);
+         TableCapabilities.checkCapabilityThrowing(table, Capability.TABLE_QUERY);
 
          filter = QJavalinUtils.getQueryParamOrFormParam(context, "filter");
          if(filter != null)
@@ -1928,7 +1947,7 @@ public class QJavalinImplementation
       ReportFormat reportFormat;
       try
       {
-         reportFormat = ReportFormat.fromString(format);
+         reportFormat = ReportFormat.fromFileFormatString(format);
       }
       catch(QUserFacingException e)
       {
@@ -2242,8 +2261,10 @@ public class QJavalinImplementation
             }
             config.routes.before(QJavalinImplementation::hotSwapQInstance);
             config.routes.before((Context context) -> context.header("Content-Type", "application/json"));
+            config.routes.before(RequestIdJavalinHandlers::before);
             config.routes.before(UnitOfWorkJavalinHandlers::before);
             config.routes.after(UnitOfWorkJavalinHandlers::after);
+            config.routes.after(RequestIdJavalinHandlers::after);
             config.routes.after(QJavalinImplementation::clearQContext);
          }
       ).start(port);

@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Set;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.exceptions.QRuntimeException;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
@@ -63,8 +64,11 @@ public class SchedulableProcessRunner implements SchedulableRunner
       QProcessMetaData process   = qInstance.getProcess(processName);
       if(process == null)
       {
+         ////////////////////////////////////////////////////////////////////////
+         // a failure (not a silent no-op), so the scheduler can report it     //
+         ////////////////////////////////////////////////////////////////////////
          LOG.warn("Could not find scheduled process in QInstance", logPair("processName", processName));
-         return;
+         throw (new QRuntimeException("Could not find scheduled process [" + processName + "] in QInstance"));
       }
 
       ///////////////////////////////////////////////

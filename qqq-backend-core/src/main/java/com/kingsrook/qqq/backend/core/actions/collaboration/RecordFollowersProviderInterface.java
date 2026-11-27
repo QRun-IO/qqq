@@ -22,6 +22,7 @@ package com.kingsrook.qqq.backend.core.actions.collaboration;
 
 
 import java.util.List;
+import com.kingsrook.qqq.backend.core.actions.records.references.RecordAccessCheckerInterface;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.collaboration.FollowEvent;

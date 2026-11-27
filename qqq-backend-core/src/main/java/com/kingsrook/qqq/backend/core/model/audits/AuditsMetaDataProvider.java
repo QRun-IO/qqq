@@ -102,6 +102,15 @@ public class AuditsMetaDataProvider
 
    public static final String FIELD_CLIENT_CHANNEL = "clientChannel";
 
+   ///////////////////////////////////////////////////////////////////////////////
+   // opt in to the audit.requestId field (the middleware request - X-Request-Id //
+   // - that made the change; see RequestIds).  Off by default: the backing     //
+   // table needs the column (VARCHAR(128), nullable) before turning this on.   //
+   ///////////////////////////////////////////////////////////////////////////////
+   private boolean includeRequestIdField = false;
+
+   public static final String FIELD_REQUEST_ID = "requestId";
+
 
 
    /*******************************************************************************
@@ -171,10 +180,17 @@ public class AuditsMetaDataProvider
       {
          audit.getField("auditTableId").withLabel("Table");
          audit.getField("auditUserId").withLabel("User");
-         audit.withSection(new QFieldSection("audit", "Audit", new QIcon("history"), Tier.T1,
-            audit.getFields().containsKey(FIELD_CLIENT_CHANNEL)
-               ? List.of("id", "timestamp", "auditUserId", FIELD_CLIENT_CHANNEL, "auditTableId", "recordId", "message")
-               : List.of("id", "timestamp", "auditUserId", "auditTableId", "recordId", "message")));
+         List<String> auditFieldNames = new ArrayList<>(List.of("id", "timestamp", "auditUserId"));
+         if(audit.getFields().containsKey(FIELD_CLIENT_CHANNEL))
+         {
+            auditFieldNames.add(FIELD_CLIENT_CHANNEL);
+         }
+         auditFieldNames.addAll(List.of("auditTableId", "recordId", "message"));
+         if(audit.getFields().containsKey(FIELD_REQUEST_ID))
+         {
+            auditFieldNames.add(FIELD_REQUEST_ID);
+         }
+         audit.withSection(new QFieldSection("audit", "Audit", new QIcon("history"), Tier.T1, auditFieldNames));
 
          QJoinMetaData join = instance.getJoin(QJoinMetaData.makeInferredJoinName(TABLE_NAME_AUDIT, TABLE_NAME_AUDIT_DETAIL));
          if(join != null && instance.getTable(TABLE_NAME_AUDIT_DETAIL) != null)
@@ -374,6 +390,11 @@ public class AuditsMetaDataProvider
       {
          table.withField(new QFieldMetaData(FIELD_CLIENT_CHANNEL, QFieldType.STRING).withLabel("Client").withMaxLength(100).withBehavior(ValueTooLongBehavior.TRUNCATE_ELLIPSIS));
       }
+
+      if(includeRequestIdField)
+      {
+         table.withField(new QFieldMetaData(FIELD_REQUEST_ID, QFieldType.STRING).withLabel("Request Id").withMaxLength(128).withBehavior(ValueTooLongBehavior.TRUNCATE_ELLIPSIS));
+      }
       return (table);
    }
 
@@ -464,6 +485,29 @@ public class AuditsMetaDataProvider
    {
       this.includeClientChannelField = includeClientChannelField;
       return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for includeRequestIdField: whether the audit table has the
+    ** requestId field (the X-Request-Id of the middleware request that made each
+    ** change).  The backing table needs the column first.
+    *******************************************************************************/
+   public AuditsMetaDataProvider withRequestIdField(boolean includeRequestIdField)
+   {
+      this.includeRequestIdField = includeRequestIdField;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for includeRequestIdField
+    *******************************************************************************/
+   public boolean getIncludeRequestIdField()
+   {
+      return (this.includeRequestIdField);
    }
 
 

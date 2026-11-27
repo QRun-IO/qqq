@@ -37,4 +37,35 @@ public class ImplicitQueryJoinForSecurityLock extends QueryJoin
    {
    }
 
+
+
+   /////////////////////////////////////////////////////////////////////////////
+   // true when this join is outer because of the lock itself - it sits under //
+   // an OR in the security filter (its criteria are written in the WHERE), or //
+   // the session holds the lock's all-access key.  such a join must stay     //
+   // outer even under an INNER explicit join: an INNER join would drop rows  //
+   // (e.g., a null foreign key in the chain) that the lock criteria allow.   //
+   /////////////////////////////////////////////////////////////////////////////
+   private boolean isOuterForLockSemantics = false;
+
+
+
+   /*******************************************************************************
+    ** Getter for isOuterForLockSemantics
+    *******************************************************************************/
+   boolean getIsOuterForLockSemantics()
+   {
+      return (this.isOuterForLockSemantics);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for isOuterForLockSemantics
+    *******************************************************************************/
+   void setIsOuterForLockSemantics(boolean isOuterForLockSemantics)
+   {
+      this.isOuterForLockSemantics = isOuterForLockSemantics;
+   }
+
 }

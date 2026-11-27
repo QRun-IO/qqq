@@ -26,9 +26,11 @@ import java.net.UnknownHostException;
 import java.util.HashMap;
 import java.util.Map;
 import com.kingsrook.qqq.backend.core.context.QContext;
+import com.kingsrook.qqq.backend.core.context.RequestIds;
 import com.kingsrook.qqq.backend.core.exceptions.QAuthenticationException;
 import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
 import com.kingsrook.qqq.backend.core.exceptions.QModuleDispatchException;
+import com.kingsrook.qqq.backend.core.exceptions.QPermissionDeniedException;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.ClientChannelsMetaData;
@@ -37,6 +39,7 @@ import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModu
 import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModuleInterface;
 import com.kingsrook.qqq.backend.core.modules.authentication.implementations.Auth0AuthenticationModule;
 import com.kingsrook.qqq.backend.core.modules.authentication.implementations.OAuth2AuthenticationModule;
+import com.kingsrook.qqq.backend.core.modules.authentication.implementations.UserInactivitySupport;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import com.kingsrook.qqq.backend.core.utils.collections.MapBuilder;
 import com.kingsrook.qqq.middleware.javalin.QJavalinImplementation;
@@ -56,6 +59,7 @@ public class ExecutorSessionUtils
    public static final int    SESSION_COOKIE_AGE       = 60 * 60 * 24;
    public static final String SESSION_ID_COOKIE_NAME   = "sessionId";
    public static final String CLIENT_CHANNEL_HEADER    = "X-QQQ-Client";
+   public static final String USER_ACTIVITY_AGE_HEADER = "X-QQQ-User-Activity-Age";
    public static final String API_KEY_NAME             = "apiKey";
 
 
@@ -63,8 +67,9 @@ public class ExecutorSessionUtils
    /*******************************************************************************
     **
     *******************************************************************************/
-   public static QSession setupSession(Context context, QInstance qInstance) throws QModuleDispatchException, QAuthenticationException, QBadRequestException
+   public static QSession setupSession(Context context, QInstance qInstance) throws QModuleDispatchException, QAuthenticationException, QBadRequestException, QPermissionDeniedException
    {
+      rejectMixedBearerCookies(context);
       QAuthenticationModuleDispatcher qAuthenticationModuleDispatcher = new QAuthenticationModuleDispatcher();
       QAuthenticationModuleInterface  authenticationModule            = qAuthenticationModuleDispatcher.getQModule(qInstance.getAuthentication());
 
@@ -149,6 +154,7 @@ public class ExecutorSessionUtils
             ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
             // put the qInstance into context - but no session yet (since, the whole point of this call is to setup the session!) //
             ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+            putUserActivityAge(context, authenticationContext);
             QContext.init(qInstance, null);
             session = authenticationModule.createSession(qInstance, authenticationContext);
          }
@@ -172,7 +178,8 @@ public class ExecutorSessionUtils
          // a bearer-token session (OAuth2 JWT) is stateless - the client sends the //
          // token on each request, so it gets no cookie                             //
          /////////////////////////////////////////////////////////////////////////////
-         if(inProcessToken == null && authenticationModule.usesSessionIdCookie() && !"true".equals(session.getValue(OAuth2AuthenticationModule.BEARER_SESSION_VALUE_KEY)))
+         if(inProcessToken == null && authenticationModule.usesSessionIdCookie() && !isBearerAuthorization(context.header("Authorization"))
+            && !"true".equals(session.getValue(OAuth2AuthenticationModule.BEARER_SESSION_VALUE_KEY)))
          {
             QJavalinImplementation.setSessionCookie(context, SESSION_ID_COOKIE_NAME, session.getIdReference());
          }
@@ -180,6 +187,7 @@ public class ExecutorSessionUtils
          setUserTimezoneOffsetMinutesInSession(context, session);
          setUserTimezoneInSession(context, session);
          setClientChannelInSession(context, qInstance, session);
+         RequestIds.applyToSession(session);
 
          return (session);
       }
@@ -188,12 +196,74 @@ public class ExecutorSessionUtils
          ////////////////////////////////////////////////////////////////////////////////
          // if exception caught, clear out the cookie so the frontend will reauthorize //
          ////////////////////////////////////////////////////////////////////////////////
-         if(inProcessToken == null && authenticationModule.usesSessionIdCookie())
+         if(inProcessToken == null && authenticationModule.usesSessionIdCookie() && !isBearerAuthorization(context.header("Authorization")))
          {
             context.removeCookie(SESSION_ID_COOKIE_NAME);
          }
 
          throw (qae);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Browser cookies must not silently replace a presented bearer credential.
+    ** Call before selecting any authentication path, including legacy adapters.
+    *******************************************************************************/
+   public static void rejectMixedBearerCookies(Context context) throws QPermissionDeniedException
+   {
+      if(isBearerAuthorization(context.header("Authorization"))
+         && (context.cookie(SESSION_ID_COOKIE_NAME) != null || context.cookie(Auth0AuthenticationModule.SESSION_UUID_KEY) != null))
+      {
+         throw new QPermissionDeniedException("Bearer credentials cannot be combined with session cookies.");
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Recognize the scheme independently of JWT format or token validity.
+    *******************************************************************************/
+   public static boolean isBearerAuthorization(String authorization)
+   {
+      if(authorization == null)
+      {
+         return (false);
+      }
+      String value = authorization.strip();
+      return (value.equalsIgnoreCase("Bearer") || value.regionMatches(true, 0, "Bearer ", 0, 7));
+   }
+
+
+
+   /*******************************************************************************
+    ** An operation-scoped credential cannot authorize a route without a spec.
+    ** Object-only scopes keep their ordinary permissions-based behavior.
+    *******************************************************************************/
+   public static void rejectOperationScopeWithoutSpec(QSession session) throws QPermissionDeniedException
+   {
+      if(session != null && session.getCredentialScope() != null
+         && (session.getCredentialScope().getOperationIds() != null || session.getCredentialScope().getOperationPathParameters() != null))
+      {
+         throw new QPermissionDeniedException("This credential requires a documented operation boundary.");
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** What the client states about its user (X-QQQ-User-Activity-Age: whole
+    ** seconds since the last user action), for an authentication module with a
+    ** user inactivity timeout.  The module validates it; a request without the
+    ** header states nothing and does not count as user activity.
+    *******************************************************************************/
+   public static void putUserActivityAge(Context context, Map<String, String> authenticationContext)
+   {
+      String age = context.header(USER_ACTIVITY_AGE_HEADER);
+      if(age != null)
+      {
+         authenticationContext.put(UserInactivitySupport.USER_ACTIVITY_AGE_SECONDS_KEY, age.strip());
       }
    }
 

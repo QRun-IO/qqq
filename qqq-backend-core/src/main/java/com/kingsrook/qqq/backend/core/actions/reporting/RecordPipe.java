@@ -53,12 +53,29 @@ public class RecordPipe
 
    private UnsafeConsumer<List<QRecord>, QException> postRecordActions = null;
 
-   /////////////////////////////////////
-   // See usage below for explanation //
-   /////////////////////////////////////
-   private List<QRecord> singleRecordListForPostRecordActions = new ArrayList<>();
+   //////////////////////////////////////////////////////////////////////////////
+   // count of records actually accepted into the queue (never those dropped  //
+   // because the pipe was terminated).  volatile, as the consumer reads it.  //
+   //////////////////////////////////////////////////////////////////////////////
+   private volatile int totalRecordCount = 0;
 
-   private int totalRecordCount = 0;
+   ////////////////////////////////////////////////////////////////////////////
+   // guards terminate vs. each offer, so no record is accepted after the    //
+   // pipe is terminated (a terminate cannot slip between check and offer).  //
+   ////////////////////////////////////////////////////////////////////////////
+   private final Object offerLock = new Object();
+
+
+
+   /***************************************************************************
+    ** result of one attempt to put a record in the queue
+    ***************************************************************************/
+   private enum OfferResult
+   {
+      ACCEPTED,
+      FULL,
+      TERMINATED
+   }
 
 
 
@@ -93,8 +110,11 @@ public class RecordPipe
     *******************************************************************************/
    public void terminate()
    {
-      isTerminated = true;
-      queue.clear();
+      synchronized(offerLock)
+      {
+         isTerminated = true;
+         queue.clear();
+      }
    }
 
 
@@ -111,19 +131,28 @@ public class RecordPipe
 
       if(postRecordActions != null)
       {
-         ////////////////////////////////////////////////////////////////////////////////////
-         // the initial use-case of this method is to call QueryAction.postRecordActions   //
-         // that method requires that the list param be modifiable.  Originally we used    //
-         // List.of here - but that is immutable, so, instead use this single-record-list  //
-         // (which we'll create as a field in this class, to avoid always re-constructing) //
-         ////////////////////////////////////////////////////////////////////////////////////
-         singleRecordListForPostRecordActions.add(record);
-         postRecordActions.run(singleRecordListForPostRecordActions);
-         record = singleRecordListForPostRecordActions.remove(0);
+         /////////////////////////////////////////////////////////////////////////////////
+         // QueryAction.postRecordActions requires a modifiable list - and may remove,   //
+         // replace, or add records in it - so give it a fresh list (never shared state //
+         // that a throwing callback could leave stale), and add whatever it leaves.    //
+         /////////////////////////////////////////////////////////////////////////////////
+         List<QRecord> records = new ArrayList<>(1);
+         records.add(record);
+         postRecordActions.run(records);
+         for(QRecord postProcessedRecord : records)
+         {
+            if(doAddRecord(postProcessedRecord))
+            {
+               totalRecordCount++;
+            }
+         }
+         return;
       }
 
-      doAddRecord(record);
-      totalRecordCount++;
+      if(doAddRecord(record))
+      {
+         totalRecordCount++;
+      }
    }
 
 
@@ -132,16 +161,16 @@ public class RecordPipe
     ** Private internal version of add record - assumes the postRecordActions have
     ** already ran.
     *******************************************************************************/
-   private void doAddRecord(QRecord record)
+   private boolean doAddRecord(QRecord record)
    {
-      boolean offerResult = queue.offer(record);
+      OfferResult offerResult = tryOffer(record);
 
-      if(!offerResult && !isTerminated)
+      if(OfferResult.FULL.equals(offerResult))
       {
          LOG.debug("Pipe is full.  Waiting.");
          long sleepLoopStartTime = System.currentTimeMillis();
          long now                = System.currentTimeMillis();
-         while(!offerResult && !isTerminated)
+         while(OfferResult.FULL.equals(offerResult))
          {
             if(now - sleepLoopStartTime > MAX_SLEEP_LOOP_MILLIS)
             {
@@ -150,10 +179,30 @@ public class RecordPipe
             }
             LOG.trace("Record pipe.add failed (due to full pipe).  Blocking.");
             SleepUtils.sleep(BLOCKING_SLEEP_MILLIS, TimeUnit.MILLISECONDS);
-            offerResult = queue.offer(record);
+            offerResult = tryOffer(record);
             now = System.currentTimeMillis();
          }
          LOG.debug("Pipe has opened up.  Resuming.");
+      }
+
+      return (OfferResult.ACCEPTED.equals(offerResult));
+   }
+
+
+
+   /*******************************************************************************
+    ** One attempt to put a record in the queue - atomically with respect to
+    ** terminate, so nothing is accepted once the pipe is terminated.
+    *******************************************************************************/
+   private OfferResult tryOffer(QRecord record)
+   {
+      synchronized(offerLock)
+      {
+         if(isTerminated)
+         {
+            return (OfferResult.TERMINATED);
+         }
+         return (queue.offer(record) ? OfferResult.ACCEPTED : OfferResult.FULL);
       }
    }
 
@@ -164,6 +213,11 @@ public class RecordPipe
     *******************************************************************************/
    public void addRecords(List<QRecord> records) throws QException
    {
+      if(isTerminated)
+      {
+         return;
+      }
+
       if(postRecordActions != null)
       {
          postRecordActions.run(records);
@@ -171,9 +225,15 @@ public class RecordPipe
 
       //////////////////////////////////////////////////////////////////////////////////////////////////
       // make sure to go to the private version of doAddRecord - to avoid re-running the post-actions //
+      // - and count only the records actually accepted (none, once the pipe is terminated).          //
       //////////////////////////////////////////////////////////////////////////////////////////////////
-      records.forEach(this::doAddRecord);
-      totalRecordCount += records.size();
+      for(QRecord record : records)
+      {
+         if(doAddRecord(record))
+         {
+            totalRecordCount++;
+         }
+      }
    }
 
 

@@ -77,6 +77,17 @@ public class QRecordToCsvAdapter
 
 
    /*******************************************************************************
+    ** One CSV cell:  the value, sanitized, inside double-quotes (as data cells are
+    ** written) - for titles & headers, so they can't break the record structure.
+    *******************************************************************************/
+   public static String quotedCell(String value)
+   {
+      return ('"' + (value == null ? "" : sanitize(value)) + '"');
+   }
+
+
+
+   /*******************************************************************************
     ** todo - kinda weak... can we find this in a CSV lib??
     *******************************************************************************/
    static String sanitize(String value)

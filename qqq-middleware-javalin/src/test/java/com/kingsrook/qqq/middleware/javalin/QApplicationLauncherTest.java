@@ -92,7 +92,7 @@ class QApplicationLauncherTest
 {
    private static final Map<QInstance, TrackedJdbcPool> jdbcPools = new IdentityHashMap<>();
    private static final int    PORT           = 6281;
-   private static final String METADATA_URL   = "http://localhost:" + PORT + "/metaData";
+   private static final String METADATA_URL   = "http://localhost:" + PORT + "/qqq/v1/metaData";
    private static final String SCHEDULER_NAME = "simpleScheduler";
 
    private static final List<String> events = new ArrayList<>();

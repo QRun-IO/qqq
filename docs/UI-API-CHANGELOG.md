@@ -1,7 +1,17 @@
 # UI API changelog (`/qqq/v1`)
-## 1.12.0 — widget collapsible and branding gravatarDefault
+## 1.12.0 — automatic logoff after user inactivity; widget collapsible and branding gravatarDefault
 
-Additions only.  `metaData` widgets carry `collapsible` (`isCollapsible`, `initiallyOpen`) when the
+Optional `userInactivityTimeoutSeconds` in the OAuth2 values of `GET /metaData/authentication`: the seconds without
+a user action after which the server ends a stored session. Absent means the server has no such timeout and nothing
+changes. A client of a server that has one states its user's activity on every request in the request header
+`X-QQQ-User-Activity-Age`: whole, non-negative seconds since the last key, pointer, touch or scan it saw. The server
+keeps the latest such time per session. A request without the header states nothing and does not count as activity,
+so polling, heartbeats and session renewals cannot hold a session open. Past the timeout the next request, whoever
+sent it, ends the session: 401, the session and its refresh token are gone. A client should run the same timer
+itself, warn its user shortly before, and sign out when it runs out; the server is the backstop, not the user
+experience. The header is ignored without a timeout, is reserved in `UiApiInvoker`, and is not a credential.
+
+Also additive: `metaData` widgets carry `collapsible` (`isCollapsible`, `initiallyOpen`) when the
 widget declares collapsible behavior, so a dashboard can draw its collapse control and initial state
 (QRun-IO/qqq#555).  `branding` carries `gravatarDefault`, the Gravatar default-image style the
 instance declares for user avatars, matching legacy `/metaData` (QRun-IO/qqq#539).  Both are omitted
@@ -16,6 +26,12 @@ theirs (QRun-IO/qqq#546); export and report routes answer 400 for the in-memory 
 ## 1.11.0 — explicit native callback nonce policies
 
 Opt-in `nativeSessionCallbackNoncePolicies` advertises a configured exact-callback exception map. `nativeSessionLogin.nonceValidation` is the default policy; `nonceValidationOverrides` maps configured callback URIs to `OPTIONAL`. Unlisted callbacks retain REQUIRED. An OPTIONAL callback permits the legacy four-field PKCE session exchange; a supplied expectedNonce is always validated. The extension is absent unless explicitly configured, preserving existing hosts. An opted-in configured callback cannot bypass native validation by omitting authenticationFlow. OAuth authorization codes remain bound to their exact redirect URI and PKCE verifier at the identity provider. This does not establish executable identity or grant scanner/device permissions.
+
+Documented values only (no structural change, no version bump): `metaData.environmentValues` also publishes the build facts
+of the running application, for a frontend's About dialog: `APP_ENVIRONMENT`, `APP_VERSION`, `APP_COMMIT`, `APP_BUILT_AT`,
+`APP_STARTED_AT` (ISO-8601 instants) and `QQQ_VERSION`. The application sets them (`QQQ_ENV_<NAME>`, or the instance's
+environment values in code); none is published unless set, and they reach signed-in users only. A client treats each as
+optional text and leaves out what is absent.
 
 ## 1.10.0 — optional native provider logout and nonce validation
 
@@ -185,8 +201,10 @@ Next UI makes no calls to them (see `UI-API-AUDIT.md`).
 - Every response from them carries `Deprecation: @1760313600` (RFC 9745) and
   `Link: </qqq/v1/openapi.html>; rel="successor-version"`.
 - The first call to each route family is logged at INFO.
-- They stay served while the Material Dashboard uses them, because
-  `serveLegacyUnversionedMiddlewareAPI` defaults to true.
+- **Off by default** (QRun-IO/qqq#1152): `QApplicationJavalinServer.serveLegacyUnversionedMiddlewareAPI`
+  defaults to false, so a server that does not opt in answers 404 on these routes. An application
+  that serves the Material Dashboard must opt in with `withServeLegacyUnversionedMiddlewareAPI(true)`;
+  the server logs a warning when it serves the Material Dashboard without them.
 - **Sunset:** they are removed together with the Material Dashboard. No date is set yet; it will be
   announced here.
 

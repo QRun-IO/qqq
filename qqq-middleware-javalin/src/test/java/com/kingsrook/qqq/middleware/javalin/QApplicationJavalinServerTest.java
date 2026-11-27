@@ -145,11 +145,35 @@ class QApplicationJavalinServerTest
    {
       javalinServer = new QApplicationJavalinServer(getQqqApplication())
          .withPort(PORT)
+         .withServeLegacyUnversionedMiddlewareAPI(true)
          .withServeFrontendMaterialDashboard(false);
       javalinServer.start();
 
       HttpResponse<String> response = Unirest.get("http://localhost:" + PORT + "/metaData").asString();
       assertEquals(200, response.getStatus());
+   }
+
+
+
+   /*******************************************************************************
+    ** The legacy unversioned API is off unless an application opts in
+    ** (QRun-IO/qqq#1152): its routes answer 404 and the versioned API is served.
+    *******************************************************************************/
+   @Test
+   void testLegacyImplementationIsOffByDefault() throws QException
+   {
+      javalinServer = new QApplicationJavalinServer(getQqqApplication())
+         .withPort(PORT)
+         .withServeFrontendMaterialDashboard(false);
+      assertFalse(javalinServer.getServeLegacyUnversionedMiddlewareAPI());
+      javalinServer.start();
+
+      for(String legacyPath : List.of("/metaData", "/metaData/table/person", "/data/person/1", "/serverInfo"))
+      {
+         assertEquals(404, Unirest.get("http://localhost:" + PORT + legacyPath).asString().getStatus(), legacyPath);
+      }
+      assertEquals(404, Unirest.post("http://localhost:" + PORT + "/manageSession").body("{}").asString().getStatus());
+      assertEquals(200, Unirest.get("http://localhost:" + PORT + "/qqq/v1/metaData").asString().getStatus());
    }
 
 

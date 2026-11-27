@@ -418,6 +418,15 @@ public class JoinsContext
                   //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
                   for(QueryJoin addedQueryJoin : addedQueryJoins)
                   {
+                     ///////////////////////////////////////////////////////////////////////////////////
+                     // ...except: a lock join that is outer for the lock's own sake (under an OR, or //
+                     // for an all-access key) stays outer under an INNER join - else it would drop   //
+                     // rows that the lock criteria (e.g., an ALLOW null-value behavior) let through. //
+                     ///////////////////////////////////////////////////////////////////////////////////
+                     if(addedQueryJoin instanceof ImplicitQueryJoinForSecurityLock implicitJoin && implicitJoin.getIsOuterForLockSemantics() && !QueryJoin.Type.isOuter(queryJoin.getType()))
+                     {
+                        continue;
+                     }
                      addedQueryJoin.setType(queryJoin.getType());
                   }
 
@@ -511,6 +520,12 @@ public class JoinsContext
          chainIsInner = false;
       }
 
+      ///////////////////////////////////////////////////////////////////////////
+      // whether the chain went outer for the lock's own sake (OR / all-access) //
+      // - as opposed to following an outer join that is already in the query   //
+      ///////////////////////////////////////////////////////////////////////////
+      boolean chainIsOuterForLockSemantics = false;
+
       for(String joinName : joinNameChain)
       {
          //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -582,13 +597,17 @@ public class JoinsContext
             {
                queryJoin.withType(QueryJoin.Type.LEFT);
                chainIsInner = false;
+               chainIsOuterForLockSemantics = true;
             }
 
             if(hasAllAccessKey(recordSecurityLock))
             {
                queryJoin.withType(QueryJoin.Type.LEFT);
                chainIsInner = false;
+               chainIsOuterForLockSemantics = true;
             }
+
+            ((ImplicitQueryJoinForSecurityLock) queryJoin).setIsOuterForLockSemantics(chainIsOuterForLockSemantics);
 
             addQueryJoin(queryJoin, "forRecordSecurityLock (non-flipped)", "- ");
             addedQueryJoins.add(queryJoin);
@@ -607,13 +626,17 @@ public class JoinsContext
             {
                queryJoin.withType(QueryJoin.Type.LEFT);
                chainIsInner = false;
+               chainIsOuterForLockSemantics = true;
             }
 
             if(hasAllAccessKey(recordSecurityLock))
             {
                queryJoin.withType(QueryJoin.Type.LEFT);
                chainIsInner = false;
+               chainIsOuterForLockSemantics = true;
             }
+
+            ((ImplicitQueryJoinForSecurityLock) queryJoin).setIsOuterForLockSemantics(chainIsOuterForLockSemantics);
 
             addQueryJoin(queryJoin, "forRecordSecurityLock (flipped)", "- ");
             addedQueryJoins.add(queryJoin);

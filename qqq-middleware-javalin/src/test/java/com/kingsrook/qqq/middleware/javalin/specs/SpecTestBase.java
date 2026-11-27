@@ -30,6 +30,7 @@ import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.session.QSystemUserSession;
 import com.kingsrook.qqq.backend.core.modules.backend.implementations.memory.MemoryRecordStore;
+import com.kingsrook.qqq.middleware.javalin.QJavalinImplementation;
 import com.kingsrook.qqq.middleware.javalin.TestUtils;
 import com.kingsrook.qqq.middleware.javalin.specs.v1.MiddlewareVersionV1;
 import io.javalin.Javalin;
@@ -92,6 +93,14 @@ public abstract class SpecTestBase
    void beforeAndAfterEach()
    {
       MemoryRecordStore.fullReset();
+
+      /////////////////////////////////////////////////////////////////////////
+      // session cookies are a JVM-wide static, and QApplicationJavalinServer //
+      // .start() turns HttpOnly on (e.g. in QApplicationLauncherTest); put   //
+      // the default back so a spec sees the same cookies in any test order. //
+      // A test that wants HttpOnly sets it itself.                           //
+      /////////////////////////////////////////////////////////////////////////
+      QJavalinImplementation.setSessionCookieHttpOnly(false);
    }
 
 

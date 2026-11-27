@@ -242,11 +242,16 @@ class NativeSessionLoginSpecV1Test extends SpecTestBase
          assertRejected(nativeRequest().put(field, JSONObject.NULL));
          assertRejected(nativeRequest().put(field, 123));
       }
-      for(String authorization : List.of("Basic Zml4dHVyZTppbnZhbGlk", "Bearer fixture-token"))
+      ///////////////////////////////////////////////////////////////////////////////
+      // another credential on the request never reaches the provider: Basic is a  //
+      // malformed native request (400); a bearer credential cannot be converted   //
+      // into a stored session at all (401, the credential-boundary rule)          //
+      ///////////////////////////////////////////////////////////////////////////////
+      for(Map.Entry<String, Integer> expected : Map.of("Basic Zml4dHVyZTppbnZhbGlk", 400, "Bearer fixture-token", 401).entrySet())
       {
          HttpResponse<String> response = Unirest.post(getBaseUrlAndPath() + "/manageSession")
-            .header("Content-Type", "application/json").header("Authorization", authorization).body(nativeRequest().toString()).asString();
-         assertEquals(400, response.getStatus());
+            .header("Content-Type", "application/json").header("Authorization", expected.getKey()).body(nativeRequest().toString()).asString();
+         assertEquals(expected.getValue(), response.getStatus(), expected.getKey());
          assertEquals(0, EXCHANGES.get());
       }
    }

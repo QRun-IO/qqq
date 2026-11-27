@@ -60,6 +60,13 @@ public class SampleJavalinServer extends QApplicationJavalinServer
    {
       super(application);
       setPort(Integer.getInteger("qqq.sample.port", 8000));
+
+      ///////////////////////////////////////////////////////////////////////
+      // the legacy unversioned API is off by default (#1152); the sample  //
+      // serves it, for the Material Dashboard (-Dqqq.javalin.frontend=    //
+      // material) and for its tests of the legacy API contract            //
+      ///////////////////////////////////////////////////////////////////////
+      setServeLegacyUnversionedMiddlewareAPI(true);
    }
 
 

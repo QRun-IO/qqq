@@ -177,9 +177,9 @@ import static io.javalin.apibuilder.ApiBuilder.put;
  ** /data/..., /processes/..., /widget/..., /possibleValues/..., /download/...,
  ** /reports/..., /serverInfo, /manageSession) are the legacy API of the
  ** Material Dashboard.  The UI API is the versioned /qqq/v1 (docs/UI-API-*.md);
- ** Next UI makes no calls to these routes.  They stay served (the default of
- ** QApplicationJavalinServer.serveLegacyUnversionedMiddlewareAPI) while the
- ** Material Dashboard uses them, and every response carries a Deprecation
+ ** Next UI makes no calls to these routes.  QApplicationJavalinServer serves
+ ** them only when serveLegacyUnversionedMiddlewareAPI is set to true (off by
+ ** default since QRun-IO/qqq#1152), for the Material Dashboard; every response carries a Deprecation
  ** header and a Link to the successor.  Sunset: they will be removed together
  ** with the Material Dashboard; no date is set yet (docs/UI-API-CHANGELOG.md).
  *******************************************************************************/

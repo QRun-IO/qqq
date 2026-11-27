@@ -171,8 +171,10 @@ Next UI makes no calls to them (see `UI-API-AUDIT.md`).
 - Every response from them carries `Deprecation: @1760313600` (RFC 9745) and
   `Link: </qqq/v1/openapi.html>; rel="successor-version"`.
 - The first call to each route family is logged at INFO.
-- They stay served while the Material Dashboard uses them, because
-  `serveLegacyUnversionedMiddlewareAPI` defaults to true.
+- **Off by default** (QRun-IO/qqq#1152): `QApplicationJavalinServer.serveLegacyUnversionedMiddlewareAPI`
+  defaults to false, so a server that does not opt in answers 404 on these routes. An application
+  that serves the Material Dashboard must opt in with `withServeLegacyUnversionedMiddlewareAPI(true)`;
+  the server logs a warning when it serves the Material Dashboard without them.
 - **Sunset:** they are removed together with the Material Dashboard. No date is set yet; it will be
   announced here.
 

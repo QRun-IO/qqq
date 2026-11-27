@@ -54,6 +54,7 @@ import com.kingsrook.qqq.backend.core.actions.tables.GetAction;
 import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
 import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
 import com.kingsrook.qqq.backend.core.actions.tables.UpdateAction;
+import com.kingsrook.qqq.backend.core.cluster.ClusterCaches;
 import com.kingsrook.qqq.backend.core.context.CapturedContext;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.AccessTokenException;
@@ -146,9 +147,9 @@ public class Auth0AuthenticationModule implements QAuthenticationModuleInterface
 
    private static boolean mayMemoize = true;
 
-   private static final Memoization<String, String> getAccessTokenFromSessionUUIDMemoization = new Memoization<String, String>()
+   private static final Memoization<String, String> getAccessTokenFromSessionUUIDMemoization = ClusterCaches.sessionKeyed("auth0.accessTokenBySession", new Memoization<String, String>()
       .withTimeout(Duration.of(1, ChronoUnit.MINUTES))
-      .withMaxSize(1000);
+      .withMaxSize(1000));
 
    ////////////////////////////////////////////////////////////////////////////////////////////////////////////
    // this is how we allow the actions within this class to work without themselves having a logged-in user. //
@@ -394,7 +395,12 @@ public class Auth0AuthenticationModule implements QAuthenticationModuleInterface
             .withUserId(qSession.getUser().getIdReference())
             .withAccessToken(accessToken);
 
-         new InsertAction().execute(new InsertInput(UserSession.TABLE_NAME).withRecordEntity(userSession));
+         ///////////////////////////////////////////////////////////////////
+         // the userSession table is locked to every user (it holds tokens) //
+         ///////////////////////////////////////////////////////////////////
+         InsertInput insertInput = new InsertInput(UserSession.TABLE_NAME).withRecordEntity(userSession);
+         insertInput.withPermissionBypass("authentication internals: store the user session");
+         new InsertAction().execute(insertInput);
       }
       finally
       {
@@ -595,7 +601,7 @@ public class Auth0AuthenticationModule implements QAuthenticationModuleInterface
 
          try
          {
-            LOG.debug("Re-validating token due to validation interval being passed: " + session.getIdReference());
+            LOG.debug("Re-validating token due to validation interval being passed");
             revalidateTokenAndBuildSession(instance, session.getIdReference());
 
             //////////////////////////////////////////////////////////////////
@@ -707,6 +713,7 @@ public class Auth0AuthenticationModule implements QAuthenticationModuleInterface
       // create user object.  look for multiple possible keys in the jwt payload where the name & email may be //
       ///////////////////////////////////////////////////////////////////////////////////////////////////////////
       QUser qUser = new QUser();
+      qUser.setEmail(payload.optString("email", payload.optString("com.kingsrook.qqq.email", null)));
       qUser.setFullName("Unknown");
       for(String key : List.of("name", "com.kingsrook.qqq.name", "com.kingsrook.qqq.client_name"))
       {
@@ -1042,10 +1049,12 @@ public class Auth0AuthenticationModule implements QAuthenticationModuleInterface
          ///////////////////////////////////////
          // query for the user session record //
          ///////////////////////////////////////
-         QRecord userSessionRecord = new GetAction().executeForRecord(new GetInput(UserSession.TABLE_NAME)
+         GetInput getInput = new GetInput(UserSession.TABLE_NAME)
             .withUniqueKey(Map.of("uuid", sessionUUID))
             .withShouldMaskPasswords(false)
-            .withShouldOmitHiddenFields(false));
+            .withShouldOmitHiddenFields(false);
+         getInput.withPermissionBypass("authentication internals: look up the user session");
+         QRecord userSessionRecord = new GetAction().executeForRecord(getInput);
 
          if(userSessionRecord != null)
          {

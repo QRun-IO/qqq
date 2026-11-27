@@ -24,6 +24,7 @@ package com.kingsrook.qqq.backend.core.processes.implementations.bulk.insert;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -40,9 +41,12 @@ import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizers;
 import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
 import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
 import com.kingsrook.qqq.backend.core.actions.tables.UpdateAction;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.NonEditableFields;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.UniqueKeyHelper;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.jobs.DurableTableMetaData;
+import com.kingsrook.qqq.backend.core.jobs.plans.JobChunkScope;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.actions.processes.ProcessSummaryLine;
 import com.kingsrook.qqq.backend.core.model.actions.processes.ProcessSummaryLineInterface;
@@ -103,6 +107,9 @@ public class BulkInsertTransformStep extends AbstractTransformStep
    private Map<String, ProcessSummaryLine>                      associationsToInsertSummaries = new HashMap<>();
 
    private QTableMetaData table;
+
+   private String             jobRowKeyField;
+   private ProcessSummaryLine alreadyLoadedSummary = new ProcessSummaryLine(Status.OK, 0, "rows already loaded by an earlier attempt of this job");
 
    private Map<UniqueKey, Set<List<Serializable>>> keysInThisFile = new HashMap<>();
 
@@ -345,26 +352,25 @@ public class BulkInsertTransformStep extends AbstractTransformStep
       updateInput.setInputSource(QInputSource.USER);
       updateInput.setRecords(recordsToUpdate);
 
+      /////////////////////////////////////////////////////////////////////////////////////////
+      // a person does not change a field that is not editable: held here to what the     //
+      // file carried, before a customizer or a validation below sets such a field itself //
+      /////////////////////////////////////////////////////////////////////////////////////////
+      NonEditableFields.refuseOnUpdate(updateInput, table, recordsToUpdate, Optional.of(oldRecords), new ArrayList<>());
+
       //////////////////////////////////////////////////////////////////////
       // load the pre-insert customizer and set it up, if there is one    //
       // then we'll run it based on its WhenToRun value                   //
       // we do this, in case it needs to, for example, adjust values that //
       // are part of a unique key                                         //
       //////////////////////////////////////////////////////////////////////
-      boolean                            didAlreadyRunCustomizer = false;
-      Optional<TableCustomizerInterface> preUpdateCustomizer     = QCodeLoader.getTableCustomizer(table, TableCustomizers.PRE_UPDATE_RECORD.getRole());
-      if(preUpdateCustomizer.isPresent())
+      boolean didAlreadyRunTableCustomizer = false;
+      Optional<TableCustomizerInterface> preUpdateCustomizer = QCodeLoader.getTableCustomizer(table, TableCustomizers.PRE_UPDATE_RECORD.getRole());
+      if(preUpdateCustomizer.isPresent() && preUpdateCustomizer.get().whenToRunPreUpdate(updateInput, true) != TableCustomizerInterface.PreUpdatePhase.BEFORE_FIELD_VALIDATIONS)
       {
          List<QRecord> recordsAfterCustomizer = preUpdateCustomizer.get().preUpdate(updateInput, records, true, Optional.of(oldRecords));
          runBackendStepInput.setRecords(recordsAfterCustomizer);
-
-         /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-         // so we used to have a comment here asking "do we care if the customizer runs both now, and in the validation below?" //
-         // when implementing Bulk Load V2, we were seeing that some customizers were adding errors to records, both now, and   //
-         // when they ran below.  so, at that time, we added this boolean, to track and avoid the double-run...                 //
-         // we could also imagine this being a setting on the pre-insert customizer, similar to its whenToRun attribute...      //
-         /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-         didAlreadyRunCustomizer = true;
+         didAlreadyRunTableCustomizer = true;
       }
 
       /////////////////////////////////////////////////////////////////////////////////
@@ -372,7 +378,7 @@ public class BulkInsertTransformStep extends AbstractTransformStep
       /////////////////////////////////////////////////////////////////////////////////
       updateInput.setRecords(recordsToUpdate);
       UpdateAction updateAction = new UpdateAction();
-      updateAction.performValidations(updateInput, Optional.of(recordsToUpdate), didAlreadyRunCustomizer);
+      updateAction.performValidations(updateInput, Optional.of(oldRecords), true, didAlreadyRunTableCustomizer);
       List<QRecord> validationResultRecords = updateInput.getRecords();
 
       /////////////////////////////////////////////////////////////////
@@ -391,6 +397,7 @@ public class BulkInsertTransformStep extends AbstractTransformStep
 
          if(CollectionUtils.nullSafeHasContents(record.getErrors()))
          {
+            JobChunkScope.reportRecordErrors(record, record.getBackendDetail("fileRows") == null ? null : BulkLoadRecordUtils.getFileRowNos(record), null);
             for(QErrorMessage error : record.getErrors())
             {
                if(error instanceof AbstractBulkLoadRollableValueError rollableValueError)
@@ -711,12 +718,41 @@ public class BulkInsertTransformStep extends AbstractTransformStep
          }
       }
 
+      /////////////////////////////////////////////////////////////////////////
+      // Use original file rows so chunk boundaries and attempts do not      //
+      // change the dedupe key. Records without file rows keep their values. //
+      /////////////////////////////////////////////////////////////////////////
+      JobChunkScope        scope   = JobChunkScope.current().orElse(null);
+      DurableTableMetaData durable = DurableTableMetaData.of(table);
+      jobRowKeyField = scope != null && scope.getIdentity() != null && durable != null ? durable.getJobRowKeyField() : null;
+      if(jobRowKeyField != null)
+      {
+         for(QRecord record : records)
+         {
+            if(record.getBackendDetail("fileRows") != null)
+            {
+               List<Integer> fileRowNumbers = BulkLoadRecordUtils.getFileRowNos(record);
+               if(!fileRowNumbers.isEmpty() && fileRowNumbers.get(0) != null)
+               {
+                  record.setValue(jobRowKeyField, DurableTableMetaData.rowKey(scope.getIdentity().jobId(), fileRowNumbers.get(0)));
+               }
+            }
+         }
+      }
+
       ///////////////////////////////////////////////////////////////////////////////
       // If the table has unique keys - then capture all values on these records   //
       // for each key and set up a processSummaryLine for each of the table's UK's //
       ///////////////////////////////////////////////////////////////////////////////
       Map<UniqueKey, Set<List<Serializable>>> existingKeys = new HashMap<>();
-      List<UniqueKey>                         uniqueKeys   = CollectionUtils.nonNullList(table.getUniqueKeys());
+      List<UniqueKey>                         uniqueKeys   = new ArrayList<>(CollectionUtils.nonNullList(table.getUniqueKeys()));
+      if(jobRowKeyField != null)
+      {
+         /////////////////////////////////////////////////////////////////////
+         // Prefer the already-loaded summary even if a natural key matches. //
+         /////////////////////////////////////////////////////////////////////
+         uniqueKeys.sort(Comparator.comparing(key -> !key.getFieldNames().equals(List.of(jobRowKeyField))));
+      }
       for(UniqueKey uniqueKey : uniqueKeys)
       {
          existingKeys.put(uniqueKey, UniqueKeyHelper.getExistingKeys(null, table, records, uniqueKey).keySet());
@@ -755,6 +791,7 @@ public class BulkInsertTransformStep extends AbstractTransformStep
 
          if(CollectionUtils.nullSafeHasContents(record.getErrors()))
          {
+            JobChunkScope.reportRecordErrors(record, record.getBackendDetail("fileRows") == null ? null : BulkLoadRecordUtils.getFileRowNos(record), null);
             for(QErrorMessage error : record.getErrors())
             {
                if(error instanceof AbstractBulkLoadRollableValueError rollableValueError)
@@ -901,6 +938,13 @@ public class BulkInsertTransformStep extends AbstractTransformStep
                Optional<List<Serializable>> keyValues = UniqueKeyHelper.getKeyValues(table, uniqueKey, record);
                if(keyValues.isPresent() && (existingKeys.get(uniqueKey).contains(keyValues.get()) || keysInThisFile.get(uniqueKey).contains(keyValues.get())))
                {
+                  if(jobRowKeyField != null && uniqueKey.getFieldNames().equals(List.of(jobRowKeyField)) && existingKeys.get(uniqueKey).contains(keyValues.get()))
+                  {
+                     alreadyLoadedSummary.incrementCount();
+                     foundDupe = true;
+                     break;
+                  }
+
                   ProcessSummaryLineWithUKSampleValues processSummaryLineWithUKSampleValues = ukErrorSummaries.get(uniqueKey);
                   processSummaryLineWithUKSampleValues.incrementCount();
                   if(processSummaryLineWithUKSampleValues.sampleValues.size() < 3)
@@ -981,6 +1025,7 @@ public class BulkInsertTransformStep extends AbstractTransformStep
          }
       }
 
+      alreadyLoadedSummary.addSelfToListIfAnyCount(rs);
       for(Map.Entry<UniqueKey, ProcessSummaryLineWithUKSampleValues> entry : ukErrorSummaries.entrySet())
       {
          UniqueKey                            uniqueKey      = entry.getKey();

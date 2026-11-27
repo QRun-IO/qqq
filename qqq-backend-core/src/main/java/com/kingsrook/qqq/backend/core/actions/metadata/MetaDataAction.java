@@ -30,13 +30,16 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import com.kingsrook.qqq.backend.core.actions.ActionHelper;
+import com.kingsrook.qqq.backend.core.actions.collaboration.RuntimeMetaDataOverlay;
 import com.kingsrook.qqq.backend.core.actions.customizers.QCodeLoader;
 import com.kingsrook.qqq.backend.core.actions.permissions.PermissionCheckResult;
 import com.kingsrook.qqq.backend.core.actions.permissions.PermissionsHelper;
+import com.kingsrook.qqq.backend.core.cluster.ClusterCaches;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.exceptions.QRuntimeException;
 import com.kingsrook.qqq.backend.core.exceptions.QUserFacingException;
+import com.kingsrook.qqq.backend.core.instances.QInstanceHelpContentManager;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.actions.metadata.MetaDataInput;
 import com.kingsrook.qqq.backend.core.model.actions.metadata.MetaDataOutput;
@@ -50,6 +53,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.frontend.QFrontendProcessMe
 import com.kingsrook.qqq.backend.core.model.metadata.frontend.QFrontendReportMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.frontend.QFrontendTableMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.frontend.QFrontendWidgetMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.help.HelpContentVisibility;
 import com.kingsrook.qqq.backend.core.model.metadata.layout.QAppChildMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.layout.QAppMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.MetaDataWithPermissionRules;
@@ -69,7 +73,7 @@ public class MetaDataAction
 {
    private static final QLogger LOG = QLogger.getLogger(MetaDataAction.class);
 
-   private static Memoization<QInstance, MetaDataActionCustomizerInterface> metaDataActionCustomizerMemoization = new Memoization<>();
+   private static Memoization<QInstance, MetaDataActionCustomizerInterface> metaDataActionCustomizerMemoization = ClusterCaches.nodeLocal(new Memoization<>(), "code from the instance, the same on every node");
 
 
 
@@ -79,8 +83,10 @@ public class MetaDataAction
    public MetaDataOutput execute(MetaDataInput metaDataInput) throws QException
    {
       ActionHelper.validateSession(metaDataInput);
+      QInstanceHelpContentManager.reloadIfChanged(QContext.getQInstance());
 
       MetaDataOutput           metaDataOutput = new MetaDataOutput();
+      metaDataOutput.setMetaDataGeneration(RuntimeMetaDataOverlay.getGeneration(QContext.getQInstance()));
       Map<String, AppTreeNode> treeNodes      = new LinkedHashMap<>();
 
       MetaDataActionCustomizerInterface customizer = getMetaDataActionCustomizer();
@@ -243,6 +249,7 @@ public class MetaDataAction
          apps.put(appName, frontendAppMetaData);
          treeNodes.put(appName, new AppTreeNode(app));
       }
+      apps.values().forEach(app -> app.filterSectionApps(apps));
       metaDataOutput.setApps(apps);
 
       ////////////////////////////////////////////////
@@ -267,7 +274,7 @@ public class MetaDataAction
       }
 
       metaDataOutput.setEnvironmentValues(Objects.requireNonNullElse(QContext.getQInstance().getEnvironmentValues(), Collections.emptyMap()));
-      metaDataOutput.setHelpContents(Objects.requireNonNullElse(QContext.getQInstance().getHelpContent(), Collections.emptyMap()));
+      metaDataOutput.setHelpContents(HelpContentVisibility.filter(Objects.requireNonNullElse(QContext.getQInstance().getHelpContent(), Collections.emptyMap())));
       metaDataOutput.setSupplementalInstanceMetaData(QContext.getQInstance().getSupplementalMetaData());
 
       //////////////////////////////////////////////////////////////////////
@@ -486,7 +493,7 @@ public class MetaDataAction
     * Check both the customizer and permissions to decide if an object should
     * be denied/hidden from the user
     ***************************************************************************/
-   private static boolean isObjectDenied(MetaDataInput metaDataInput, MetaDataActionCustomizerInterface customizer, MetaDataWithPermissionRules object)
+   public static boolean isObjectDenied(MetaDataInput metaDataInput, MetaDataActionCustomizerInterface customizer, MetaDataWithPermissionRules object)
    {
       if(object instanceof QTableMetaData table && !customizer.allowTable(metaDataInput, table))
       {
@@ -526,7 +533,7 @@ public class MetaDataAction
    /***************************************************************************
     **
     ***************************************************************************/
-   private MetaDataActionCustomizerInterface getMetaDataActionCustomizer()
+   public MetaDataActionCustomizerInterface getMetaDataActionCustomizer()
    {
       return metaDataActionCustomizerMemoization.getResult(QContext.getQInstance(), i ->
       {

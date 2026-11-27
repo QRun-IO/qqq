@@ -27,8 +27,10 @@ import java.util.Map;
 import java.util.Set;
 import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizers;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
+import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.functions.FieldFunction;
 import com.kingsrook.qqq.backend.core.model.metadata.help.QHelpContent;
+import com.kingsrook.qqq.backend.core.model.metadata.possiblevalues.PossibleValueDependencyBehavior;
 import com.kingsrook.qqq.backend.core.model.metadata.possiblevalues.QPossibleValueSource;
 import com.kingsrook.qqq.backend.core.model.metadata.security.FieldSecurityLock;
 
@@ -45,16 +47,46 @@ import com.kingsrook.qqq.backend.core.model.metadata.security.FieldSecurityLock;
  * the virtual field may be used as a filter criterion and if it is included in query
  * output, respectively.</p>
  *
- * <p>For a field to be {@code isQueryCriteria}, it MUST use a {@code fieldFunction}.
- * However, to be {@code isQuerySelectable}, it MAY either use a  {@code fieldFunction},
- * or alternatively, its table can have a {@link TableCustomizers#POST_QUERY_RECORD}.</p>
+ * <p>For a field to be {@code isQueryCriteria}, it must use a {@code fieldFunction} or criteria expander.
+ * To be {@code isQuerySelectable}, it may use a {@code fieldFunction}, a batched
+ * {@code valueProvider}, or its table's {@link TableCustomizers#POST_QUERY_RECORD}.</p>
  *******************************************************************************/
 public class QVirtualFieldMetaData extends QFieldMetaData implements Cloneable
 {
    private FieldFunction fieldFunction;
+   private QCodeReference criteriaExpander;
+   private QCodeReference valueProvider;
+   private boolean shouldTranslatePossibleValues = true;
 
    private boolean isQueryCriteria   = false;
    private boolean isQuerySelectable = false;
+
+
+   /*******************************************************************************
+    ** A provider may return labels while retaining its possible values for filtering.
+    ** Translation remains enabled by default for fields whose values are IDs.
+    *******************************************************************************/
+   public boolean getShouldTranslatePossibleValues()
+   {
+      return (shouldTranslatePossibleValues);
+   }
+
+   /*******************************************************************************
+    ** Configure output translation independently from the filter picker metadata.
+    *******************************************************************************/
+   public void setShouldTranslatePossibleValues(boolean shouldTranslatePossibleValues)
+   {
+      this.shouldTranslatePossibleValues = shouldTranslatePossibleValues;
+   }
+
+   /*******************************************************************************
+    ** Fluent output-translation configuration.
+    *******************************************************************************/
+   public QVirtualFieldMetaData withShouldTranslatePossibleValues(boolean shouldTranslatePossibleValues)
+   {
+      setShouldTranslatePossibleValues(shouldTranslatePossibleValues);
+      return (this);
+   }
 
 
    /***************************************************************************
@@ -296,6 +328,18 @@ public class QVirtualFieldMetaData extends QFieldMetaData implements Cloneable
     **
     *******************************************************************************/
    @Override
+   public QVirtualFieldMetaData withIsSensitive(boolean isSensitive)
+   {
+      super.withIsSensitive(isSensitive);
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    **
+    *******************************************************************************/
+   @Override
    public QVirtualFieldMetaData withPossibleValueSourceFilter(QQueryFilter possibleValueSourceFilter)
    {
       super.withPossibleValueSourceFilter(possibleValueSourceFilter);
@@ -432,7 +476,7 @@ public class QVirtualFieldMetaData extends QFieldMetaData implements Cloneable
     *******************************************************************************/
    public boolean getIsQueryCriteria()
    {
-      return (this.isQueryCriteria);
+      return (this.isQueryCriteria || criteriaExpander != null);
    }
 
 
@@ -501,4 +545,102 @@ public class QVirtualFieldMetaData extends QFieldMetaData implements Cloneable
    }
 
 
+   /*******************************************************************************
+    ** Getter for the batched value provider.
+    *******************************************************************************/
+   public QCodeReference getValueProvider()
+   {
+      return (valueProvider);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for the batched value provider.
+    *******************************************************************************/
+   public void setValueProvider(QCodeReference valueProvider)
+   {
+      this.valueProvider = valueProvider;
+   }
+
+
+
+   /*******************************************************************************
+    ** Configure field values without occupying the table's customizer slot.
+    *******************************************************************************/
+   public QVirtualFieldMetaData withValueProvider(QCodeReference valueProvider)
+   {
+      this.valueProvider = valueProvider;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for criteriaExpander.
+    *******************************************************************************/
+   public QCodeReference getCriteriaExpander()
+   {
+      return (criteriaExpander);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for criteriaExpander.
+    *******************************************************************************/
+   public void setCriteriaExpander(QCodeReference criteriaExpander)
+   {
+      this.criteriaExpander = criteriaExpander;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for criteriaExpander.
+    *******************************************************************************/
+   public QVirtualFieldMetaData withCriteriaExpander(QCodeReference criteriaExpander)
+   {
+      this.criteriaExpander = criteriaExpander;
+      return (this);
+   }
+
+
+
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for possibleValueSourceDependsOn
+    *******************************************************************************/
+   @Override
+   public QVirtualFieldMetaData withPossibleValueSourceDependsOn(List<String> possibleValueSourceDependsOn)
+   {
+      super.withPossibleValueSourceDependsOn(possibleValueSourceDependsOn);
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for possibleValueSourceDependencyBehavior
+    *******************************************************************************/
+   @Override
+   public QVirtualFieldMetaData withPossibleValueSourceDependencyBehavior(PossibleValueDependencyBehavior possibleValueSourceDependencyBehavior)
+   {
+      super.withPossibleValueSourceDependencyBehavior(possibleValueSourceDependencyBehavior);
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for validatePossibleValueSourceOnWrite
+    *******************************************************************************/
+   @Override
+   public QVirtualFieldMetaData withValidatePossibleValueSourceOnWrite(Boolean validatePossibleValueSourceOnWrite)
+   {
+      super.withValidatePossibleValueSourceOnWrite(validatePossibleValueSourceOnWrite);
+      return (this);
+   }
 }

@@ -53,6 +53,12 @@
       <!-- none, this is core.  -->
 
       <!-- 3rd party deps specifically for this module -->
+      <!-- Used directly by process state, file downloads, classpath lookup and FluentList.
+           Declare it here so consumers also select the parent's patched Guava version. -->
+      <dependency>
+         <groupId>com.google.guava</groupId>
+         <artifactId>guava</artifactId>
+      </dependency>
       <!-- Security: Migrated from commons-lang 2.6 to commons-lang3 (no fix available for 2.x) -->
       <dependency>
          <groupId>org.apache.commons</groupId>
@@ -78,6 +84,30 @@
          <artifactId>aws-java-sdk-secretsmanager</artifactId>
          <version>1.12.797</version>
       </dependency>
+      <!-- Apache HttpClient 4.5 is used directly by utils.http.SafeHttpClient   -->
+      <!-- (its DnsResolver pins checked addresses). Pinned with httpcore 4.4.16 so a direct dependency  -->
+      <!-- never downgrades what other modules resolve.                           -->
+      <dependency>
+         <groupId>org.apache.httpcomponents</groupId>
+         <artifactId>httpclient</artifactId>
+         <version>4.5.14</version>
+      </dependency>
+      <!-- keep httpcore at the version the rest of QQQ resolves (HttpStatus.SC_TOO_MANY_REQUESTS) -->
+      <dependency>
+         <groupId>org.apache.httpcomponents</groupId>
+         <artifactId>httpcore</artifactId>
+         <version>4.4.16</version>
+      </dependency>
+      <dependency>
+         <groupId>com.google.crypto.tink</groupId>
+         <artifactId>tink</artifactId>
+      </dependency>
+      <dependency>
+         <!-- WebP reader for avatar uploads (ImageIO plugin; decode only) -->
+         <groupId>com.twelvemonkeys.imageio</groupId>
+         <artifactId>imageio-webp</artifactId>
+         <version>3.12.0</version>
+      </dependency>
       <dependency>
          <groupId>com.ibm.icu</groupId>
          <artifactId>icu4j</artifactId>
@@ -90,6 +120,11 @@
       <dependency>
          <groupId>com.fasterxml.jackson.datatype</groupId>
          <artifactId>jackson-datatype-jsr310</artifactId>
+      </dependency>
+      <dependency>
+         <groupId>com.fasterxml.jackson.datatype</groupId>
+         <artifactId>jackson-datatype-jdk8</artifactId>
+         <scope>test</scope>
       </dependency>
       <dependency>
          <groupId>com.fasterxml.jackson.dataformat</groupId>
@@ -180,7 +215,7 @@
       <dependency>
          <groupId>org.jsoup</groupId>
          <artifactId>jsoup</artifactId>
-         <version>1.23.1</version>
+         <version>1.23.2</version>
       </dependency>
       <dependency>
          <groupId>com.openhtmltopdf</groupId>
@@ -283,6 +318,11 @@
       <dependency>
          <groupId>org.assertj</groupId>
          <artifactId>assertj-core</artifactId>
+         <scope>test</scope>
+      </dependency>
+      <dependency>
+         <groupId>com.tngtech.archunit</groupId>
+         <artifactId>archunit-junit5</artifactId>
          <scope>test</scope>
       </dependency>
 

@@ -24,6 +24,7 @@ package com.kingsrook.qqq.backend.core.model.actions.reporting;
 import java.util.List;
 import com.kingsrook.qqq.backend.core.model.actions.AbstractTableActionInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryJoin;
 
 
 /*******************************************************************************
@@ -34,11 +35,14 @@ public class ExportInput extends AbstractTableActionInput
    private QQueryFilter queryFilter;
    private Integer      limit;
    private List<String> fieldNames;
+   private List<QueryJoin> queryJoins;
 
    private ReportDestination reportDestination;
 
    private String       titleRow;
    private boolean      includeHeaderRow = true;
+
+   private boolean includeSensitiveFields = false;
 
 
 
@@ -189,5 +193,69 @@ public class ExportInput extends AbstractTableActionInput
       return (this);
    }
 
+
+   /*******************************************************************************
+    ** Getter for includeSensitiveFields - by default, fields marked isSensitive are
+    ** left out of exports; set this to true to include them.
+    *******************************************************************************/
+   public boolean getIncludeSensitiveFields()
+   {
+      return (this.includeSensitiveFields);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for includeSensitiveFields
+    *******************************************************************************/
+   public void setIncludeSensitiveFields(boolean includeSensitiveFields)
+   {
+      this.includeSensitiveFields = includeSensitiveFields;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for includeSensitiveFields
+    *******************************************************************************/
+   public ExportInput withIncludeSensitiveFields(boolean includeSensitiveFields)
+   {
+      this.includeSensitiveFields = includeSensitiveFields;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for queryJoins - joins (as in a query) whose tables' fields may be
+    ** named (as joinTableOrAlias.fieldName) in fieldNames.  A joined field name
+    ** whose table is not one of these joins (or an exposed join) is joined
+    ** automatically (LEFT).
+    *******************************************************************************/
+   public List<QueryJoin> getQueryJoins()
+   {
+      return (this.queryJoins);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for queryJoins
+    *******************************************************************************/
+   public void setQueryJoins(List<QueryJoin> queryJoins)
+   {
+      this.queryJoins = queryJoins;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for queryJoins
+    *******************************************************************************/
+   public ExportInput withQueryJoins(List<QueryJoin> queryJoins)
+   {
+      this.queryJoins = queryJoins;
+      return (this);
+   }
 
 }

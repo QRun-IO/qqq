@@ -404,6 +404,7 @@ public class ApiImplementation
          // but, instead we're trying to just put the query joins in here FROM the query input...                              //
          ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
          CountInput countInput = new CountInput();
+         countInput.setInputSource(QInputSource.USER);
          countInput.setTableName(tableName);
          countInput.setQueryJoins(queryInput.getQueryJoins());
          countInput.setFilter(filter);
@@ -742,7 +743,11 @@ public class ApiImplementation
          for(int i = 0; i < jsonArray.length(); i++)
          {
             JSONObject jsonObject = jsonArray.getJSONObject(i);
-            recordList.add(QRecordApiAdapter.apiJsonObjectToQRecord(jsonObject, tableName, apiInstanceMetaData.getName(), version, true, QInputSource.USER));
+            ////////////////////////////////////////////////////////////////////////////////
+            // each record is named by its key; its other fields that are not editable   //
+            // are left out, as an update of one record leaves them out                  //
+            ////////////////////////////////////////////////////////////////////////////////
+            recordList.add(QRecordApiAdapter.apiJsonObjectToQRecordWithItsKey(jsonObject, tableName, apiInstanceMetaData.getName(), version, QInputSource.USER));
          }
 
          if(jsonTokener.more())
@@ -1006,6 +1011,17 @@ public class ApiImplementation
       runProcessInput.setProcessName(processName);
       runProcessInput.setFrontendStepBehavior(RunProcessInput.FrontendStepBehavior.SKIP);
       runProcessInput.setProcessUUID(processUUID);
+
+      ///////////////////////////////////////////////////////////////////
+      // request metadata (remote address, user agent) from the server //
+      ///////////////////////////////////////////////////////////////////
+      for(Map.Entry<String, String> entry : paramMap.entrySet())
+      {
+         if(entry.getKey().startsWith(ApiProcessUtils.REQUEST_VALUE_PREFIX) && entry.getValue() != null)
+         {
+            runProcessInput.addValue(entry.getKey(), entry.getValue());
+         }
+      }
       // todo i don't think runProcessInput.setAsyncJobCallback();
 
       if(PermissionsHelper.getEffectivePermissionRules(process, QContext.getQInstance()).getCustomPermissionChecker() == null)

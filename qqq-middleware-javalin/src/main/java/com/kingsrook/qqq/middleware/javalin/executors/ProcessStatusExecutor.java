@@ -21,19 +21,25 @@
 package com.kingsrook.qqq.middleware.javalin.executors;
 
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import com.kingsrook.qqq.backend.core.actions.async.AsyncJobManager;
 import com.kingsrook.qqq.backend.core.actions.async.AsyncJobState;
 import com.kingsrook.qqq.backend.core.actions.async.AsyncJobStatus;
+import com.kingsrook.qqq.backend.core.actions.processes.OneTimeSecretHandoff;
 import com.kingsrook.qqq.backend.core.actions.processes.RunProcessAction;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.actions.processes.ProcessState;
 import com.kingsrook.qqq.backend.core.model.actions.processes.RunProcessOutput;
+import com.kingsrook.qqq.backend.core.model.secrets.OneTimeSecret;
 import com.kingsrook.qqq.middleware.javalin.QJavalinAccessLogger;
 import com.kingsrook.qqq.middleware.javalin.executors.io.ProcessInitOrStepOrStatusOutputInterface;
 import com.kingsrook.qqq.middleware.javalin.executors.io.ProcessStatusInput;
 import com.kingsrook.qqq.middleware.javalin.executors.utils.ProcessExecutorUtils;
+import com.kingsrook.qqq.middleware.javalin.specs.v1.responses.JobLogLineV1;
+import com.kingsrook.qqq.middleware.javalin.specs.v1.responses.JobProgressV1;
 
 
 /*******************************************************************************
@@ -78,13 +84,18 @@ public class ProcessStatusExecutor extends AbstractMiddlewareExecutor<ProcessSta
             {
                ///////////////////////////////////////////////////////////////////////////////////////
                // if the job is complete, get the process result from state provider, and return it //
-               // this output should look like it did if the job finished synchronously!!           //
+               // one-time secrets: only the parked hand-off, once (state keeps masked forms only) //
                ///////////////////////////////////////////////////////////////////////////////////////
                Optional<ProcessState> processState = RunProcessAction.getStateForUser(processUUID, processName);
                if(processState.isPresent())
                {
                   RunProcessOutput runProcessOutput = new RunProcessOutput(processState.get());
                   ProcessExecutorUtils.serializeRunProcessResultForCaller(output, processName, runProcessOutput);
+                  List<OneTimeSecret> secrets = OneTimeSecretHandoff.take(processUUID);
+                  if(!secrets.isEmpty())
+                  {
+                     output.setOneTimeSecrets(secrets);
+                  }
                   QJavalinAccessLogger.logProcessSummary(processName, processUUID, runProcessOutput);
                }
                else
@@ -108,6 +119,19 @@ public class ProcessStatusExecutor extends AbstractMiddlewareExecutor<ProcessSta
                output.setMessage(jobStatus.getMessage());
                output.setCurrent(jobStatus.getCurrent());
                output.setTotal(jobStatus.getTotal());
+               if(jobStatus.getProgress() != null)
+               {
+                  output.setProgress(JobsExecutor.convert(jobStatus.getProgress(), JobProgressV1.class));
+               }
+               if(jobStatus.getLogTail() != null)
+               {
+                  List<JobLogLineV1> lines = new ArrayList<>();
+                  for(var line : jobStatus.getLogTail())
+                  {
+                     lines.add(JobsExecutor.convert(line, JobLogLineV1.class));
+                  }
+                  output.setLogTail(lines);
+               }
             }
          }
 

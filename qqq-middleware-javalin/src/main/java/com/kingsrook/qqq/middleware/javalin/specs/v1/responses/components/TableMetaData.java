@@ -24,12 +24,15 @@ package com.kingsrook.qqq.middleware.javalin.specs.v1.responses.components;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import com.kingsrook.qqq.backend.core.context.QContext;
+import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.frontend.QFrontendTableMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.sharing.ShareableTableMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QSupplementalTableMetaData;
 import com.kingsrook.qqq.backend.core.utils.CollectionUtils;
 import com.kingsrook.qqq.middleware.javalin.schemabuilder.ToSchema;
 import com.kingsrook.qqq.middleware.javalin.schemabuilder.annotations.OpenAPIDescription;
+import com.kingsrook.qqq.middleware.javalin.schemabuilder.annotations.OpenAPIExclude;
 import com.kingsrook.qqq.middleware.javalin.schemabuilder.annotations.OpenAPIIncludeProperties;
 import com.kingsrook.qqq.middleware.javalin.schemabuilder.annotations.OpenAPIListItems;
 import com.kingsrook.qqq.middleware.javalin.schemabuilder.annotations.OpenAPIMapValueType;
@@ -43,6 +46,8 @@ import com.kingsrook.qqq.middleware.javalin.schemabuilder.annotations.OpenAPIMap
 @OpenAPIIncludeProperties(ancestorClasses = TableMetaDataLight.class)
 public class TableMetaData extends TableMetaDataLight implements ToSchema
 {
+   @OpenAPIExclude()
+   private TableCapabilitiesV1 clientCapabilities;
 
 
    /*******************************************************************************
@@ -52,6 +57,13 @@ public class TableMetaData extends TableMetaDataLight implements ToSchema
    public TableMetaData(QFrontendTableMetaData wrapped)
    {
       super(wrapped);
+
+      ///////////////////////////////////////////////////////////////////////////
+      // capabilities depend on the session: compute them now, in the request //
+      // context, not when the object is serialized                           //
+      ///////////////////////////////////////////////////////////////////////////
+      QInstance instance = QContext.getQInstance();
+      this.clientCapabilities = instance == null || wrapped == null ? null : TableCapabilitiesV1.of(instance.getTable(wrapped.getName()));
    }
 
 
@@ -203,4 +215,63 @@ public class TableMetaData extends TableMetaDataLight implements ToSchema
    }
 
 
+
+   /***************************************************************************
+    **
+    ***************************************************************************/
+   @OpenAPIDescription("Related-record pickers of this table whose target the user may read (docs/RELATED-RECORD-PICKER.md)")
+   @OpenAPIListItems(value = RelatedRecordPicker.class, useRef = true)
+   public List<RelatedRecordPicker> getRelatedRecordPickers()
+   {
+      if(wrapped.getRelatedRecordPickers() == null)
+      {
+         return (null);
+      }
+
+      return (wrapped.getRelatedRecordPickers().stream().map(RelatedRecordPicker::new).toList());
+   }
+
+
+
+   /***************************************************************************
+    **
+    ***************************************************************************/
+   @OpenAPIDescription("Name of the section whose editable fields a quick-create form shows (else the required, editable fields)")
+   public String getQuickCreateSectionName()
+   {
+      return (wrapped.getQuickCreateSectionName());
+   }
+
+
+   /*******************************************************************************
+    ** Built-in session-relative views published by core.
+    *******************************************************************************/
+   @OpenAPIDescription("Built-in views; evaluate their filters in the current session without persisting the resolved user id.")
+   @OpenAPIListItems(value = BuiltInViewV1.class, useRef = true)
+   public List<BuiltInViewV1> getBuiltInViews()
+   {
+      return (wrapped.getBuiltInViews() == null ? null : wrapped.getBuiltInViews().stream().map(BuiltInViewV1::new).toList());
+   }
+
+
+
+   /*******************************************************************************
+    ** Typed capabilities (saved views, audits, sharing, bulk processes).
+    *******************************************************************************/
+   @OpenAPIDescription("What a client may offer on this table beyond plain CRUD - saved views, audits, sharing and the bulk processes - with the process or table to use for each, for the current user.  Clients use these instead of hard-coded process names.  Since 1.6.0.")
+   public TableCapabilitiesV1 getClientCapabilities()
+   {
+      return (clientCapabilities);
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether the current session has any restricted fields on this table.
+    *******************************************************************************/
+   @OpenAPIDescription("True when any field has REVEALABLE, MASKED, or HIDDEN access for the current session.")
+   public Boolean getHasRestrictedFields()
+   {
+      return (wrapped.getHasRestrictedFields());
+   }
 }

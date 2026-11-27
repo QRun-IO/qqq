@@ -27,7 +27,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import com.kingsrook.qqq.backend.core.actions.ActionHelper;
 import com.kingsrook.qqq.backend.core.actions.async.AsyncJobManager;
@@ -35,8 +34,14 @@ import com.kingsrook.qqq.backend.core.actions.async.AsyncJobState;
 import com.kingsrook.qqq.backend.core.actions.async.AsyncJobStatus;
 import com.kingsrook.qqq.backend.core.actions.interfaces.CountInterface;
 import com.kingsrook.qqq.backend.core.actions.metadata.personalization.TableMetaDataPersonalizerAction;
+import com.kingsrook.qqq.backend.core.actions.permissions.CorePermissionEnforcer;
+import com.kingsrook.qqq.backend.core.actions.permissions.PermissionEnforcement;
 import com.kingsrook.qqq.backend.core.actions.permissions.PermissionsHelper;
+import com.kingsrook.qqq.backend.core.actions.permissions.TablePermissionSubType;
+import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.FieldAccessHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
+import com.kingsrook.qqq.backend.core.context.QContext;
+import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.exceptions.QReportingException;
 import com.kingsrook.qqq.backend.core.exceptions.QUserFacingException;
@@ -48,6 +53,7 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
 import com.kingsrook.qqq.backend.core.model.actions.tables.QueryHint;
 import com.kingsrook.qqq.backend.core.model.actions.tables.count.CountInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.count.CountOutput;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.JoinsContext;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryJoin;
@@ -97,6 +103,15 @@ public class ExportAction
     *******************************************************************************/
    public void preExecute(ExportInput exportInput) throws QException
    {
+      if(CorePermissionEnforcer.checkTablePermissions(exportInput, TablePermissionSubType.READ))
+      {
+         PermissionsHelper.checkJoinedTableReadPermissions(exportInput, getQueryJoins(exportInput), exportInput.getQueryFilter());
+      }
+      if(CorePermissionEnforcer.shouldEnforceFieldAccess(exportInput))
+      {
+         FieldAccessHelper.assertSelectedFieldsAllowed(exportInput.getTableName(), getQueryJoins(exportInput), exportInput.getFieldNames());
+         FieldAccessHelper.assertCriteriaAllowed(exportInput.getTableName(), getQueryJoins(exportInput), exportInput.getQueryFilter(), null, false);
+      }
       QTableMetaData table = TableMetaDataPersonalizerAction.execute(exportInput);
       exportInput.setTableMetaData(table);
 
@@ -110,7 +125,7 @@ public class ExportAction
       ///////////////////////////////////
       if(CollectionUtils.nullSafeHasContents(exportInput.getFieldNames()))
       {
-         Map<String, QTableMetaData> joinTableMap = getJoinTableMap(exportInput, table);
+         Map<String, QTableMetaData> joinTableMap = getJoinTableMap(exportInput, table, getQueryJoins(exportInput));
 
          List<String> notFoundFieldNames     = new ArrayList<>();
          List<String> notQueryableFieldNames = new ArrayList<>();
@@ -165,7 +180,38 @@ public class ExportAction
                errorParts.add("Fields names " + StringUtils.joinWithCommasAndAnd(notQueryableFieldNames) + " are not queryable on the " + table.getLabel() + " table.");
             }
 
-            throw new QUserFacingException(String.join(" ", errorParts));
+            QBadRequestException badRequestException = new QBadRequestException(String.join(" ", errorParts));
+            notFoundFieldNames.forEach(fieldName -> badRequestException.withFieldError("fieldNames", "Field name " + fieldName + " was not found on the " + table.getLabel() + " table."));
+            notQueryableFieldNames.forEach(fieldName -> badRequestException.withFieldError("fieldNames", "Field name " + fieldName + " is not queryable on the " + table.getLabel() + " table."));
+            throw (badRequestException);
+         }
+      }
+
+      /////////////////////////////////////////////////////////////////////
+      // the joins must be resolvable from the table, before the export  //
+      // (which streams in another thread) starts                        //
+      /////////////////////////////////////////////////////////////////////
+      List<QueryJoin> queryJoins = getQueryJoins(exportInput);
+      if(!queryJoins.isEmpty())
+      {
+         JoinsContext joinsContext;
+         try
+         {
+            joinsContext = new JoinsContext(QContext.getQInstance(), exportInput.getTableName(), queryJoins, new QQueryFilter());
+         }
+         catch(QException e)
+         {
+            throw (new QBadRequestException("Unable to join the requested tables to the " + table.getLabel() + " table: " + e.getMessage(), e)
+               .withFieldError("joins", e.getMessage()));
+         }
+
+         for(QueryJoin queryJoin : joinsContext.getQueryJoins())
+         {
+            if(queryJoin.getJoinMetaData() == null)
+            {
+               String message = "No join was found from the " + table.getLabel() + " table to " + queryJoin.getJoinTableOrItsAlias() + ".";
+               throw (new QBadRequestException(message).withFieldError("joins", message));
+            }
          }
       }
 
@@ -188,13 +234,30 @@ public class ExportAction
    /*******************************************************************************
     **
     *******************************************************************************/
-   private static Map<String, QTableMetaData> getJoinTableMap(ExportInput exportInput, QTableMetaData table) throws QException
+   private static Map<String, QTableMetaData> getJoinTableMap(ExportInput exportInput, QTableMetaData table, List<QueryJoin> queryJoins) throws QException
    {
       Map<String, QTableMetaData> joinTableMap = new HashMap<>();
       for(ExposedJoin exposedJoin : CollectionUtils.nonNullList(table.getExposedJoins()))
       {
          QTableMetaData joinTable = TableMetaDataPersonalizerAction.execute(new ExportInput().withTableName(exposedJoin.getJoinTable()).withInputSource(exportInput.getInputSource()));
          joinTableMap.put(exposedJoin.getJoinTable(), joinTable);
+      }
+
+      ////////////////////////////////////////////////////////////////////////
+      // and the tables of the query's joins, by their alias or table name //
+      // (whether the joins can be made is checked separately)              //
+      ////////////////////////////////////////////////////////////////////////
+      for(QueryJoin queryJoin : CollectionUtils.nonNullList(queryJoins))
+      {
+         String name = queryJoin.getJoinTableOrItsAlias();
+         if(name != null && !joinTableMap.containsKey(name) && QContext.getQInstance().getTable(queryJoin.getJoinTable()) != null)
+         {
+            QTableMetaData joinTable = TableMetaDataPersonalizerAction.execute(new ExportInput().withTableName(queryJoin.getJoinTable()).withInputSource(exportInput.getInputSource()));
+            if(joinTable != null)
+            {
+               joinTableMap.put(name, joinTable);
+            }
+         }
       }
       return joinTableMap;
    }
@@ -206,7 +269,24 @@ public class ExportAction
     *******************************************************************************/
    public ExportOutput execute(ExportInput exportInput) throws QException
    {
-      QTableMetaData table = TableMetaDataPersonalizerAction.execute(exportInput);
+      ////////////////////////////////////////////////////////////////////////////
+      // when enforcing permissions: READ on the table, READ on joined tables,  //
+      // and no filter / field reference to fields denied by a security lock.   //
+      // The export's query (run below, in an async job) is told to enforce too //
+      // so the same rules apply to the records it streams.                     //
+      ////////////////////////////////////////////////////////////////////////////
+      boolean enforce = false;
+      if(exportInput.getTableName() != null && exportInput.getTable() != null)
+      {
+         enforce = CorePermissionEnforcer.checkTablePermissions(exportInput, TablePermissionSubType.READ);
+         if(CorePermissionEnforcer.shouldEnforceFieldAccess(exportInput))
+         {
+            FieldAccessHelper.assertSelectedFieldsAllowed(exportInput.getTableName(), getQueryJoins(exportInput), exportInput.getFieldNames());
+            FieldAccessHelper.assertCriteriaAllowed(exportInput.getTableName(), getQueryJoins(exportInput), exportInput.getQueryFilter(), null, false);
+         }
+      }
+
+      QTableMetaData table = TableMetaDataPersonalizerAction.execute(exportInput, CorePermissionEnforcer.shouldEnforceFieldAccess(exportInput));
       exportInput.setTableMetaData(table);
 
       if(!preExecuteRan)
@@ -228,6 +308,14 @@ public class ExportAction
       queryInput.setTableName(exportInput.getTableName());
       queryInput.setFilter(exportInput.getQueryFilter());
       queryInput.setInputSource(exportInput.getInputSource());
+      if(enforce)
+      {
+         queryInput.setPermissionEnforcement(PermissionEnforcement.ENFORCE);
+      }
+      else if(exportInput.getPermissionEnforcement() == PermissionEnforcement.SKIP)
+      {
+         queryInput.withPermissionBypass(exportInput.getPermissionBypassReason());
+      }
 
       queryInput.setQueryJoins(getQueryJoins(exportInput));
 
@@ -277,7 +365,7 @@ public class ExportAction
       // run the query action as an async job //
       //////////////////////////////////////////
       AsyncJobManager asyncJobManager = new AsyncJobManager();
-      String          queryJobUUID    = asyncJobManager.startJob("ReportAction>QueryAction", (status) -> (queryAction.execute(queryInput)));
+      String          queryJobUUID    = asyncJobManager.startJob("ReportAction>QueryAction", (status) -> (queryAction.execute(queryInput, "export")));
       LOG.info("Started query job [" + queryJobUUID + "] for report");
 
       AsyncJobState  queryJobState  = AsyncJobState.RUNNING;
@@ -404,7 +492,7 @@ public class ExportAction
    private List<QFieldMetaData> getFields(ExportInput exportInput) throws QException
    {
       QTableMetaData              table        = exportInput.getTable();
-      Map<String, QTableMetaData> joinTableMap = getJoinTableMap(exportInput, table);
+      Map<String, QTableMetaData> joinTableMap = getJoinTableMap(exportInput, table, getQueryJoins(exportInput));
 
       List<QFieldMetaData> fieldList;
       if(exportInput.getFieldNames() != null)
@@ -443,12 +531,21 @@ public class ExportAction
             continue;
          }
 
+         ///////////////////////////////////////////////////////////////////
+         // skip sensitive fields, unless the input explicitly wants them //
+         ///////////////////////////////////////////////////////////////////
+         if(field.getIsSensitive() && !exportInput.getIncludeSensitiveFields())
+         {
+            continue;
+         }
+
          returnList.add(field);
 
          //////////////////////////////////////////
          // add fields for possible value labels //
          //////////////////////////////////////////
-         if(StringUtils.hasContent(field.getPossibleValueSourceName()))
+         if(StringUtils.hasContent(field.getPossibleValueSourceName())
+            && (!(field instanceof QVirtualFieldMetaData virtualField) || virtualField.getShouldTranslatePossibleValues()))
          {
             returnList.add(new QFieldMetaData(field.getName() + ":possibleValueLabel", QFieldType.STRING).withLabel(field.getLabel() + " Name"));
          }
@@ -502,12 +599,23 @@ public class ExportAction
     *******************************************************************************/
    private List<QueryJoin> getQueryJoins(ExportInput exportInput)
    {
-      List<QueryJoin> queryJoins     = new ArrayList<>();
-      Set<String>     addedJoinNames = new HashSet<>();
+      List<QueryJoin>        queryJoins     = new ArrayList<>();
+      Map<String, QueryJoin> addedJoinNames = new HashMap<>();
+
+      ///////////////////////////////////////////////////////////
+      // start with the joins the caller gave (as in a query) //
+      ///////////////////////////////////////////////////////////
+      for(QueryJoin queryJoin : CollectionUtils.nonNullList(exportInput.getQueryJoins()))
+      {
+         queryJoins.add(queryJoin);
+         addedJoinNames.put(queryJoin.getJoinTableOrItsAlias(), queryJoin);
+      }
+
       if(CollectionUtils.nullSafeHasContents(exportInput.getFieldNames()))
       {
          /////////////////////////////////////////////////////////////////////////////////////////////
          // make sure that any tables being selected from are included as (LEFT) joins in the query //
+         // (and that a given join whose fields are exported is selected)                           //
          /////////////////////////////////////////////////////////////////////////////////////////////
          for(String fieldName : exportInput.getFieldNames())
          {
@@ -515,10 +623,15 @@ public class ExportAction
             {
                String[] parts         = fieldName.split("\\.", 2);
                String   joinTableName = parts[0];
-               if(!addedJoinNames.contains(joinTableName))
+               if(addedJoinNames.containsKey(joinTableName))
                {
-                  queryJoins.add(new QueryJoin(joinTableName).withType(QueryJoin.Type.LEFT).withSelect(true));
-                  addedJoinNames.add(joinTableName);
+                  addedJoinNames.get(joinTableName).setSelect(true);
+               }
+               else
+               {
+                  QueryJoin queryJoin = new QueryJoin(joinTableName).withType(QueryJoin.Type.LEFT).withSelect(true);
+                  queryJoins.add(queryJoin);
+                  addedJoinNames.put(joinTableName, queryJoin);
                }
             }
          }

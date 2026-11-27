@@ -22,12 +22,17 @@ package com.kingsrook.qqq.backend.core.logging;
 
 
 import java.io.Serializable;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.instances.QMetaDataVariableInterpreter;
@@ -38,6 +43,7 @@ import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.apache.logging.log4j.message.ParameterizedMessage;
 import static com.kingsrook.qqq.backend.core.logging.LogUtils.logPair;
 
 
@@ -47,6 +53,47 @@ import static com.kingsrook.qqq.backend.core.logging.LogUtils.logPair;
  *******************************************************************************/
 public class QLogger
 {
+   private static final CopyOnWriteArrayList<LogRedactorInterface> redactors = new CopyOnWriteArrayList<>();
+
+   /*******************************************************************************
+    ** Register an application redactor once; readers never hold a registry lock.
+    *******************************************************************************/
+   public static void registerRedactor(LogRedactorInterface redactor)
+   {
+      redactors.addIfAbsent(java.util.Objects.requireNonNull(redactor));
+   }
+
+
+
+   /*******************************************************************************
+    ** Remove a redactor during application shutdown or test cleanup.
+    *******************************************************************************/
+   public static void unregisterRedactor(LogRedactorInterface redactor)
+   {
+      redactors.remove(redactor);
+   }
+
+
+
+   /*******************************************************************************
+    ** Fail closed if an application redactor cannot process a message.
+    *******************************************************************************/
+   public static String redact(String message)
+   {
+      try
+      {
+         for(LogRedactorInterface redactor : redactors)
+         {
+            message = redactor.redact(message);
+         }
+         return message;
+      }
+      catch(Exception e)
+      {
+         return "[Log redaction failed]";
+      }
+   }
+
    private static Map<String, QLogger> loggerMap = Collections.synchronizedMap(new HashMap<>());
 
    private static boolean logSessionIdEnabled = true;
@@ -98,6 +145,8 @@ public class QLogger
          e.printStackTrace();
       }
    }
+
+
 
    /*******************************************************************************
     **
@@ -170,10 +219,27 @@ public class QLogger
 
 
    /*******************************************************************************
+    ** In log4j, {@link Level#OFF} is the most-severe level, so a message logged AT
+    ** OFF is always emitted.  Callers that make their level configurable use OFF
+    ** (or null) to mean "don't log", so the {@code log(Level, ...)} methods treat
+    ** those as a no-op.
+    *******************************************************************************/
+   static boolean isLevelOff(Level level)
+   {
+      return (level == null || Level.OFF.equals(level));
+   }
+
+
+
+   /*******************************************************************************
     **
     *******************************************************************************/
    public void log(Level level, String message)
    {
+      if(isLevelOff(level))
+      {
+         return;
+      }
       logger.log(level, () -> makeJsonString(message));
    }
 
@@ -184,6 +250,10 @@ public class QLogger
     *******************************************************************************/
    public void log(Level level, String message, Throwable t)
    {
+      if(isLevelOff(level))
+      {
+         return;
+      }
       logger.log(level, () -> makeJsonString(message, t));
    }
 
@@ -194,6 +264,10 @@ public class QLogger
     *******************************************************************************/
    public void log(Level level, String message, Throwable t, LogPair... logPairs)
    {
+      if(isLevelOff(level))
+      {
+         return;
+      }
       logger.log(level, () -> makeJsonString(message, t, logPairs));
    }
 
@@ -204,6 +278,10 @@ public class QLogger
     *******************************************************************************/
    public void log(Level level, Throwable t)
    {
+      if(isLevelOff(level))
+      {
+         return;
+      }
       logger.log(level, () -> makeJsonString(null, t));
    }
 
@@ -234,7 +312,7 @@ public class QLogger
     *******************************************************************************/
    public void trace(String message, Object... values)
    {
-      logger.trace(makeJsonString(message), values);
+      logger.trace(makeJsonString(new ParameterizedMessage(message, values).getFormattedMessage()));
    }
 
 
@@ -304,7 +382,7 @@ public class QLogger
     *******************************************************************************/
    public void debug(String message, Object... values)
    {
-      logger.debug(makeJsonString(message), values);
+      logger.debug(makeJsonString(new ParameterizedMessage(message, values).getFormattedMessage()));
    }
 
 
@@ -384,7 +462,7 @@ public class QLogger
     *******************************************************************************/
    public void info(String message, Object... values)
    {
-      logger.info(makeJsonString(message), values);
+      logger.info(makeJsonString(new ParameterizedMessage(message, values).getFormattedMessage()));
    }
 
 
@@ -454,7 +532,7 @@ public class QLogger
     *******************************************************************************/
    public void warn(String message, Object... values)
    {
-      logger.warn(makeJsonString(message), values);
+      logger.warn(makeJsonString(new ParameterizedMessage(message, values).getFormattedMessage()));
    }
 
 
@@ -524,7 +602,7 @@ public class QLogger
     *******************************************************************************/
    public void error(String message, Object... values)
    {
-      logger.error(makeJsonString(message), values);
+      logger.error(makeJsonString(new ParameterizedMessage(message, values).getFormattedMessage()));
    }
 
 
@@ -617,7 +695,7 @@ public class QLogger
          logPairList.add(logPair("stackTrace", LogUtils.filterStackTrace(org.apache.commons.lang3.exception.ExceptionUtils.getStackTrace(t))));
       }
 
-      return (LogUtils.jsonLog(logPairList));
+      return (redact(LogUtils.jsonLog(logPairList)));
    }
 
 
@@ -650,7 +728,7 @@ public class QLogger
 
             LogPair variantsLogPair = getVariantsLogPair(session);
 
-            sessionLogPair = logPair("session", logPair("id", session.getUuid()), logPair("user", user), variantsLogPair);
+            sessionLogPair = logPair("session", logPair("id", sessionCorrelation(session.getUuid())), logPair("user", user), variantsLogPair);
          }
 
          try
@@ -665,6 +743,30 @@ public class QLogger
             logPairList = new ArrayList<>(logPairList);
             logPairList.add(sessionLogPair);
          }
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Keep stable diagnostic correlation without exposing a replayable session
+    ** credential. Domain separation prevents reuse as an unrelated UUID digest.
+    *******************************************************************************/
+   private static String sessionCorrelation(String uuid)
+   {
+      if(uuid == null)
+      {
+         return ("unknown");
+      }
+      try
+      {
+         byte[] digest = MessageDigest.getInstance("SHA-256")
+            .digest(("qqq.log.session.v1:" + uuid).getBytes(StandardCharsets.UTF_8));
+         return ("sha256:" + HexFormat.of().formatHex(digest));
+      }
+      catch(NoSuchAlgorithmException e)
+      {
+         return ("unknown");
       }
    }
 

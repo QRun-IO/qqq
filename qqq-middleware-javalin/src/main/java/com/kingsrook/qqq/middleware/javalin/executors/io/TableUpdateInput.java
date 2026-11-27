@@ -23,7 +23,9 @@ package com.kingsrook.qqq.middleware.javalin.executors.io;
 
 import java.io.Serializable;
 import java.util.Map;
+import java.util.Set;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
+import com.kingsrook.qqq.middleware.javalin.specs.v1.responses.components.TableVariant;
 
 
 /*******************************************************************************
@@ -31,10 +33,15 @@ import com.kingsrook.qqq.backend.core.model.data.QRecord;
  *******************************************************************************/
 public class TableUpdateInput extends AbstractMiddlewareInput
 {
+   private String expectedVersion;
+
    private String                    tableName;
+   private TableVariant tableVariant;
    private String                    primaryKey;
    private Map<String, Serializable> recordValues;
    private QRecord record;
+
+   private Set<String> serverDecidedFields;
 
 
 
@@ -166,6 +173,102 @@ public class TableUpdateInput extends AbstractMiddlewareInput
    public TableUpdateInput withRecord(QRecord record)
    {
       this.record = record;
+      return (this);
+   }
+
+
+
+
+   /*******************************************************************************
+    ** Getter for expectedVersion
+    *******************************************************************************/
+   public String getExpectedVersion()
+   {
+      return (expectedVersion);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for expectedVersion
+    *******************************************************************************/
+   public void setExpectedVersion(String expectedVersion)
+   {
+      this.expectedVersion = expectedVersion;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for expectedVersion
+    *******************************************************************************/
+   public TableUpdateInput withExpectedVersion(String expectedVersion)
+   {
+      setExpectedVersion(expectedVersion);
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for tableVariant
+    *******************************************************************************/
+   public TableVariant getTableVariant()
+   {
+      return (tableVariant);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for tableVariant
+    *******************************************************************************/
+   public void setTableVariant(TableVariant tableVariant)
+   {
+      this.tableVariant = tableVariant;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for tableVariant
+    *******************************************************************************/
+   public TableUpdateInput withTableVariant(TableVariant tableVariant)
+   {
+      this.tableVariant = tableVariant;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for serverDecidedFields - the fields of the record that the route
+    ** filled in itself (the name of an uploaded file), which the update says it
+    ** decided (UpdateInput: serverDecidedFields).
+    *******************************************************************************/
+   public Set<String> getServerDecidedFields()
+   {
+      return (this.serverDecidedFields);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for serverDecidedFields - see getServerDecidedFields.
+    *******************************************************************************/
+   public void setServerDecidedFields(Set<String> serverDecidedFields)
+   {
+      this.serverDecidedFields = serverDecidedFields;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for serverDecidedFields - see getServerDecidedFields.
+    *******************************************************************************/
+   public TableUpdateInput withServerDecidedFields(Set<String> serverDecidedFields)
+   {
+      this.serverDecidedFields = serverDecidedFields;
       return (this);
    }
 

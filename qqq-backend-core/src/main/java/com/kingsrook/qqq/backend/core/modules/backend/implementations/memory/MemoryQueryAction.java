@@ -25,6 +25,7 @@ import java.io.Serializable;
 import java.util.List;
 import com.kingsrook.qqq.backend.core.actions.interfaces.QueryInterface;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociatedRecordDiscovery;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.StoredRowsRead;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.UniqueKeyLookup;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
@@ -52,7 +53,17 @@ public class MemoryQueryAction implements QueryInterface
          // add the records to the output one-by-one -- this more closely matches how "real" backends perform //
          // and works better w/ pipes                                                                         //
          ///////////////////////////////////////////////////////////////////////////////////////////////////////
-         for(QRecord qRecord : MemoryRecordStore.getInstance().query(queryInput))
+         List<QRecord> records;
+         if(queryInput.getTransaction() instanceof MemoryConsistentReadTransaction snapshotTransaction)
+         {
+            records = snapshotTransaction.callInSnapshot(() -> MemoryRecordStore.getInstance().query(queryInput));
+         }
+         else
+         {
+            records = MemoryRecordStore.getInstance().query(queryInput);
+         }
+
+         for(QRecord qRecord : records)
          {
             queryOutput.addRecord(qRecord);
          }
@@ -96,6 +107,17 @@ public class MemoryQueryAction implements QueryInterface
    public List<QRecord> lookupUniqueKey(UniqueKeyLookup.Input input) throws QException
    {
       return MemoryRecordStore.getInstance().lookupUniqueKey(input);
+   }
+
+
+
+   /*******************************************************************************
+    **
+    *******************************************************************************/
+   @Override
+   public List<QRecord> readStoredRows(StoredRowsRead.Input input) throws QException
+   {
+      return MemoryRecordStore.getInstance().readStoredRows(input);
    }
 
 }

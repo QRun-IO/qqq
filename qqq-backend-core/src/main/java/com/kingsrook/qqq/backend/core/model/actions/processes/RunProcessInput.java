@@ -29,6 +29,7 @@ import java.time.LocalTime;
 import java.util.List;
 import java.util.Map;
 import com.kingsrook.qqq.backend.core.actions.async.AsyncJobCallback;
+import com.kingsrook.qqq.backend.core.actions.processes.BackendStepListener;
 import com.kingsrook.qqq.backend.core.actions.processes.QProcessCallback;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.model.actions.AbstractActionInput;
@@ -46,6 +47,7 @@ import com.kingsrook.qqq.backend.core.utils.ValueUtils;
 public class RunProcessInput extends AbstractActionInput
 {
    private InputSource inputSource = QInputSource.SYSTEM;
+   private boolean fieldAccessEnforced;
 
    private String               processName;
    private QProcessCallback     callback;
@@ -55,6 +57,10 @@ public class RunProcessInput extends AbstractActionInput
    private String               startAtStep;
    private String               processUUID;
    private AsyncJobCallback     asyncJobCallback;
+
+   private transient BackendStepListener backendStepListener;
+
+   private transient Map<String, Serializable> serverConfiguredValuesOfTheRun;
 
 
 
@@ -573,5 +579,82 @@ public class RunProcessInput extends AbstractActionInput
    {
       setInputSource(inputSource);
       return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for backendStepListener (see BackendStepListener)
+    *******************************************************************************/
+   public BackendStepListener getBackendStepListener()
+   {
+      return (this.backendStepListener);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for backendStepListener
+    *******************************************************************************/
+   public void setBackendStepListener(BackendStepListener backendStepListener)
+   {
+      this.backendStepListener = backendStepListener;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for backendStepListener
+    *******************************************************************************/
+   public RunProcessInput withBackendStepListener(BackendStepListener backendStepListener)
+   {
+      this.backendStepListener = backendStepListener;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** What the run of this input holds for the inputs the server configures.
+    **
+    ** RunProcessAction leaves the values of a run in the input it was given (the
+    ** tables of a streamed process among them) and notes here which of them are
+    ** the run's own, so that an input that is run again, for a later step of the
+    ** same run, is not refused for carrying them.  A value that has been changed
+    ** since is a value that was supplied, and is refused.
+    *******************************************************************************/
+   public Map<String, Serializable> getServerConfiguredValuesOfTheRun()
+   {
+      return (this.serverConfiguredValuesOfTheRun);
+   }
+
+
+
+   /*******************************************************************************
+    ** Set by RunProcessAction when it has run this input.
+    *******************************************************************************/
+   public void setServerConfiguredValuesOfTheRun(Map<String, Serializable> serverConfiguredValuesOfTheRun)
+   {
+      this.serverConfiguredValuesOfTheRun = serverConfiguredValuesOfTheRun;
+   }
+
+
+
+   /*******************************************************************************
+    ** Boundary decision, independent of nested authorized scopes and caller values.
+    *******************************************************************************/
+   public boolean isFieldAccessEnforced()
+   {
+      return (fieldAccessEnforced);
+   }
+
+
+
+   /*******************************************************************************
+    ** Set only from the process boundary; never from the process values map.
+    *******************************************************************************/
+   public void setFieldAccessEnforced(boolean fieldAccessEnforced)
+   {
+      this.fieldAccessEnforced = fieldAccessEnforced;
    }
 }

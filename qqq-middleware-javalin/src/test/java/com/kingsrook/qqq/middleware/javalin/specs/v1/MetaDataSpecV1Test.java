@@ -24,12 +24,16 @@ package com.kingsrook.qqq.middleware.javalin.specs.v1;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import com.kingsrook.qqq.backend.core.model.metadata.QSupplementalInstanceMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.help.QHelpContent;
 import com.kingsrook.qqq.backend.core.model.metadata.help.QHelpRole;
+import com.kingsrook.qqq.backend.core.model.metadata.layout.QAppMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.layout.QAppSection;
+import com.kingsrook.qqq.backend.core.model.metadata.layout.QAppSectionRole;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.DenyBehavior;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.PermissionLevel;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.QPermissionRules;
@@ -171,7 +175,7 @@ class MetaDataSpecV1Test extends SpecTestBase
       assertThat(jsonObject.getJSONObject("processes").has(TestUtils.PROCESS_NAME_SIMPLE_SLEEP)).isFalse();
 
       JSONObject supplemental = jsonObject.getJSONObject("supplementalInstanceMetaData");
-      assertEquals(Set.of("materialDashboard"), supplemental.keySet());
+      assertEquals(Set.of("materialDashboard", "uiSettings"), supplemental.keySet());
       JSONObject materialDashboard = supplemental.getJSONObject("materialDashboard");
       assertEquals(Set.of("processNamesToAddToAllQueryAndViewScreens"), materialDashboard.keySet());
       assertThat(materialDashboard.getJSONArray("processNamesToAddToAllQueryAndViewScreens").toList())
@@ -273,7 +277,7 @@ class MetaDataSpecV1Test extends SpecTestBase
 
       String     body         = getMetaDataBody();
       JSONObject supplemental = JsonUtils.toJSONObject(body).getJSONObject("supplementalInstanceMetaData");
-      assertEquals(Set.of("materialDashboardTheme"), supplemental.keySet());
+      assertEquals(Set.of("materialDashboardTheme", "uiSettings"), supplemental.keySet());
 
       JSONObject theme = supplemental.getJSONObject("materialDashboardTheme");
       assertEquals(Set.of("primaryColor", "preferInfoColorToPrimaryColor", "fontWeightBold", "typographyButtonTextTransform", "borderRadiusScale",
@@ -331,7 +335,7 @@ class MetaDataSpecV1Test extends SpecTestBase
       serverQInstance.withSupplementalMetaData(new TestMaterialDashboardThemeMetaData());
 
       JSONObject supplemental = JsonUtils.toJSONObject(getMetaDataBody()).getJSONObject("supplementalInstanceMetaData");
-      assertEquals(Set.of("materialDashboard", "materialDashboardTheme"), supplemental.keySet());
+      assertEquals(Set.of("materialDashboard", "materialDashboardTheme", "uiSettings"), supplemental.keySet());
       assertThat(supplemental.getJSONObject("materialDashboard").getJSONArray("processNamesToAddToAllQueryAndViewScreens").toList())
          .containsExactly(TestUtils.PROCESS_NAME_GREET_PEOPLE_INTERACTIVE);
       assertEquals("#0f766e", supplemental.getJSONObject("materialDashboardTheme").getString("primaryColor"));
@@ -821,6 +825,98 @@ class MetaDataSpecV1Test extends SpecTestBase
 
 
    /*******************************************************************************
+    ** The assistant entry is published (as an object, with available=true) only
+    ** when the instance has "assistant" supplemental meta-data - plus only the
+    ** string, number and boolean values of its getFrontendSettings() map, never
+    ** its other state.
+    *******************************************************************************/
+   @Test
+   void testAssistantIsPublishedOnlyWhenRegistered()
+   {
+      assertFalse(JsonUtils.toJSONObject(getMetaDataBody()).has("supplementalInstanceMetaData"));
+
+      serverQInstance.withSupplementalMetaData(new TestAssistantMetaData(null));
+      String     body         = getMetaDataBody();
+      JSONObject supplemental = JsonUtils.toJSONObject(body).getJSONObject("supplementalInstanceMetaData");
+      assertEquals(Set.of("assistant"), supplemental.keySet());
+      assertEquals(Set.of("available"), supplemental.getJSONObject("assistant").keySet());
+      assertTrue(supplemental.getJSONObject("assistant").getBoolean("available"));
+      assertThat(body).doesNotContain(TestAssistantMetaData.SECRET_VALUE);
+
+      Map<String, Object> settings = new LinkedHashMap<>();
+      settings.put("shortcut", "mod+j");
+      settings.put("maxTurnSeconds", 300);
+      settings.put("writes", false);
+      settings.put("nested", Map.of("apiKey", TestAssistantMetaData.SECRET_VALUE));
+      settings.put("list", List.of(TestAssistantMetaData.SECRET_VALUE));
+      serverQInstance.withSupplementalMetaData(new TestAssistantMetaData(settings));
+
+      body = getMetaDataBody();
+      JSONObject assistant = JsonUtils.toJSONObject(body).getJSONObject("supplementalInstanceMetaData").getJSONObject("assistant");
+      assertEquals(Set.of("available", "shortcut", "maxTurnSeconds", "writes"), assistant.keySet());
+      assertEquals("mod+j", assistant.getString("shortcut"));
+      assertEquals(300, assistant.getInt("maxTurnSeconds"));
+      assertFalse(assistant.getBoolean("writes"));
+      assertThat(body).doesNotContain(TestAssistantMetaData.SECRET_VALUE);
+      assertNoServerConfig(body);
+   }
+
+
+
+   /*******************************************************************************
+    ** Test stand-in for the assistant QBit's supplemental instance meta-data.
+    *******************************************************************************/
+   public static class TestAssistantMetaData implements QSupplementalInstanceMetaData
+   {
+      public static final String SECRET_VALUE = "assistant-provider-api-key-value";
+
+      private final Map<String, Object> frontendSettings;
+
+
+
+      /*******************************************************************************
+       ** Constructor
+       *******************************************************************************/
+      public TestAssistantMetaData(Map<String, Object> frontendSettings)
+      {
+         this.frontendSettings = frontendSettings;
+      }
+
+
+
+      /*******************************************************************************
+       **
+       *******************************************************************************/
+      @Override
+      public String getName()
+      {
+         return (SupplementalInstanceMetaData.ASSISTANT_NAME);
+      }
+
+
+
+      /*******************************************************************************
+       ** Settings published to frontends (allow-listed by type).
+       *******************************************************************************/
+      public Map<String, Object> getFrontendSettings()
+      {
+         return (frontendSettings);
+      }
+
+
+
+      /*******************************************************************************
+       ** A value that must never be published.
+       *******************************************************************************/
+      public String getProviderApiKey()
+      {
+         return (SECRET_VALUE);
+      }
+   }
+
+
+
+   /*******************************************************************************
     ** Some other module's supplemental meta-data - none of it is published.
     *******************************************************************************/
    public static class OtherModuleMetaData implements QSupplementalInstanceMetaData
@@ -848,6 +944,81 @@ class MetaDataSpecV1Test extends SpecTestBase
       {
          return (SECRET_VALUE);
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** App, process and report help use the same public typed shape.
+    *******************************************************************************/
+   @Test
+   void typedHelpOnEveryContainer()
+   {
+      QHelpContent help = new QHelpContent().withContentAsMarkdown("**Body**").withSummary("Tooltip").withRole(QHelpRole.APP_SCREEN);
+      String app = serverQInstance.getApps().keySet().iterator().next();
+      String process = serverQInstance.getProcesses().keySet().iterator().next();
+      serverQInstance.getApp(app).withHelpContent("help", help);
+      serverQInstance.getProcess(process).withHelpContent("help", help);
+      serverQInstance.getReport("personsReport").withHelpContent("help", help);
+      var response = Unirest.get(getBaseUrlAndPath() + "/metaData").asString();
+      assertEquals(200, response.getStatus());
+      JSONObject json = JsonUtils.toJSONObject(response.getBody());
+      for(Map.Entry<String, String> entry : Map.of("apps", app, "processes", process, "reports", "personsReport").entrySet())
+      {
+         JSONObject content = json.getJSONObject(entry.getKey()).getJSONObject(entry.getValue()).getJSONObject("helpContents").getJSONArray("help").getJSONObject(0);
+         assertEquals("Tooltip", content.getString("summary"));
+         assertEquals("MARKDOWN", content.getString("format"));
+         assertEquals("APP_SCREEN", content.getJSONArray("roles").getString(0));
+         assertThat(content.getString("contentAsHtml")).contains("<strong>Body</strong>");
+         assertFalse(content.has("permissionName"));
+         assertFalse(content.has("clientChannel"));
+      }
+   }
+
+
+   /*******************************************************************************
+    ** Navigation roles and aliases survive the full HTTP metadata response.
+    *******************************************************************************/
+   @Test
+   void testNavigationSectionsAndKeywords()
+   {
+      QAppMetaData child = new QAppMetaData().withName("navChild").withLabel("Child").withSortOrder(2).withKeyword("vendor");
+      QAppMetaData parent = new QAppMetaData().withName("navParent").withLabel("Parent").withSortOrder(1).withKeyword("old name")
+         .withChild(child).withChild(serverQInstance.getTable(TestUtils.TABLE_NAME_PERSON))
+         .withSection(new QAppSection().withName("group").withLabel("Group").withRole(QAppSectionRole.GROUP).withApp("navChild"))
+         .withSection(new QAppSection().withName("settings").withLabel("Settings").withTable(TestUtils.TABLE_NAME_PERSON));
+      child.setParentAppName(parent.getName());
+      serverQInstance.addApp(parent);
+      serverQInstance.addApp(child);
+      serverQInstance.getTable(TestUtils.TABLE_NAME_PERSON).withKeyword("contacts");
+      JSONObject json = JsonUtils.toJSONObject(getMetaDataBody());
+      JSONObject app = json.getJSONObject("apps").getJSONObject("navParent");
+      assertEquals(List.of("old name"), app.getJSONArray("keywords").toList());
+      JSONArray sections = app.getJSONArray("sections");
+      assertEquals(List.of("navChild"), sections.getJSONObject(0).getJSONArray("apps").toList());
+      assertEquals("GROUP", sections.getJSONObject(0).getString("role"));
+      assertFalse(sections.getJSONObject(0).getBoolean("collapsedByDefault"));
+      assertEquals("SETTINGS", sections.getJSONObject(1).getString("role"));
+      assertTrue(sections.getJSONObject(1).getBoolean("collapsedByDefault"));
+      JSONObject parentNode = null;
+      for(Object node : json.getJSONArray("appTree"))
+      {
+         if("navParent".equals(((JSONObject) node).getString("name")))
+         {
+            parentNode = (JSONObject) node;
+         }
+      }
+      assertThat(parentNode).isNotNull();
+      assertEquals(List.of("old name"), parentNode.getJSONArray("keywords").toList());
+      JSONArray children = parentNode.getJSONArray("children");
+      assertEquals(List.of("vendor"), children.getJSONObject(0).getJSONArray("keywords").toList());
+      assertEquals(List.of("contacts"), children.getJSONObject(1).getJSONArray("keywords").toList());
+      child.withPermissionRules(new QPermissionRules().withLevel(PermissionLevel.READ_INSERT_EDIT_DELETE_PERMISSIONS));
+      json = JsonUtils.toJSONObject(getMetaDataBody());
+      sections = json.getJSONObject("apps").getJSONObject("navParent").getJSONArray("sections");
+      assertEquals(1, sections.length());
+      assertEquals("settings", sections.getJSONObject(0).getString("name"));
+      assertEquals(List.of("navChild"), parent.getSections().get(0).getApps());
    }
 
 }

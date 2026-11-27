@@ -32,20 +32,28 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import com.kingsrook.qqq.backend.core.actions.ActionHelper;
+import com.kingsrook.qqq.backend.core.actions.audits.AuditAction;
+import com.kingsrook.qqq.backend.core.actions.collaboration.RecordReferenceSecurityHelper;
 import com.kingsrook.qqq.backend.core.actions.customizers.QCodeLoader;
 import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizerInterface;
 import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizers;
 import com.kingsrook.qqq.backend.core.actions.interfaces.QueryInterface;
 import com.kingsrook.qqq.backend.core.actions.metadata.personalization.TableMetaDataPersonalizerAction;
+import com.kingsrook.qqq.backend.core.actions.permissions.CorePermissionEnforcer;
+import com.kingsrook.qqq.backend.core.actions.permissions.TablePermissionSubType;
+import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.FieldAccessHelper;
 import com.kingsrook.qqq.backend.core.actions.reporting.BufferedRecordPipe;
 import com.kingsrook.qqq.backend.core.actions.reporting.RecordPipeBufferedWrapper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociatedRecordUpdate;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociationJoin;
-import com.kingsrook.qqq.backend.core.actions.tables.helpers.FilterValidationHelper;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.CurrentUserFilterHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.QueryActionCacheHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.QueryStatManager;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.SelectionValidationHelper;
+import com.kingsrook.qqq.backend.core.actions.tables.query.QueryFilterPreprocessor;
+import com.kingsrook.qqq.backend.core.actions.tables.query.VirtualFieldValueProviders;
 import com.kingsrook.qqq.backend.core.actions.values.QPossibleValueTranslator;
 import com.kingsrook.qqq.backend.core.actions.values.QValueFormatter;
 import com.kingsrook.qqq.backend.core.actions.values.ValueBehaviorApplier;
@@ -55,10 +63,12 @@ import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.actions.metadata.personalization.TableMetaDataPersonalizerInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterCriteria;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterOrderBy;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryJoin;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryOutput;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.RawReadReason;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.data.QRecordEntity;
 import com.kingsrook.qqq.backend.core.model.metadata.QBackendMetaData;
@@ -72,6 +82,7 @@ import com.kingsrook.qqq.backend.core.modules.backend.QBackendModuleInterface;
 import com.kingsrook.qqq.backend.core.utils.CollectionUtils;
 import com.kingsrook.qqq.backend.core.utils.ListingHash;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
+import static com.kingsrook.qqq.backend.core.logging.LogUtils.logPair;
 
 
 /*******************************************************************************
@@ -80,6 +91,9 @@ import com.kingsrook.qqq.backend.core.utils.StringUtils;
  *******************************************************************************/
 public class QueryAction
 {
+   private int fieldAccessRecordCount;
+   private String fieldAccessActionName = "query";
+
    private static final QLogger LOG = QLogger.getLogger(QueryAction.class);
 
    private Optional<TableCustomizerInterface> postQueryRecordCustomizer;
@@ -89,6 +103,9 @@ public class QueryAction
    private QueryInterface           queryInterface;
    private QPossibleValueTranslator qPossibleValueTranslator;
    private boolean preservePrimaryKeys;
+   private final Set<String> providerIdentitiesToOmit = new HashSet<>();
+   private boolean enforceProviderFieldAccess;
+   private boolean enforcingPermissions = false;
    private final Set<Object> nativePrimaryKeys = new HashSet<>();
 
 
@@ -98,6 +115,7 @@ public class QueryAction
     *******************************************************************************/
    public QueryOutput execute(QueryInput queryInput) throws QException
    {
+      fieldAccessActionName = "query";
       return execute(queryInput, false);
    }
 
@@ -122,7 +140,93 @@ public class QueryAction
     *******************************************************************************/
    private QueryOutput execute(QueryInput queryInput, boolean preservePrimaryKeys) throws QException
    {
+      if(queryInput.getRawReadReason() != null)
+      {
+         authorizeAndAuditRawRead(queryInput);
+      }
+
+      FieldAccessHelper.PendingExactMatch exactMatch = null;
+      boolean enforce = false;
+      if(queryInput.getTableName() != null && queryInput.getTable() != null)
+      {
+         CorePermissionEnforcer.checkTablePermissions(queryInput, TablePermissionSubType.READ);
+         enforce = CorePermissionEnforcer.shouldEnforceFieldAccess(queryInput);
+         if(enforce)
+         {
+            FieldAccessHelper.assertSelectedFieldsAllowed(queryInput.getTableName(), queryInput.getQueryJoins(), queryInput.getFieldNamesToInclude());
+            exactMatch = CorePermissionEnforcer.checkReadCriteria(queryInput, queryInput.getQueryJoins(), queryInput.getFilter(), null);
+         }
+      }
+
+      try(CorePermissionEnforcer.AuthorizedScope ignored = CorePermissionEnforcer.openAuthorizedScope())
+      {
+         QueryOutput output = executeInAuthorizedScope(queryInput, preservePrimaryKeys, enforce, enforce);
+         if(exactMatch != null)
+         {
+            exactMatch.complete(fieldAccessRecordCount, fieldAccessActionName);
+         }
+         return (output);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** The owning GET already authorized the table and filters. Preserve its provider
+    ** policy without repeating the final masking performed by that GET.
+    *******************************************************************************/
+   QueryOutput executeForGet(QueryInput input, boolean enforceProviders) throws QException
+   {
+      if(QContext.getAuthorizedActionScopeDepth() == 0)
+      {
+         throw new QException("A nested GET query requires an authorized action scope");
+      }
+      fieldAccessActionName = "get";
+      return (executeInAuthorizedScope(input, false, false, enforceProviders));
+   }
+
+
+
+   /*******************************************************************************
+    ** A raw read (see QueryInput.withRawRead) must pass its reason's permission
+    ** check, is audited, and has its flags (re)applied.  This always applies, not
+    ** only when core permission enforcement is turned on, since a raw read is an
+    ** explicit opt-in to see more than a normal query does.  Record locks and
+    ** field security locks are not touched here.
+    *******************************************************************************/
+   private void authorizeAndAuditRawRead(QueryInput queryInput) throws QException
+   {
+      QTableMetaData table = queryInput.getTable();
+      if(table == null)
+      {
+         throw (new QException("A table named [" + queryInput.getTableName() + "] was not found in the active QInstance"));
+      }
+
+      RawReadReason rawReadReason = queryInput.getRawReadReason();
+      rawReadReason.checkPermission(queryInput, table);
+      queryInput.applyRawReadFlags();
+
+      String userName = QContext.getQSession() == null || QContext.getQSession().getUser() == null ? null : QContext.getQSession().getUser().getIdReference();
+      LOG.info("Raw read of table", logPair("tableName", table.getName()), logPair("reason", rawReadReason.getReason()), logPair("user", userName));
+      CorePermissionEnforcer.runTrusted("audit of a raw read", () ->
+      {
+         AuditAction.execute(table.getName(), null, null, "Raw read of table (hidden, password, and heavy fields included): " + rawReadReason.getReason());
+         return (null);
+      });
+   }
+
+
+
+   /*******************************************************************************
+    ** The query itself - after any permission enforcement owed to the caller.
+    *******************************************************************************/
+   private QueryOutput executeInAuthorizedScope(QueryInput queryInput, boolean preservePrimaryKeys, boolean enforce, boolean enforceProviders) throws QException
+   {
       this.preservePrimaryKeys = preservePrimaryKeys;
+      this.providerIdentitiesToOmit.clear();
+      this.enforceProviderFieldAccess = enforceProviders;
+      this.enforcingPermissions = enforce;
+      this.fieldAccessRecordCount = 0;
       nativePrimaryKeys.clear();
       ActionHelper.validateSession(queryInput);
 
@@ -136,36 +240,24 @@ public class QueryAction
       {
          throw (new QException("A table named [" + queryInput.getTableName() + "] was not found in the active QInstance"));
       }
-      table = TableMetaDataPersonalizerAction.execute(queryInput);
+      table = TableMetaDataPersonalizerAction.execute(queryInput, enforce);
       if(table == null)
       {
          throw (new QException("Query table is not available"));
       }
       queryInput.setTableMetaData(table);
+      queryInput.setFilter(RecordReferenceSecurityHelper.secureFilter(table, queryInput.getFilter(), queryInput.getTransaction()));
 
+      QueryFilterPreprocessor.prepare(queryInput);
       validateFieldNamesToInclude(queryInput);
-      FilterValidationHelper.validateFieldNamesInFilter(queryInput);
       QBackendMetaData backend = queryInput.getBackend();
       postQueryRecordCustomizer = QCodeLoader.getTableCustomizer(table, TableCustomizers.POST_QUERY_RECORD.getRole());
       this.queryInput = queryInput;
 
-      if(queryInput.getRecordPipe() != null)
-      {
-         queryInput.getRecordPipe().setPostRecordActions(this::postRecordActions);
-
-         if(queryInput.getIncludeAssociations())
-         {
-            //////////////////////////////////////////////////////////////////////////////////////////
-            // if the user requested to include associations, it's important that that is buffered, //
-            // (for performance reasons), so, wrap the user's pipe with a buffer                    //
-            //////////////////////////////////////////////////////////////////////////////////////////
-            queryInput.setRecordPipe(new RecordPipeBufferedWrapper(queryInput.getRecordPipe()));
-         }
-      }
-
       ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
       // apply any available field behaviors to the filter (noting that, if anything changes, a new filter is returned) //
       ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+      queryInput.setFilter(CurrentUserFilterHelper.resolve(queryInput, queryInput.getFilter()));
       queryInput.setFilter(ValueBehaviorApplier.applyFieldBehaviorsToFilter(QContext.getQInstance(), table, queryInput.getFilter(), Collections.emptySet()));
 
       QueryStat queryStat = QueryStatManager.newQueryStat(backend, table, queryInput.getFilter(), QueryAction.class.getSimpleName());
@@ -175,11 +267,32 @@ public class QueryAction
 
       queryInterface = qModule.getQueryInterface();
       queryInterface.setQueryStat(queryStat);
-      QueryOutput queryOutput = preservePrimaryKeys ? executeDmlQuery(queryInput) : queryInterface.execute(queryInput);
+      QueryInput backendInput = prepareProviderProjection(queryInput);
+      if(queryInput.getRecordPipe() != null)
+      {
+         queryInput.getRecordPipe().setPostRecordActions(this::postRecordActions);
+         if(!(queryInput.getRecordPipe() instanceof BufferedRecordPipe)
+            && (queryInput.getIncludeAssociations() || !VirtualFieldValueProviders.selected(queryInput, enforceProviderFieldAccess).isEmpty()))
+         {
+            try
+            {
+               if(backendInput == queryInput)
+               {
+                  backendInput = queryInput.clone();
+               }
+               backendInput.setRecordPipe(new RecordPipeBufferedWrapper(queryInput.getRecordPipe()));
+            }
+            catch(CloneNotSupportedException e)
+            {
+               throw new QException("Unable to prepare buffered query input", e);
+            }
+         }
+      }
+      QueryOutput queryOutput = preservePrimaryKeys ? executeDmlQuery(backendInput) : queryInterface.execute(backendInput);
 
       if(queryStat != null)
       {
-         setRecordCountInQueryStat(queryInput, queryOutput, queryStat);
+         setRecordCountInQueryStat(backendInput, queryOutput, queryStat);
          QueryStatManager.getInstance().add(queryStat);
       }
 
@@ -191,7 +304,7 @@ public class QueryAction
          new QueryActionCacheHelper().handleCaching(queryInput, queryOutput);
       }
 
-      if(queryInput.getRecordPipe() instanceof BufferedRecordPipe bufferedRecordPipe)
+      if(backendInput.getRecordPipe() instanceof BufferedRecordPipe bufferedRecordPipe)
       {
          bufferedRecordPipe.finalFlush();
       }
@@ -202,6 +315,170 @@ public class QueryAction
       }
 
       return queryOutput;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fetch provider identity on a private input, leaving the caller's projection intact.
+    **
+    ** A post-query value is computed from the row it is filled on, so it cannot change
+    ** which rows are distinct: when the backend's projection is exactly the caller's,
+    ** DISTINCT is evaluated by the backend over the stored columns as requested (so a
+    ** join in the filter, order-by or query joins still cannot multiply rows) and the
+    ** providers fill the surviving rows afterwards.  Only when a provider's identity
+    ** (its table's primary key) has to be added to the backend's projection would
+    ** DISTINCT have to be evaluated over the post-query values instead of that
+    ** identity, which cannot be done before those values exist - that case fails.
+    *******************************************************************************/
+   private QueryInput prepareProviderProjection(QueryInput input) throws QException
+   {
+      var providers = VirtualFieldValueProviders.selected(input, enforceProviderFieldAccess);
+      if(providers.isEmpty())
+      {
+         return (input);
+      }
+      boolean distinct = input.getSelectDistinct();
+      if(distinct && isDistinctRedundant(input))
+      {
+         /////////////////////////////////////////////////////////////////////////////////////////
+         // rows of a single table that carry their primary key are already distinct, so the    //
+         // request changes nothing - drop it on a private copy instead of failing the query.   //
+         /////////////////////////////////////////////////////////////////////////////////////////
+         try
+         {
+            input = input.clone();
+            input.setSelectDistinct(false);
+            distinct = false;
+         }
+         catch(CloneNotSupportedException e)
+         {
+            throw new QException("Unable to prepare virtual-field projection", e);
+         }
+      }
+      Set<String> selection = input.getFieldNamesToInclude() == null ? null : new HashSet<>(input.getFieldNamesToInclude());
+      boolean fetchHeavyBaseKey = false;
+      for(var provider : providers)
+      {
+         String primaryKey = provider.table().getPrimaryKeyField();
+         if(primaryKey == null || provider.table().getField(primaryKey) == null)
+         {
+            throw new QException("Virtual-field value providers require a primary key");
+         }
+         String outputKey = provider.prefix() + primaryKey;
+         boolean omitted = selection != null && !input.getFieldNamesToInclude().contains(outputKey);
+         boolean heavy = provider.table().getField(primaryKey).getIsHeavy() && !input.getShouldFetchHeavyFields();
+         if(heavy && !provider.prefix().isEmpty())
+         {
+            throw new QException("Joined virtual-field providers require fetching their heavy primary key");
+         }
+         if(omitted || heavy)
+         {
+            providerIdentitiesToOmit.add(outputKey);
+            if(selection != null)
+            {
+               selection.add(outputKey);
+            }
+            fetchHeavyBaseKey |= heavy;
+         }
+      }
+      if(providerIdentitiesToOmit.isEmpty())
+      {
+         ///////////////////////////////////////////////////////////////////////////////////////////
+         // every provider's identity is already in the caller's projection, so the backend runs  //
+         // the query (and any DISTINCT) exactly as requested and the providers fill its rows.    //
+         ///////////////////////////////////////////////////////////////////////////////////////////
+         return (input);
+      }
+      if(distinct)
+      {
+         //////////////////////////////////////////////////////////////////////////////////////////
+         // adding an identity would make the backend return one row per identity, where the     //
+         // caller asked for one row per distinct value - fail rather than return wrong rows.    //
+         //////////////////////////////////////////////////////////////////////////////////////////
+         throw new QException("DISTINCT is not supported for post-query virtual-field values unless the query selects the primary key of each table that provides them (not selected: "
+            + String.join(", ", new TreeSet<>(providerIdentitiesToOmit)) + ")");
+      }
+      try
+      {
+         QueryInput backendInput = input.clone();
+         backendInput.setFieldNamesToInclude(selection);
+         if(fetchHeavyBaseKey)
+         {
+            QTableMetaData backendTable = input.getTable().clone();
+            backendTable.getField(input.getTable().getPrimaryKeyField()).setIsHeavy(false);
+            backendInput.setTableMetaData(backendTable);
+         }
+         return (backendInput);
+      }
+      catch(CloneNotSupportedException e)
+      {
+         throw new QException("Unable to prepare virtual-field projection", e);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** DISTINCT only removes rows that a join multiplied or that repeat in the selected
+    ** columns.  A query over one table (no joins, none implied by a dotted field name
+    ** in a criterion or order-by) whose selection includes the primary key cannot
+    ** repeat a row, so DISTINCT is redundant there and is not sent to the backend.
+    ** Every other DISTINCT request is left on (see prepareProviderProjection).
+    *******************************************************************************/
+   private boolean isDistinctRedundant(QueryInput input)
+   {
+      String primaryKey = input.getTable().getPrimaryKeyField();
+      if(primaryKey == null)
+      {
+         return (false);
+      }
+      if(input.getFieldNamesToInclude() != null && !input.getFieldNamesToInclude().contains(primaryKey))
+      {
+         return (false);
+      }
+      if(!CollectionUtils.nullSafeIsEmpty(input.getQueryJoins()))
+      {
+         return (false);
+      }
+      return (!filterReferencesJoinedField(input.getFilter()));
+   }
+
+
+
+   /*******************************************************************************
+    ** True if any criterion, other-field reference or order-by (at any sub-filter
+    ** depth) names a field of another table (a dotted name).
+    *******************************************************************************/
+   private boolean filterReferencesJoinedField(QQueryFilter filter)
+   {
+      if(filter == null)
+      {
+         return (false);
+      }
+      for(QFilterCriteria criteria : CollectionUtils.nonNullList(filter.getCriteria()))
+      {
+         if((criteria.getFieldName() != null && criteria.getFieldName().contains("."))
+            || (criteria.getOtherFieldName() != null && criteria.getOtherFieldName().contains(".")))
+         {
+            return (true);
+         }
+      }
+      for(QFilterOrderBy orderBy : CollectionUtils.nonNullList(filter.getOrderBys()))
+      {
+         if(orderBy.getFieldName() != null && orderBy.getFieldName().contains("."))
+         {
+            return (true);
+         }
+      }
+      for(QQueryFilter subFilter : CollectionUtils.nonNullList(filter.getSubFilters()))
+      {
+         if(filterReferencesJoinedField(subFilter))
+         {
+            return (true);
+         }
+      }
+      return (false);
    }
 
 
@@ -489,13 +766,15 @@ public class QueryAction
          }
       }
 
+      VirtualFieldValueProviders.fill(queryInput, records, enforceProviderFieldAccess);
+
       ValueBehaviorApplier.applyFieldBehaviors(ValueBehaviorApplier.Action.READ, QContext.getQInstance(), queryInput.getTable(), records, null);
 
       if(queryInput.getShouldTranslatePossibleValues())
       {
          if(qPossibleValueTranslator == null)
          {
-            qPossibleValueTranslator = new QPossibleValueTranslator(QContext.getQInstance(), QContext.getQSession());
+            qPossibleValueTranslator = new QPossibleValueTranslator(QContext.getQInstance(), QContext.getQSession()).withFieldAccessEnforcement(enforcingPermissions);
          }
          qPossibleValueTranslator.translatePossibleValuesInRecords(queryInput.getTable(), records, queryInput.getQueryJoins(), queryInput.getFieldsToTranslatePossibleValues());
       }
@@ -521,6 +800,16 @@ public class QueryAction
             }
             primaryKeys.put(record, record.resolvePrimaryKey(queryInput.getTable()));
          }
+      }
+
+      ////////////////////////////////////////////////////////////////////////////
+      // when enforcing permissions, remove values of fields (incl. joined and  //
+      // associated tables' fields) that a FieldSecurityLock denies the session //
+      ////////////////////////////////////////////////////////////////////////////
+      if(enforcingPermissions)
+      {
+         fieldAccessRecordCount += records.size();
+         FieldAccessHelper.applyToRecords(queryInput.getTableName(), queryInput.getQueryJoins(), records, fieldAccessActionName);
       }
 
       //////////////////////////////
@@ -610,6 +899,22 @@ public class QueryAction
             }
          }
       }
+      if(!providerIdentitiesToOmit.isEmpty())
+      {
+         for(QRecord record : records)
+         {
+            for(String identity : providerIdentitiesToOmit)
+            {
+               record.removeValue(identity);
+               if(record.getBackendDetails() != null
+                  && record.getBackendDetails().get(QRecord.BACKEND_DETAILS_TYPE_HEAVY_FIELD_LENGTHS) instanceof Map<?, ?> lengths)
+               {
+                  lengths.remove(identity);
+               }
+            }
+            record.setRecordLabel(null);
+         }
+      }
       if(preservePrimaryKeys)
       {
          for(QRecord record : records)
@@ -633,5 +938,16 @@ public class QueryAction
       }
 
       queryInterface.cancelAction();
+   }
+
+
+
+   /*******************************************************************************
+    ** Execute with the owning egress action name, including export reveal suppression.
+    *******************************************************************************/
+   public QueryOutput execute(QueryInput input, String actionName) throws QException
+   {
+      fieldAccessActionName = actionName;
+      return (execute(input, false));
    }
 }

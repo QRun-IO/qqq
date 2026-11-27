@@ -47,6 +47,7 @@ import com.kingsrook.qqq.backend.core.jobs.model.LaunchRequest;
 import com.kingsrook.qqq.backend.core.jobs.plans.ChunkedProcessPlan;
 import com.kingsrook.qqq.backend.core.jobs.plans.StepsJobPlan;
 import com.kingsrook.qqq.backend.core.jobs.store.DurableJobStore;
+import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterCriteria;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterOrderBy;
@@ -133,7 +134,8 @@ public final class FailedRows
          .withPriority(job.getValueInteger("priority"))
          .withNotifyEmail(job.getValueBoolean("notifyEmail"))
          .withParentJobId(jobId)
-         .withLabel("Retry of " + job.getValueString("label"));
+         .withLabel("Retry of " + job.getValueString("label"))
+         .withInputSource(QInputSource.SYSTEM);
       Integer childId = DurableJobs.launch(request);
 
       ///////////////////////////////////////////////////

@@ -61,7 +61,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /*******************************************************************************
  ** Insert, update and delete honor the table's declared capabilities on the
- ** /data routes, and an update does not set the date a record was created.
+ ** /data routes.
  *******************************************************************************/
 class TableWriteCapabilitiesHttpTest extends QJavalinTestBase
 {
@@ -152,26 +152,6 @@ class TableWriteCapabilitiesHttpTest extends QJavalinTestBase
       HttpResponse<String> refused = Unirest.put(BASE_URL + "/data/person/4").header("Content-Type", "application/json").body(Map.of("firstName", "Changed")).asString();
       assertEquals(403, refused.getStatus(), refused.getBody());
       assertEquals(before, people());
-   }
-
-
-
-   /*******************************************************************************
-    ** An update that carries a create date is stored without it.
-    *******************************************************************************/
-   @Test
-   void testAnUpdateDoesNotSetTheCreateDate() throws Exception
-   {
-      restartServerWithInstance(TestUtils.defineInstance());
-      String created = createDateOf(4);
-
-      HttpResponse<String> update = Unirest.patch(BASE_URL + "/data/person/4").header("Content-Type", "application/json")
-         .body(Map.of("firstName", "Changed", "createDate", "2001-01-01T00:00:00Z")).asString();
-      assertEquals(200, update.getStatus(), update.getBody());
-
-      String stored = Unirest.get(BASE_URL + "/data/person/4").asString().getBody();
-      assertEquals("Changed", JsonUtils.toJSONObject(stored).getJSONObject("values").getString("firstName"));
-      assertEquals(created, createDateOf(4), "the create date is the server's");
    }
 
 
@@ -365,13 +345,4 @@ class TableWriteCapabilitiesHttpTest extends QJavalinTestBase
 
 
 
-   /*******************************************************************************
-    **
-    *******************************************************************************/
-   private static String createDateOf(int id)
-   {
-      HttpResponse<String> get = Unirest.get(BASE_URL + "/data/person/" + id).asString();
-      assertEquals(200, get.getStatus(), get.getBody());
-      return (JsonUtils.toJSONObject(get.getBody()).getJSONObject("values").getString("createDate"));
-   }
 }

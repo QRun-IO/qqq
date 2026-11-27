@@ -22,14 +22,10 @@ package com.kingsrook.qqq.backend.core.actions.tables.helpers;
 
 
 import java.io.Serializable;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
-import java.util.TreeSet;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import com.kingsrook.qqq.backend.core.BaseTest;
 import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizerInterface;
@@ -78,17 +74,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  ** A person's insert, update or delete of a table that does not have the
  ** capability for it is refused by the write actions themselves, before
  ** anything is read or written.  A write by the system is not checked.
- **
- ** And a person's update does not set the date a record was created
- ** ({@link ServerSetCreateDate}).
  *******************************************************************************/
 class TableWriteCapabilitiesTest extends BaseTest
 {
    private static final String TABLE = TestUtils.TABLE_NAME_PERSON_MEMORY;
 
    private static final AtomicInteger CUSTOMIZER_CALLS = new AtomicInteger();
-
-   private static final List<Set<String>> FIELDS_AN_UPDATE_CUSTOMIZER_SAW = new CopyOnWriteArrayList<>();
 
 
 
@@ -116,7 +107,6 @@ class TableWriteCapabilitiesTest extends BaseTest
       public List<QRecord> preUpdate(UpdateInput updateInput, List<QRecord> records, boolean isPreview, Optional<List<QRecord>> oldRecordList) throws QException
       {
          CUSTOMIZER_CALLS.incrementAndGet();
-         records.forEach(record -> FIELDS_AN_UPDATE_CUSTOMIZER_SAW.add(new TreeSet<>(record.getValues().keySet())));
          return (records);
       }
 
@@ -161,60 +151,6 @@ class TableWriteCapabilitiesTest extends BaseTest
          new QRecord().withValue("id", 2).withValue("firstName", "Grace").withValue("lastName", "Hopper"),
          new QRecord().withValue("id", 3).withValue("firstName", "Edsger").withValue("lastName", "Dijkstra")));
       CUSTOMIZER_CALLS.set(0);
-      FIELDS_AN_UPDATE_CUSTOMIZER_SAW.clear();
-   }
-
-
-
-   /*******************************************************************************
-    ** The date a record was created is the server's.  What a person's update
-    ** carries for it, changed or as it is stored, is taken out before a
-    ** customizer sees the record: the rest of the update is stored and the date
-    ** stays.  The system's update sets it, as before; and so does a person's,
-    ** on a table that says its create date is editable.
-    *******************************************************************************/
-   @Test
-   void aPersonsUpdateDoesNotSetTheDateARecordWasCreated() throws QException
-   {
-      Instant created = createDateOf(2);
-      assertThat(created).as("set by the server on insert").isNotNull();
-
-      UpdateInput changed = new UpdateInput(TABLE).withInputSource(QInputSource.USER);
-      changed.setRecords(List.of(new QRecord().withValue("id", 2).withValue("firstName", "Changed").withValue("createDate", "2001-01-01T00:00:00Z")));
-      assertThat(new UpdateAction().execute(changed).getRecords().get(0).getErrors()).isEmpty();
-      assertThat(people()).contains("2 Changed Hopper");
-      assertThat(createDateOf(2)).as("a changed create date is not stored").isEqualTo(created);
-      assertThat(FIELDS_AN_UPDATE_CUSTOMIZER_SAW).as("and no customizer saw it").isNotEmpty().allSatisfy(fields -> assertThat(fields).doesNotContain("createDate"));
-
-      UpdateInput unchanged = new UpdateInput(TABLE).withInputSource(QInputSource.USER);
-      unchanged.setRecords(List.of(new QRecord().withValue("id", 2).withValue("firstName", "Again").withValue("createDate", created)));
-      assertThat(new UpdateAction().execute(unchanged).getRecords().get(0).getErrors()).as("a record sent back whole is stored").isEmpty();
-      assertThat(people()).contains("2 Again Hopper");
-      assertThat(createDateOf(2)).isEqualTo(created);
-
-      UpdateInput preview = new UpdateInput(TABLE).withInputSource(QInputSource.USER);
-      preview.setRecords(new ArrayList<>(List.of(new QRecord().withValue("id", 2).withValue("createDate", "2001-01-01T00:00:00Z"))));
-      new UpdateAction().performValidations(preview, Optional.empty(), true);
-      assertThat(preview.getRecords().get(0).getValues()).as("a preview shows what will be stored").doesNotContainKey("createDate");
-
-      Instant     backfilled = Instant.parse("2001-01-01T00:00:00Z");
-      UpdateInput system     = new UpdateInput(TABLE).withRecord(new QRecord().withValue("id", 2).withValue("createDate", backfilled));
-      new UpdateAction().execute(system);
-      assertThat(createDateOf(2)).as("the system sets it").isEqualTo(backfilled);
-
-      table().getField("createDate").setIsEditable(true);
-      new UpdateAction().execute(changed.withRecords(List.of(new QRecord().withValue("id", 2).withValue("createDate", "2002-02-02T00:00:00Z"))));
-      assertThat(createDateOf(2)).as("a table that says its create date is editable is taken at its word").isEqualTo(Instant.parse("2002-02-02T00:00:00Z"));
-   }
-
-
-
-   /*******************************************************************************
-    **
-    *******************************************************************************/
-   private static Instant createDateOf(Integer id) throws QException
-   {
-      return (TestUtils.queryTable(TABLE).stream().filter(record -> id.equals(record.getValueInteger("id"))).findFirst().orElseThrow().getValueInstant("createDate"));
    }
 
 

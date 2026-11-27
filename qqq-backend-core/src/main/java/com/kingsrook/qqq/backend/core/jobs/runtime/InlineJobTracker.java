@@ -34,6 +34,7 @@ import com.kingsrook.qqq.backend.core.actions.async.AsyncJobManager;
 import com.kingsrook.qqq.backend.core.actions.async.AsyncJobState;
 import com.kingsrook.qqq.backend.core.actions.async.AsyncJobStatus;
 import com.kingsrook.qqq.backend.core.actions.processes.RunProcessAction;
+import com.kingsrook.qqq.backend.core.actions.processes.ServerConfiguredProcessInputs;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.exceptions.QNotFoundException;
@@ -124,7 +125,7 @@ public class InlineJobTracker
    {
       String processName = parent.getValueString("processName");
       String processUUID = UUID.randomUUID().toString();
-      Map<String, Serializable> values = StepsJobPlan.readValues(parent.getValueString("paramsJson"));
+      Map<String, Serializable> values = ServerConfiguredProcessInputs.asDeclared(QContext.getQInstance().getProcess(processName), StepsJobPlan.readValues(parent.getValueString("paramsJson")));
       Integer reservedId = store.getSettings().isTransactionalAdmissionEnabled()
          ? reserveRun(processName, processUUID, null, values) : null;
       String uuid;

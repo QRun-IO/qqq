@@ -31,6 +31,7 @@ import com.kingsrook.qqq.backend.core.exceptions.QUserFacingException;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.statusmessages.BadInputStatusMessage;
+import com.kingsrook.qqq.backend.core.model.statusmessages.FieldBadInputStatusMessage;
 import com.kingsrook.qqq.backend.core.model.statusmessages.NotFoundStatusMessage;
 import com.kingsrook.qqq.backend.core.model.statusmessages.QStatusMessage;
 import com.kingsrook.qqq.backend.core.utils.CollectionUtils;
@@ -80,7 +81,18 @@ public class TableWriteUtils
       String         message = "Error " + verb + " " + label + ": " + StringUtils.joinWithCommasAndAnd(errors.stream().map(QStatusMessage::getMessage).toList());
       if(errors.stream().allMatch(error -> error instanceof BadInputStatusMessage))
       {
-         throw (new QBadRequestException(message));
+         /////////////////////////////////////////////////////////////////////////////
+         // an error that is about one field names it, so a client can show it there //
+         /////////////////////////////////////////////////////////////////////////////
+         QBadRequestException badRequest = new QBadRequestException(message);
+         for(QStatusMessage error : errors)
+         {
+            if(error instanceof FieldBadInputStatusMessage fieldError)
+            {
+               badRequest.withFieldError(fieldError.getFieldName(), fieldError.getMessage());
+            }
+         }
+         throw (badRequest);
       }
       if(errors.stream().allMatch(error -> error instanceof NotFoundStatusMessage))
       {

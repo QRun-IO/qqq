@@ -22,6 +22,7 @@ package com.kingsrook.qqq.backend.core.jobs;
 
 
 import com.kingsrook.qqq.backend.core.actions.permissions.CustomPermissionChecker;
+import com.kingsrook.qqq.backend.core.actions.permissions.PermissionSubType;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QPermissionDeniedException;
 import com.kingsrook.qqq.backend.core.model.actions.AbstractActionInput;
@@ -45,19 +46,43 @@ import com.kingsrook.qqq.backend.core.model.session.QSystemUserSession;
 public class JobTablePermissions implements CustomPermissionChecker
 {
    /*******************************************************************************
-    ** Deny writes from anything but a kernel system session.
+    ** Deny writes from anything but a kernel system session.  A write is known by
+    ** the permission sub-type QQQ asks for, so the answer is the same for the
+    ** write itself and for a question asked on its behalf (the insert, edit and
+    ** delete flags of the table's meta data, a bulk process).
     *******************************************************************************/
    @Override
-   public void checkPermissionsThrowing(AbstractActionInput input, MetaDataWithPermissionRules metadata) throws QPermissionDeniedException
+   public void checkPermissionsThrowing(AbstractActionInput input, MetaDataWithPermissionRules metadata, PermissionSubType permissionSubType) throws QPermissionDeniedException
    {
       if(QContext.getQSession() instanceof QSystemUserSession)
       {
          return;
       }
 
-      if(input instanceof InsertInput || input instanceof UpdateInput || input instanceof DeleteInput || input instanceof ReplaceInput || input instanceof ConditionalUpdateInput)
+      if((permissionSubType != null && permissionSubType.isWrite()) || isWriteInput(input))
       {
          throw (new QPermissionDeniedException("Job records are managed by the jobs kernel; start or control a job with its actions."));
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** For a caller that names no sub-type: a write is known by its input.
+    *******************************************************************************/
+   @Override
+   public void checkPermissionsThrowing(AbstractActionInput input, MetaDataWithPermissionRules metadata) throws QPermissionDeniedException
+   {
+      checkPermissionsThrowing(input, metadata, null);
+   }
+
+
+
+   /*******************************************************************************
+    **
+    *******************************************************************************/
+   private static boolean isWriteInput(AbstractActionInput input)
+   {
+      return (input instanceof InsertInput || input instanceof UpdateInput || input instanceof DeleteInput || input instanceof ReplaceInput || input instanceof ConditionalUpdateInput);
    }
 }

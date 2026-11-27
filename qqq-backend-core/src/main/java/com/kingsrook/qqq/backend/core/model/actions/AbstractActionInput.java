@@ -96,6 +96,17 @@ public class AbstractActionInput
 
 
    /*******************************************************************************
+    ** Whether this input has an async job callback (without creating one - as the
+    ** getter does), e.g., to check a running job for cancellation.
+    *******************************************************************************/
+   public boolean hasAsyncJobCallback()
+   {
+      return (asyncJobCallback != null);
+   }
+
+
+
+   /*******************************************************************************
     ** Getter for asyncJobCallback
     **
     *******************************************************************************/

@@ -122,7 +122,6 @@
          <groupId>com.kingsrook.qqq</groupId>
          <artifactId>qqq-middleware-health</artifactId>
          <version>${revision}</version>
-         <scope>test</scope>
       </dependency>
       <dependency>
          <groupId>com.kingsrook.qqq</groupId>
@@ -146,6 +145,14 @@
          <groupId>com.kingsrook.qqq</groupId>
          <artifactId>qqq-language-support-javascript</artifactId>
          <version>${revision}</version>
+         <scope>test</scope>
+      </dependency>
+      <dependency>
+         <!-- SampleS3AcceptanceIT's independent "oracle" client.  It stays on AWS SDK v1 on purpose,  -->
+         <!-- so it shares no code with the (v2) S3 backend under test.  Test scope only.              -->
+         <groupId>com.amazonaws</groupId>
+         <artifactId>aws-java-sdk-s3</artifactId>
+         <version>1.12.797</version>
          <scope>test</scope>
       </dependency>
       <dependency>

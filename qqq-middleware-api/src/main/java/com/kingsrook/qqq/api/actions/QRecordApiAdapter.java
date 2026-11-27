@@ -152,7 +152,8 @@ public class QRecordApiAdapter
    {
       Map<String, ApiFieldCustomValueMapper> fieldValueMappers = new HashMap<>();
 
-      List<QFieldMetaData> tableApiFields = GetTableApiFieldsAction.getTableApiFieldList(new GetTableApiFieldsInput().withApiName(apiName).withVersion(apiVersion).withTableName(tableName));
+      List<QFieldMetaData> tableApiFields = GetTableApiFieldsAction.getTableApiFieldList(new GetTableApiFieldsInput().withApiName(apiName).withVersion(apiVersion).withTableName(tableName)
+         .withIncludeVirtualFields(true));
       for(QFieldMetaData field : tableApiFields)
       {
          ApiFieldMetaData apiFieldMetaData = ObjectUtils.tryAndRequireNonNullElse(() -> ApiFieldMetaDataContainer.of(field).getApiFieldMetaData(apiName), new ApiFieldMetaData());
@@ -196,7 +197,8 @@ public class QRecordApiAdapter
       String apiName    = input.getApiName();
       String tableName  = input.getTableName();
 
-      List<QFieldMetaData> tableApiFields = GetTableApiFieldsAction.getTableApiFieldList(new GetTableApiFieldsInput().withApiName(apiName).withVersion(apiVersion).withTableName(tableName));
+      List<QFieldMetaData> tableApiFields = GetTableApiFieldsAction.getTableApiFieldList(new GetTableApiFieldsInput().withApiName(apiName).withVersion(apiVersion).withTableName(tableName)
+         .withIncludeVirtualFields(true));
       if(fieldValueMappers == null)
       {
          fieldValueMappers = new HashMap<>();
@@ -384,6 +386,29 @@ public class QRecordApiAdapter
     *******************************************************************************/
    public static QRecord apiJsonObjectToQRecord(JSONObject jsonObject, String tableName, String apiName, String apiVersion, boolean includeNonEditableFields, InputSource inputSource) throws QException
    {
+      return (apiJsonObjectToQRecord(jsonObject, tableName, apiName, apiVersion, includeNonEditableFields, false, inputSource));
+   }
+
+
+
+   /*******************************************************************************
+    ** A record of an update that is named by a key in its own body (one of the
+    ** records of a bulk update): of its fields that are not editable, the primary
+    ** key is read and no other, as an update of one record leaves them all out
+    ** and takes its key from the path.
+    *******************************************************************************/
+   public static QRecord apiJsonObjectToQRecordWithItsKey(JSONObject jsonObject, String tableName, String apiName, String apiVersion, InputSource inputSource) throws QException
+   {
+      return (apiJsonObjectToQRecord(jsonObject, tableName, apiName, apiVersion, false, true, inputSource));
+   }
+
+
+
+   /*******************************************************************************
+    **
+    *******************************************************************************/
+   private static QRecord apiJsonObjectToQRecord(JSONObject jsonObject, String tableName, String apiName, String apiVersion, boolean includeNonEditableFields, boolean includePrimaryKey, InputSource inputSource) throws QException
+   {
       ////////////////////////////////////////////////////////////////////////////////
       // make map of apiFieldNames (e.g., names as api uses them) to QFieldMetaData //
       ////////////////////////////////////////////////////////////////////////////////
@@ -411,7 +436,8 @@ public class QRecordApiAdapter
          ////////////////////////////////////////////////
          if(apiFieldsMap.containsKey(jsonKey))
          {
-            setValueFromApiFieldInQRecord(jsonObject, jsonKey, apiName, apiFieldsMap, qRecord, includeNonEditableFields);
+            boolean isThePrimaryKey = includePrimaryKey && apiFieldsMap.get(jsonKey).getName().equals(table.getPrimaryKeyField());
+            setValueFromApiFieldInQRecord(jsonObject, jsonKey, apiName, apiFieldsMap, qRecord, includeNonEditableFields || isThePrimaryKey);
 
             ///////////////////////////////////////////////////////////////////////
             // Reject native conversion failures at the request boundary. Keep  //
@@ -446,6 +472,15 @@ public class QRecordApiAdapter
             Object      value       = jsonObject.get(jsonKey);
             if(value instanceof JSONArray jsonArray)
             {
+               ///////////////////////////////////////////////////////////////////////
+               // an empty array still names the association: on update it clears  //
+               // the child list (an omitted key leaves the children untouched)     //
+               ///////////////////////////////////////////////////////////////////////
+               if(qRecord.getAssociatedRecords() == null || !qRecord.getAssociatedRecords().containsKey(association.getName()))
+               {
+                  qRecord.withAssociatedRecords(association.getName(), new ArrayList<>());
+               }
+
                for(Object subObject : jsonArray)
                {
                   if(subObject instanceof JSONObject subJsonObject)

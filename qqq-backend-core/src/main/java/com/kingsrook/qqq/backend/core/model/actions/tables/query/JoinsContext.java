@@ -224,6 +224,25 @@ public class JoinsContext
 
 
    /*******************************************************************************
+    ** Build an independent, secured context for a sub-query, preserving the
+    ** input source used by table personalization. Aliases remain local to it.
+    *******************************************************************************/
+   public JoinsContext forSubQuery(String tableName, QQueryFilter filter) throws QException
+   {
+      QueryInput input = new QueryInput(tableName).withFilter(filter);
+      input.setInputSource(inputSource);
+      QTableMetaData table = TableMetaDataPersonalizerAction.execute(input, true);
+      if(table == null)
+      {
+         throw (new QException("Sub-query table is not available"));
+      }
+      input.setTableMetaData(table);
+      return (new JoinsContext(instance, input, filter));
+   }
+
+
+
+   /*******************************************************************************
     ** Constructor that starts with an empty join list and optionally skips
     ** security-lock processing.  Obtains the {@link QInstance} from {@link QContext}.
     **
@@ -303,7 +322,7 @@ public class JoinsContext
          addSecurityFiltersToInputFilter(filter);
       }
 
-      log("Constructed JoinsContext", logPair("mainTableName", this.mainTableName), logPair("queryJoins", this.queryJoins.stream().map(qj -> qj.getJoinTable()).collect(Collectors.joining(","))));
+      log("Constructed JoinsContext", logPair("mainTableName", this.mainTableName), logPair("queryJoins", () -> this.queryJoins.stream().map(qj -> qj.getJoinTable()).collect(Collectors.joining(","))));
       log("", logPair("securityFilter", securityFilter));
       log("", logPair("fullFilter", filter));
       dumpDebug(false, true);
@@ -1498,6 +1517,10 @@ public class JoinsContext
     *******************************************************************************/
    private void log(String message, LogPair... logPairs)
    {
+      if(logLevel.equals(Level.OFF))
+      {
+         return;
+      }
       LOG.log(logLevel, message, null, logPairs);
    }
 

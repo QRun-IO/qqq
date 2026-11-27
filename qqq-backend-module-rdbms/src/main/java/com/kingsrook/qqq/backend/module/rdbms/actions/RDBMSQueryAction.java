@@ -39,11 +39,14 @@ import com.kingsrook.qqq.backend.core.actions.interfaces.QueryInterface;
 import com.kingsrook.qqq.backend.core.actions.metadata.personalization.TableMetaDataPersonalizerAction;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.ActionTimeoutHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociatedRecordDiscovery;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.StoredRowsRead;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.UniqueKeyLookup;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.exceptions.QUserFacingException;
 import com.kingsrook.qqq.backend.core.instances.QMetaDataVariableInterpreter;
+import com.kingsrook.qqq.backend.core.instrumentation.StatementOperation;
+import com.kingsrook.qqq.backend.core.instrumentation.StatementTimer;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.actions.metadata.personalization.TableMetaDataPersonalizerInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.QueryHint;
@@ -52,6 +55,7 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterOrderBy;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryJoin;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryLockMode;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryOutput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
@@ -123,6 +127,17 @@ public class RDBMSQueryAction extends AbstractRDBMSAction implements QueryInterf
 
 
    /*******************************************************************************
+    ** The rows as stored: the same SQL with no record lock in it.
+    *******************************************************************************/
+   @Override
+   public List<QRecord> readStoredRows(StoredRowsRead.Input input) throws QException
+   {
+      return execute(input.newQueryInput(), true).getRecords();
+   }
+
+
+
+   /*******************************************************************************
     ** Structural membership ignores row locks without changing query input or context.
     *******************************************************************************/
    @Override
@@ -165,6 +180,8 @@ public class RDBMSQueryAction extends AbstractRDBMSAction implements QueryInterf
          }
 
          Long mark = System.currentTimeMillis();
+         StatementTimer statementTimer = startStatementTimer(table.getName(), StatementOperation.QUERY);
+         int[]          rowCounter     = new int[1];
 
          try
          {
@@ -227,6 +244,7 @@ public class RDBMSQueryAction extends AbstractRDBMSAction implements QueryInterf
                   }
 
                   queryOutput.addRecord(record);
+                  rowCounter[0]++;
 
                   if(queryInput.getAsyncJobCallback().wasCancelRequested())
                   {
@@ -242,11 +260,13 @@ public class RDBMSQueryAction extends AbstractRDBMSAction implements QueryInterf
 
             }), params);
 
+            statementTimer.succeeded(rowCounter[0]);
             return queryOutput;
          }
          finally
          {
             logSQL(sql, params, mark);
+            statementTimer.finish(sql);
 
             if(actionTimeoutHelper != null)
             {
@@ -354,6 +374,21 @@ public class RDBMSQueryAction extends AbstractRDBMSAction implements QueryInterf
          }
       }
 
+      if(queryInput.getLockMode() == QueryLockMode.FOR_UPDATE_SKIP_LOCKED)
+      {
+         ///////////////////////////////////////////////////////////////////////
+         // row locks for work queues (e.g., durable job leases), in the      //
+         // caller's transaction. Lock only the main table's rows (OF alias): //
+         // joins - such as record-lock security joins - are outer joins,     //
+         // which cannot be locked, and must not be.                          //
+         ///////////////////////////////////////////////////////////////////////
+         if(!getActionStrategy().supportsForUpdateSkipLocked())
+         {
+            throw (new QException("This database does not support FOR UPDATE SKIP LOCKED."));
+         }
+         sql.append(" FOR UPDATE OF ").append(escapeIdentifier(tableName)).append(" SKIP LOCKED");
+      }
+
       // todo sql customization - can edit sql and/or param list
 
       setSqlAndJoinsInQueryStat(sql, joinsContext);
@@ -375,9 +410,8 @@ public class RDBMSQueryAction extends AbstractRDBMSAction implements QueryInterf
          JoinsContext.FieldAndTableNameOrAlias otherFieldAndTableNameOrAlias = joinsContext.getFieldAndTableNameOrAlias(orderBy.getFieldName());
 
          QFieldMetaData field  = otherFieldAndTableNameOrAlias.field();
-         String         column = getColumnName(field);
 
-         String qualifiedColumn = escapeIdentifier(otherFieldAndTableNameOrAlias.tableNameOrAlias()) + "." + escapeIdentifier(column);
+         String qualifiedColumn = fieldExpression(otherFieldAndTableNameOrAlias.tableNameOrAlias(), field);
          String columnNo        = String.valueOf(selection.qualifiedColumns.indexOf(qualifiedColumn) + 1);
          clauses.add(columnNo + " " + ascOrDesc);
 
@@ -450,7 +484,7 @@ public class RDBMSQueryAction extends AbstractRDBMSAction implements QueryInterf
       // if a field is heavy, and heavy fields aren't being selected, then replace that field name with a LENGTH function //
       //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
       List<String> qualifiedColumns = new ArrayList<>(fieldList.stream()
-         .map(field -> Pair.of(field, escapeIdentifier(tableName) + "." + escapeIdentifier(getColumnName(field))))
+         .map(field -> Pair.of(field, fieldExpression(tableName, field)))
          .map(pair -> wrapHeavyFieldsWithLengthFunctionIfNeeded(pair, queryInput.getShouldFetchHeavyFields()))
          .toList());
 
@@ -509,7 +543,7 @@ public class RDBMSQueryAction extends AbstractRDBMSAction implements QueryInterf
             // map to columns, wrapping heavy fields as needed //
             /////////////////////////////////////////////////////
             List<String> qualifiedJoinColumns = joinFieldList.stream()
-               .map(field -> Pair.of(field, escapeIdentifier(tableNameOrAlias) + "." + escapeIdentifier(getColumnName(field))))
+               .map(field -> Pair.of(field, fieldExpression(tableNameOrAlias, field)))
                .map(pair -> wrapHeavyFieldsWithLengthFunctionIfNeeded(pair, queryInput.getShouldFetchHeavyFields()))
                .toList();
 
@@ -568,7 +602,7 @@ public class RDBMSQueryAction extends AbstractRDBMSAction implements QueryInterf
             requireFieldFunctionAdapterNotNull(fieldFunctionAdapter, fieldFunction);
 
             QFieldMetaData sourceField       = table.getField(fieldFunction.getFieldName());
-            String         columnName        = escapeIdentifier(tableNameOrAlias) + "." + escapeIdentifier(getColumnName(sourceField));
+            String         columnName        = fieldExpression(tableNameOrAlias, sourceField);
             String         wrappedColumnName = fieldFunctionAdapter.wrapColumnName(columnName, fieldFunction, makeFieldNameToColumnReferenceFunction(tableNameOrAlias, table));
 
             CollectionUtils.addAllIfNotNull(params, fieldFunctionAdapter.getParams(fieldFunction));
@@ -642,7 +676,15 @@ public class RDBMSQueryAction extends AbstractRDBMSAction implements QueryInterf
          }
       }
 
-      return (connection.prepareStatement(sql));
+      PreparedStatement statement = connection.prepareStatement(sql);
+      if(queryInput.hasQueryHint(QueryHint.POTENTIALLY_LARGE_NUMBER_OF_RESULTS))
+      {
+         /////////////////////////////////////////////////////////////////////////////////
+         // let the vendor strategy ask its driver to stream (e.g., postgres fetch size) //
+         /////////////////////////////////////////////////////////////////////////////////
+         getActionStrategy().configureStatementForLargeResults(connection, statement);
+      }
+      return (statement);
    }
 
 

@@ -21,9 +21,11 @@
 package com.kingsrook.qqq.backend.core.model.actions.tables.update;
 
 
+import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import com.kingsrook.qqq.backend.core.actions.QBackendTransaction;
 import com.kingsrook.qqq.backend.core.model.actions.AbstractTableActionInput;
@@ -41,6 +43,8 @@ import com.kingsrook.qqq.backend.core.utils.CollectionUtils;
  *******************************************************************************/
 public class UpdateInput extends AbstractTableActionInput
 {
+   private Map<Serializable, Serializable> expectedVersions;
+
    private QBackendTransaction transaction;
    private List<QRecord>       records;
    private InputSource         inputSource = QInputSource.SYSTEM;
@@ -56,11 +60,20 @@ public class UpdateInput extends AbstractTableActionInput
    private boolean omitTriggeringAutomations = false;
    private boolean dryRun = false;
 
+   /*******************************************************************************
+    ** For trusted system writes of derived values (counters, denormalized totals)
+    ** that are not business events. Required integrity listeners still run.
+    ** Record locks, field security, validation and permissions are unchanged.
+    *******************************************************************************/
+   private boolean omitRecordChangeEvents = false;
+
    private boolean omitDmlAudit              = false;
    private boolean omitModifyDateUpdate      = false;
    private String  auditContext              = null;
 
    private Set<ActionFlag> flags;
+
+   private Set<String> serverDecidedFields;
 
 
 
@@ -212,6 +225,37 @@ public class UpdateInput extends AbstractTableActionInput
    public void setAreAllValuesBeingUpdatedTheSame(Boolean areAllValuesBeingUpdatedTheSame)
    {
       this.areAllValuesBeingUpdatedTheSame = areAllValuesBeingUpdatedTheSame;
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for omitRecordChangeEvents
+    *******************************************************************************/
+   public boolean getOmitRecordChangeEvents()
+   {
+      return (this.omitRecordChangeEvents);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for omitRecordChangeEvents
+    *******************************************************************************/
+   public void setOmitRecordChangeEvents(boolean omitRecordChangeEvents)
+   {
+      this.omitRecordChangeEvents = omitRecordChangeEvents;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for omitRecordChangeEvents
+    *******************************************************************************/
+   public UpdateInput withOmitRecordChangeEvents(boolean omitRecordChangeEvents)
+   {
+      this.omitRecordChangeEvents = omitRecordChangeEvents;
+      return (this);
    }
 
 
@@ -485,6 +529,73 @@ public class UpdateInput extends AbstractTableActionInput
    public UpdateInput withDryRun(boolean dryRun)
    {
       this.dryRun = dryRun;
+      return (this);
+   }
+
+
+
+
+   /*******************************************************************************
+    ** Getter for expectedVersions
+    *******************************************************************************/
+   public Map<Serializable, Serializable> getExpectedVersions()
+   {
+      return (expectedVersions);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for expectedVersions
+    *******************************************************************************/
+   public void setExpectedVersions(Map<Serializable, Serializable> expectedVersions)
+   {
+      this.expectedVersions = expectedVersions;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for expectedVersions
+    *******************************************************************************/
+   public UpdateInput withExpectedVersions(Map<Serializable, Serializable> expectedVersions)
+   {
+      setExpectedVersions(expectedVersions);
+      return (this);
+   }
+
+
+   /*******************************************************************************
+    ** Getter for serverDecidedFields - the names of the fields whose values, in
+    ** this input's records, were decided by the code that makes this update and
+    ** not sent by the person it is made for.  A person's update does not change
+    ** a field that is not editable (NonEditableFields); a field named here is not
+    ** held to that.  Code that updates for a person names here exactly the fields
+    ** it filled in itself.
+    *******************************************************************************/
+   public Set<String> getServerDecidedFields()
+   {
+      return (this.serverDecidedFields);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for serverDecidedFields - see getServerDecidedFields.
+    *******************************************************************************/
+   public void setServerDecidedFields(Set<String> serverDecidedFields)
+   {
+      this.serverDecidedFields = serverDecidedFields;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for serverDecidedFields - see getServerDecidedFields.
+    *******************************************************************************/
+   public UpdateInput withServerDecidedFields(Set<String> serverDecidedFields)
+   {
+      this.serverDecidedFields = serverDecidedFields;
       return (this);
    }
 

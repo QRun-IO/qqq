@@ -21,6 +21,7 @@
 package com.kingsrook.qqq.backend.core.actions.ai;
 
 
+import java.io.Serializable;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QSupplementalFieldMetaData;
 
@@ -37,12 +38,13 @@ import com.kingsrook.qqq.backend.core.model.metadata.fields.QSupplementalFieldMe
  ** though the kernel's actions still omit hidden fields and mask passwords).
  ** Either way, a field's exposure is capped by its table's exposure.
  *******************************************************************************/
-public class AiFieldMetaData extends QSupplementalFieldMetaData
+public class AiFieldMetaData extends QSupplementalFieldMetaData implements Serializable
 {
    public static final String TYPE = "ai";
 
-   private AiExposure exposure;
-   private String     aiDescription;
+   private AiExposure         exposure;
+   private String             aiDescription;
+   private DataClassification classification;
 
 
 
@@ -127,6 +129,37 @@ public class AiFieldMetaData extends QSupplementalFieldMetaData
    public AiFieldMetaData withAiDescription(String aiDescription)
    {
       this.aiDescription = aiDescription;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for classification (null means not classified)
+    *******************************************************************************/
+   public DataClassification getClassification()
+   {
+      return (this.classification);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for classification
+    *******************************************************************************/
+   public void setClassification(DataClassification classification)
+   {
+      this.classification = classification;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for classification
+    *******************************************************************************/
+   public AiFieldMetaData withClassification(DataClassification classification)
+   {
+      this.classification = classification;
       return (this);
    }
 }

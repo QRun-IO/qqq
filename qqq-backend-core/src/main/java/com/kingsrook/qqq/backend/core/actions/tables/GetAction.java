@@ -30,17 +30,19 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import com.kingsrook.qqq.backend.core.actions.ActionHelper;
+import com.kingsrook.qqq.backend.core.actions.collaboration.RecordReferenceSecurityHelper;
 import com.kingsrook.qqq.backend.core.actions.customizers.QCodeLoader;
 import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizerInterface;
 import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizers;
 import com.kingsrook.qqq.backend.core.actions.interfaces.GetInterface;
 import com.kingsrook.qqq.backend.core.actions.metadata.personalization.TableMetaDataPersonalizerAction;
 import com.kingsrook.qqq.backend.core.actions.permissions.CorePermissionEnforcer;
-import com.kingsrook.qqq.backend.core.actions.permissions.FieldSecurityLockHelper;
 import com.kingsrook.qqq.backend.core.actions.permissions.PermissionEnforcement;
 import com.kingsrook.qqq.backend.core.actions.permissions.TablePermissionSubType;
+import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.FieldAccessHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.GetActionCacheHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.QueryStatManager;
+import com.kingsrook.qqq.backend.core.actions.tables.query.VirtualFieldValueProviders;
 import com.kingsrook.qqq.backend.core.actions.values.QPossibleValueTranslator;
 import com.kingsrook.qqq.backend.core.actions.values.QValueFormatter;
 import com.kingsrook.qqq.backend.core.actions.values.ValueBehaviorApplier;
@@ -79,6 +81,7 @@ public class GetAction
 
    private Optional<TableCustomizerInterface> postGetRecordCustomizer;
 
+   private boolean enforceFieldAccess;
    private GetInput                 getInput;
    private QPossibleValueTranslator qPossibleValueTranslator;
 
@@ -91,13 +94,15 @@ public class GetAction
     *******************************************************************************/
    public GetOutput execute(GetInput getInput) throws QException
    {
+      FieldAccessHelper.PendingExactMatch exactMatch = null;
       boolean enforce = false;
       if(getInput.getTable() != null)
       {
-         enforce = CorePermissionEnforcer.checkTablePermissions(getInput, TablePermissionSubType.READ);
+         CorePermissionEnforcer.checkTablePermissions(getInput, TablePermissionSubType.READ);
+         enforce = CorePermissionEnforcer.shouldEnforceFieldAccess(getInput);
          if(enforce)
          {
-            CorePermissionEnforcer.checkReadCriteria(getInput, getInput.getQueryJoins(), null, getInput.getUniqueKey() == null ? null : getInput.getUniqueKey().keySet());
+            exactMatch = CorePermissionEnforcer.checkReadCriteria(getInput, getInput.getQueryJoins(), convertGetInputToQueryInput(getInput).getFilter(), null);
          }
       }
 
@@ -106,7 +111,13 @@ public class GetAction
          GetOutput getOutput = executeInAuthorizedScope(getInput, enforce);
          if(enforce && getOutput.getRecord() != null)
          {
-            FieldSecurityLockHelper.removeDeniedValues(getInput.getTableName(), getInput.getQueryJoins(), new ArrayList<>(List.of(getOutput.getRecord())));
+            List<QRecord> records = new ArrayList<>(List.of(getOutput.getRecord()));
+            FieldAccessHelper.applyToRecords(getInput.getTableName(), getInput.getQueryJoins(), records, "get");
+            getOutput.setRecord(records.isEmpty() ? null : records.get(0));
+         }
+         if(exactMatch != null)
+         {
+            exactMatch.complete(getOutput.getRecord() == null ? 0 : 1, "get");
          }
          return (getOutput);
       }
@@ -119,6 +130,7 @@ public class GetAction
     *******************************************************************************/
    private GetOutput executeInAuthorizedScope(GetInput getInput, boolean enforce) throws QException
    {
+      enforceFieldAccess = enforce;
       ActionHelper.validateSession(getInput);
 
       QTableMetaData table = getInput.getTable();
@@ -152,7 +164,7 @@ public class GetAction
       boolean   usingDefaultGetInterface = false;
       if(getInterface == null)
       {
-         getInterface = new DefaultGetInterface();
+         getInterface = new DefaultGetInterface(false, enforce);
          usingDefaultGetInterface = true;
       }
 
@@ -179,6 +191,11 @@ public class GetAction
       if(table.getCacheOf() != null)
       {
          new GetActionCacheHelper().handleCaching(getInput, getOutput);
+      }
+
+      if(!RecordReferenceSecurityHelper.canReadReference(table, getOutput.getRecord(), getInput.getTransaction()))
+      {
+         getOutput.setRecord(null);
       }
 
       ////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -319,7 +336,7 @@ public class GetAction
     *******************************************************************************/
    public GetOutput executeViaQuery(GetInput getInput) throws QException
    {
-      return (new DefaultGetInterface().execute(getInput));
+      return (new DefaultGetInterface(true, false).execute(getInput));
    }
 
 
@@ -329,6 +346,25 @@ public class GetAction
     *******************************************************************************/
    private static class DefaultGetInterface implements GetInterface
    {
+      private final boolean enforceQuery;
+      private final boolean enforceProviders;
+
+
+
+      /*******************************************************************************
+       ** The owning get enforces once; a direct executeViaQuery must enforce itself.
+       *******************************************************************************/
+      private DefaultGetInterface(boolean enforceQuery, boolean enforceProviders)
+      {
+         this.enforceQuery = enforceQuery;
+         this.enforceProviders = enforceProviders;
+      }
+
+
+
+      /*******************************************************************************
+       ** Run the query, retaining explicit enforcement for direct invocations.
+       *******************************************************************************/
       @Override
       public GetOutput execute(GetInput getInput) throws QException
       {
@@ -337,12 +373,13 @@ public class GetAction
          ///////////////////////////////////////////////////////////////////////////
          // an ENFORCE get (e.g., via the public executeViaQuery) stays enforced //
          ///////////////////////////////////////////////////////////////////////////
-         if(PermissionEnforcement.ENFORCE.equals(getInput.getPermissionEnforcement()))
+         if(enforceQuery && PermissionEnforcement.ENFORCE.equals(getInput.getPermissionEnforcement()))
          {
             queryInput.setPermissionEnforcement(PermissionEnforcement.ENFORCE);
          }
 
-         QueryOutput queryOutput = new QueryAction().execute(queryInput);
+         QueryOutput queryOutput = enforceQuery ? new QueryAction().execute(queryInput)
+            : new QueryAction().executeForGet(queryInput, enforceProviders);
 
          GetOutput getOutput = new GetOutput();
          if(!queryOutput.getRecords().isEmpty())
@@ -410,13 +447,17 @@ public class GetAction
          returnRecord = postGetRecordCustomizer.get().postQuery(getInput, List.of(record)).get(0);
       }
 
+      QueryInput providerInput = convertGetInputToQueryInput(getInput);
+      providerInput.setTableMetaData(getInput.getTable());
+      VirtualFieldValueProviders.fill(providerInput, List.of(returnRecord), enforceFieldAccess);
+
       ValueBehaviorApplier.applyFieldBehaviors(ValueBehaviorApplier.Action.READ, QContext.getQInstance(), getInput.getTable(), List.of(returnRecord), null);
 
       if(getInput.getShouldTranslatePossibleValues())
       {
          if(qPossibleValueTranslator == null)
          {
-            qPossibleValueTranslator = new QPossibleValueTranslator(QContext.getQInstance(), QContext.getQSession());
+            qPossibleValueTranslator = new QPossibleValueTranslator(QContext.getQInstance(), QContext.getQSession()).withFieldAccessEnforcement(enforceFieldAccess);
          }
          qPossibleValueTranslator.translatePossibleValuesInRecords(getInput.getTable(), List.of(returnRecord));
       }

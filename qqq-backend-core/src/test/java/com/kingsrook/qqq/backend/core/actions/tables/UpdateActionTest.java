@@ -855,7 +855,7 @@ class UpdateActionTest extends BaseTest
     **
     *******************************************************************************/
    @Test
-   void testUpdateDoNotUpdateModifyDate() throws QException
+   void testUpdateDoNotUpdateModifyDate() throws QException, InterruptedException
    {
       QContext.getQSession().withSecurityKeyValues(MapBuilder.of(TestUtils.SECURITY_KEY_TYPE_STORE_ALL_ACCESS, ListBuilder.of(true)));
 
@@ -869,6 +869,12 @@ class UpdateActionTest extends BaseTest
 
       Instant initialModifyDate = qRecord.getValueInstant("modifyDate");
       assertNotNull(initialModifyDate);
+      initialModifyDate = initialModifyDate.minusSeconds(60);
+      qRecord.setValue("modifyDate", initialModifyDate);
+
+      // Allow the system clock to advance on platforms with coarse clock resolution.
+      Thread.sleep(20);
+
 
       ///////////////////////////////////////////////////////////////////
       // update the order, the modify date should be in the future now //
@@ -936,7 +942,7 @@ class UpdateActionTest extends BaseTest
       ///////////////////////////////////////////////////////////////
       QContext.getQSession().getUser().setIdReference(userWithoutPesonalizedTable);
       new UpdateAction().execute(new UpdateInput(TestUtils.TABLE_NAME_PERSON_MEMORY).withRecord(new QRecord().withValue("id", id).withValue("lastName", "Simpson")).withInputSource(QInputSource.USER));
-      assertEquals("Simpson", insertOutput.getRecords().get(0).getValueString("lastName"));
+      assertEquals("Simpson", GetAction.execute(TestUtils.TABLE_NAME_PERSON_MEMORY, id).getValueString("lastName"));
 
       //////////////////////////////////////////////////////////////////////////////
       // now as personalized user - first get an error for missing required value //
@@ -950,7 +956,7 @@ class UpdateActionTest extends BaseTest
       ///////////////////////////////////////////////////////
       updateOutput = new UpdateAction().execute(new UpdateInput(TestUtils.TABLE_NAME_PERSON_MEMORY).withRecord(new QRecord().withValue("id", id).withValue("lastName", "Jefferson").withValue("noOfShoes", 3)).withInputSource(QInputSource.USER));
       assertThat(updateOutput.getRecords().get(0).getErrors()).isNullOrEmpty();
-      assertEquals("Jef...", insertOutput.getRecords().get(0).getValueString("lastName"));
+      assertEquals("Jef...", GetAction.execute(TestUtils.TABLE_NAME_PERSON_MEMORY, id).getValueString("lastName"));
 
       //////////////////////////////////////////////////////////////////////////////////////////////////////////
       // now remove a field from the table for that user - then make sure values in that field don't get set. //

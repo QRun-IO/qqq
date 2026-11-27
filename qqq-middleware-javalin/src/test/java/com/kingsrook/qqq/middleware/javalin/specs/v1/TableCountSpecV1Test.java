@@ -149,7 +149,7 @@ class TableCountSpecV1Test extends SpecTestBase
       ///////////////////////////////////////////////////////////////////////////////////////////////////////////////
       assertEquals(HttpStatus.FORBIDDEN_403, response.getStatus());
       JSONObject jsonObject = JsonUtils.toJSONObject(response.getBody());
-      assertEquals(1, jsonObject.keySet().size(), "Number of top-level keys");
+      assertEquals(java.util.Set.of("error", "code", "message", "traceId"), jsonObject.keySet(), "Error body keys");
       String error = jsonObject.getString("error");
       assertThat(error).contains("Permission denied");
    }
@@ -297,7 +297,7 @@ class TableCountSpecV1Test extends SpecTestBase
          // try to query by create date - should fail //
          ///////////////////////////////////////////////
          HttpResponse<String> response = request.get();
-         assertEquals(500, response.getStatus()); // might be better as 400...
+         assertEquals(400, response.getStatus());
          JSONObject jsonObject = JsonUtils.toJSONObject(response.getBody());
          assertEquals("Query Filter contained 1 unrecognized field name: createDate", jsonObject.getString("error"));
       }

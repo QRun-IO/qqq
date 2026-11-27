@@ -29,6 +29,7 @@ import java.util.function.Supplier;
 import com.kingsrook.qqq.backend.core.actions.automation.polling.PollingAutomationPerTableRunner;
 import com.kingsrook.qqq.backend.core.actions.customizers.QCodeLoader;
 import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
+import com.kingsrook.qqq.backend.core.cluster.QNodeRoles;
 import com.kingsrook.qqq.backend.core.context.CapturedContext;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
@@ -77,6 +78,7 @@ public class QScheduleManager
    private final  Supplier<QSession> systemUserSessionSupplier;
 
    private Map<String, QSchedulerInterface> schedulers = new HashMap<>();
+   private volatile boolean started;
 
 
 
@@ -150,9 +152,14 @@ public class QScheduleManager
       //////////////////////////////////////////////////////////////////////////
       // exit w/o starting schedulers, if schedule manager isn't enabled here //
       //////////////////////////////////////////////////////////////////////////
-      if(!new QMetaDataVariableInterpreter().getBooleanFromPropertyOrEnvironment("qqq.scheduleManager.enabled", "QQQ_SCHEDULE_MANAGER_ENABLED", true))
+      ////////////////////////////////////////////////////////////////////////
+      // the explicit flag wins; otherwise this node's roles decide - a node //
+      // without the scheduler role keeps its schedulers in standby          //
+      // (QNodeRoles, spec 2026-10-15-cluster-ha-design section A)           //
+      ////////////////////////////////////////////////////////////////////////
+      if(!isEnabledOnThisNode())
       {
-         LOG.info("Not starting ScheduleManager per settings.");
+         LOG.info("Not starting ScheduleManager per settings (standby on this node).");
          schedulers.values().forEach(s -> s.doNotStart());
          return;
       }
@@ -160,12 +167,29 @@ public class QScheduleManager
       /////////////////////////////////////////////////////////////////////////////////////////////////
       // ensure that everything which should be scheduled is scheduled, in the appropriate scheduler //
       /////////////////////////////////////////////////////////////////////////////////////////////////
-      QContext.withTemporaryContext(new CapturedContext(qInstance, systemUserSessionSupplier.get()), () -> setupAllSchedules());
+      QContext.withTemporaryContext(new CapturedContext(qInstance, QContext.getQSession()), () ->
+      {
+         QContext.setQSession(systemUserSessionSupplier.get());
+         setupAllSchedules();
+      });
 
       //////////////////////////
       // start each scheduler //
       //////////////////////////
       schedulers.values().forEach(s -> s.start());
+      started = true;
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether schedulers start on this node: qqq.scheduleManager.enabled /
+    ** QQQ_SCHEDULE_MANAGER_ENABLED when set, else whether this node has the
+    ** scheduler role (every node does by default).
+    *******************************************************************************/
+   public static boolean isEnabledOnThisNode()
+   {
+      return (new QMetaDataVariableInterpreter().getBooleanFromPropertyOrEnvironment("qqq.scheduleManager.enabled", "QQQ_SCHEDULE_MANAGER_ENABLED", QNodeRoles.has(QNodeRoles.Role.SCHEDULER)));
    }
 
 
@@ -173,8 +197,19 @@ public class QScheduleManager
    /*******************************************************************************
     **
     *******************************************************************************/
+   public boolean isStarted()
+   {
+      return (started);
+   }
+
+
+
+   /*******************************************************************************
+    ** Stop all schedulers and expose the stopped state to health probes.
+    *******************************************************************************/
    public void stop()
    {
+      started = false;
       schedulers.values().forEach(s -> s.stop());
    }
 
@@ -185,6 +220,7 @@ public class QScheduleManager
     *******************************************************************************/
    public void stopAsync()
    {
+      started = false;
       schedulers.values().forEach(s -> s.stopAsync());
    }
 
@@ -540,6 +576,7 @@ public class QScheduleManager
     *******************************************************************************/
    public void unInit()
    {
+      started = false;
       qScheduleManager = null;
       schedulers.values().forEach(s -> s.unInit());
       schedulers.clear();

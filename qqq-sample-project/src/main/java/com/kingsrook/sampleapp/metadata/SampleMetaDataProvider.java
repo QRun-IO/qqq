@@ -30,8 +30,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import com.amazonaws.regions.Regions;
 import com.kingsrook.qqq.backend.core.actions.dashboard.widgets.QuickSightChartRenderer;
+import com.kingsrook.qqq.backend.core.actions.preferences.UserPreferencesKeyValueStoreMetaDataProvider;
 import com.kingsrook.qqq.backend.core.actions.processes.BackendStep;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.exceptions.QUserFacingException;
@@ -58,13 +58,17 @@ import com.kingsrook.qqq.backend.core.model.metadata.dashboard.QuickSightChartMe
 import com.kingsrook.qqq.backend.core.model.metadata.fields.DisplayFormat;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
+import com.kingsrook.qqq.backend.core.model.metadata.help.QHelpContent;
 import com.kingsrook.qqq.backend.core.model.metadata.joins.JoinOn;
 import com.kingsrook.qqq.backend.core.model.metadata.joins.JoinType;
 import com.kingsrook.qqq.backend.core.model.metadata.joins.QJoinMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.layout.QAppMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.layout.QIcon;
 import com.kingsrook.qqq.backend.core.model.metadata.possiblevalues.PossibleValueEnum;
+import com.kingsrook.qqq.backend.core.model.metadata.possiblevalues.QPossibleValue;
 import com.kingsrook.qqq.backend.core.model.metadata.possiblevalues.QPossibleValueSource;
+import com.kingsrook.qqq.backend.core.model.metadata.preferences.UserPreferenceSectionMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.preferences.UserPreferencesMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.processes.QBackendStepMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.processes.QComponentType;
 import com.kingsrook.qqq.backend.core.model.metadata.processes.QFrontendComponentMetaData;
@@ -108,6 +112,7 @@ import com.kingsrook.qqq.esb.model.EsbTrigger;
 import com.kingsrook.qqq.esb.model.QEsbDestinationMetaData;
 import com.kingsrook.qqq.esb.model.QEsbProviderMetaData;
 import com.kingsrook.qqq.esb.processes.EsbPauseQueueMetaDataProducer;
+import com.kingsrook.sampleapp.cluster.SampleClusterMode;
 import com.kingsrook.sampleapp.dashboard.widgets.PersonsByCreateDateBarChart;
 import com.kingsrook.sampleapp.processes.clonepeople.ClonePeopleTransformStep;
 import com.kingsrook.sampleapp.processes.syncperson.SyncPersonStep;
@@ -211,6 +216,7 @@ public class SampleMetaDataProvider extends AbstractQQQApplication
       qInstance.addBackend(new QBackendMetaData().withName(ENUMERATION_BACKEND_NAME).withBackendType(EnumerationBackendModule.class));
       qInstance.addBackend(defineFilesystemBackend());
       qInstance.addTable(defineTableCarrier());
+      ContingentPlaceMetaData.addTo(qInstance);
       qInstance.addTable(defineTablePerson());
       qInstance.addPossibleValueSource(QPossibleValueSource.newForTable(TABLE_NAME_PERSON));
       qInstance.addPossibleValueSource(QPossibleValueSource.newForEnum(PetSpecies.NAME, PetSpecies.values()));
@@ -237,6 +243,23 @@ public class SampleMetaDataProvider extends AbstractQQQApplication
       qInstance.addTable(setTableBackendNamesForRdbms(new UserSessionMetaDataProducer(RDBMS_BACKEND_NAME).produce(qInstance)));
       qInstance.addTable(setTableBackendNamesForRdbms(new RedirectStateMetaDataProducer(RDBMS_BACKEND_NAME).produce(qInstance)));
 
+      new UserPreferencesKeyValueStoreMetaDataProvider().defineAll(qInstance, RDBMS_BACKEND_NAME, null);
+      setTableBackendNamesForRdbms(qInstance.getTable(UserPreferencesMetaData.DEFAULT_TABLE_NAME));
+      qInstance.getTable(UserPreferencesMetaData.DEFAULT_TABLE_NAME).getField("value").setBackendName("preference_value");
+      qInstance.addPossibleValueSource(new QPossibleValueSource().withName("sample_date_format")
+         .withEnumValues(List.of(new QPossibleValue<>("ISO", "2026-10-13"), new QPossibleValue<>("US", "10/13/2026"), new QPossibleValue<>("EU", "13/10/2026"))));
+      qInstance.addPossibleValueSource(new QPossibleValueSource().withName("sample_week_start")
+         .withEnumValues(List.of(new QPossibleValue<>("SUNDAY", "Sunday"), new QPossibleValue<>("MONDAY", "Monday"))));
+      UserPreferencesMetaData.ofOrWithNew(qInstance).withSection(new UserPreferenceSectionMetaData()
+         .withName("regional").withLabel("Regional settings").withIcon(new QIcon("public"))
+         .withDescription("How dates and times appear to you.").withOrder(10)
+         .withField(new QFieldMetaData("timeZone", QFieldType.STRING).withLabel("Time zone").withMaxLength(64)
+            .withHelpContent(new QHelpContent("An IANA time zone such as America/Chicago")).withDefaultValue("America/Chicago"))
+         .withField(new QFieldMetaData("dateFormat", QFieldType.STRING).withLabel("Date format")
+            .withPossibleValueSourceName("sample_date_format").withDefaultValue("ISO"))
+         .withField(new QFieldMetaData("weekStartsOn", QFieldType.STRING).withLabel("Week starts on")
+            .withPossibleValueSourceName("sample_week_start").withDefaultValue("SUNDAY")));
+
       MetaDataProducerHelper.processAllMetaDataProducersInPackage(qInstance, SampleMetaDataProvider.class.getPackageName());
 
       EsbInstanceMetaData.of(qInstance)
@@ -258,6 +281,16 @@ public class SampleMetaDataProvider extends AbstractQQQApplication
       MetaDataProducerHelper.processAllMetaDataProducersInPackage(qInstance, EsbAppMetaDataProducer.class.getPackageName());
       MetaDataProducerHelper.processAllMetaDataProducersInPackage(qInstance, EsbPauseQueueMetaDataProducer.class.getPackageName());
       MetaDataProducerHelper.processAllMetaDataProducersInPackage(qInstance, EsbJavalinMetaDataProducer.class.getPackageName());
+
+      ///////////////////////////////////////////////////////////////////
+      // opt-in multi-node mode (SAMPLE_CLUSTER_MODE): shared state, the //
+      // ESB cluster bus and probes. Off by default; see                  //
+      // docs/DEPLOYMENT-MODES.md                                         //
+      ///////////////////////////////////////////////////////////////////
+      if(SampleClusterMode.isEnabled())
+      {
+         SampleClusterMode.apply(qInstance);
+      }
 
       return (qInstance);
    }
@@ -311,11 +344,15 @@ public class SampleMetaDataProvider extends AbstractQQQApplication
       try(Connection connection = ConnectionManager.getConnection(defineRdbmsBackend());
          InputStream primeTestDatabaseSqlStream = SampleMetaDataProvider.class.getResourceAsStream("/" + sqlFileName))
       {
-         //////////////////////////////////////////////////////////////////////////////////////
-         // Connection providers are cached by backend name; refuse a reused external provider //
-         // before any fixture SQL can reset data outside the sample's in-memory database.     //
-         //////////////////////////////////////////////////////////////////////////////////////
-         if(!"jdbc:h2:mem:test_database".equals(connection.getMetaData().getURL()))
+         ///////////////////////////////////////////////////////////////////////////////////
+         // Verify the actual connection before fixture SQL can reset data outside the     //
+         // sample's owned database, independently of connection-provider cache isolation. //
+         ///////////////////////////////////////////////////////////////////////////////////
+         String sharedJdbcUrl = SampleClusterMode.getSharedJdbcUrl();
+         String url           = connection.getMetaData().getURL();
+         boolean ownedDatabase = "jdbc:h2:mem:test_database".equals(url)
+            || (sharedJdbcUrl != null && sharedJdbcUrl.startsWith("jdbc:h2:") && url != null && url.startsWith(sharedJdbcUrl.split(";")[0]));
+         if(!ownedDatabase)
          {
             throw new IllegalStateException("Sample reset requires the owned in-memory H2 database.");
          }
@@ -369,7 +406,7 @@ public class SampleMetaDataProvider extends AbstractQQQApplication
          .withSecretKey(secretKey)
          .withUserArn(userArn)
          .withDashboardId("9e452e78-8509-4c81-bb7f-967abfc356da")
-         .withRegion(Regions.US_EAST_2.getName())
+         .withRegion("us-east-2")
          .withName(QuickSightChartRenderer.class.getSimpleName())
          .withLabel("Example Quicksight Chart")
          .withCodeReference(new QCodeReference(QuickSightChartRenderer.class));
@@ -433,13 +470,24 @@ public class SampleMetaDataProvider extends AbstractQQQApplication
     *******************************************************************************/
    public static RDBMSBackendMetaData defineRdbmsBackend()
    {
-      return new RDBMSBackendMetaData()
+      RDBMSBackendMetaData backend = new RDBMSBackendMetaData()
          .withName(RDBMS_BACKEND_NAME)
          .withVendor("h2")
          .withHostName("mem")
          .withDatabaseName("test_database")
          .withQueriesForNewConnections(List.of("SET TIME ZONE 'UTC'"))
          .withUsername("sa");
+
+      ////////////////////////////////////////////////////////////////
+      // in cluster mode, every node uses one shared database (H2 in //
+      // server mode for the acceptance test)                        //
+      ////////////////////////////////////////////////////////////////
+      String sharedJdbcUrl = SampleClusterMode.getSharedJdbcUrl();
+      if(sharedJdbcUrl != null)
+      {
+         backend.withJdbcUrl(sharedJdbcUrl);
+      }
+      return backend;
    }
 
 
@@ -719,6 +767,12 @@ public class SampleMetaDataProvider extends AbstractQQQApplication
       );
       process.setName(PROCESS_NAME_CLONE_PEOPLE);
       process.setTableName(TABLE_NAME_PERSON);
+
+      /////////////////////////////////////////////////////////////////////////
+      // the extract step refuses a run with no selected records, so publish //
+      // that minimum in the process metadata (QRun-IO/qqq#1341)             //
+      /////////////////////////////////////////////////////////////////////////
+      process.setMinInputRecords(1);
 
       process.getFrontendStep(StreamedETLWithFrontendProcess.STEP_NAME_REVIEW)
          .withRecordListField(new QFieldMetaData("firstName", QFieldType.STRING))

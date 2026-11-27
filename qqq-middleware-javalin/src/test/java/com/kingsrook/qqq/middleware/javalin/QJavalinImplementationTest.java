@@ -27,6 +27,7 @@ import java.io.Serializable;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
@@ -119,6 +120,22 @@ class QJavalinImplementationTest extends QJavalinTestBase
     **
     *******************************************************************************/
    @Test
+   public void test_legacyRoutesAreMarkedDeprecated()
+   {
+      for(String path : List.of("/metaData", "/metaData/table/person", "/serverInfo", "/data/person/1"))
+      {
+         HttpResponse<String> response = Unirest.get(BASE_URL + path).asString();
+         assertEquals(QJavalinImplementation.LEGACY_DEPRECATION_HEADER_VALUE, response.getHeaders().getFirst("Deprecation"), path);
+         assertThat(response.getHeaders().getFirst("Link")).contains("/qqq/v1/openapi.html", "successor-version");
+      }
+   }
+
+
+
+   /*******************************************************************************
+    **
+    *******************************************************************************/
+   @Test
    public void test_serverInfo()
    {
       HttpResponse<String> response = Unirest.get(BASE_URL + "/serverInfo").asString();
@@ -168,7 +185,7 @@ class QJavalinImplementationTest extends QJavalinTestBase
 
       assertEquals(HttpStatus.NOT_FOUND_404, response.getStatus());
       JSONObject jsonObject = JsonUtils.toJSONObject(response.getBody());
-      assertEquals(1, jsonObject.keySet().size(), "Number of top-level keys");
+      assertEquals(java.util.Set.of("error", "code", "message", "traceId"), jsonObject.keySet(), "Error body keys");
       String error = jsonObject.getString("error");
       assertTrue(error.contains("not found"));
    }
@@ -213,7 +230,7 @@ class QJavalinImplementationTest extends QJavalinTestBase
 
       assertEquals(HttpStatus.NOT_FOUND_404, response.getStatus());
       JSONObject jsonObject = JsonUtils.toJSONObject(response.getBody());
-      assertEquals(1, jsonObject.keySet().size(), "Number of top-level keys");
+      assertEquals(java.util.Set.of("error", "code", "message", "traceId"), jsonObject.keySet(), "Error body keys");
       String error = jsonObject.getString("error");
       assertTrue(error.contains("not found"));
    }
@@ -371,7 +388,7 @@ class QJavalinImplementationTest extends QJavalinTestBase
       HttpResponse<String> response = Unirest.get(BASE_URL + "/data/person/98765").asString();
       assertEquals(HttpStatus.NOT_FOUND_404, response.getStatus());
       JSONObject jsonObject = JsonUtils.toJSONObject(response.getBody());
-      assertEquals(1, jsonObject.keySet().size(), "Number of top-level keys");
+      assertEquals(java.util.Set.of("error", "code", "message", "traceId"), jsonObject.keySet(), "Error body keys");
       String error = jsonObject.getString("error");
       assertEquals("Could not find Person with Id of 98765", error);
    }
@@ -388,7 +405,7 @@ class QJavalinImplementationTest extends QJavalinTestBase
       HttpResponse<String> response = Unirest.get(BASE_URL + "/data/person/not-an-integer").asString();
       assertEquals(HttpStatus.INTERNAL_SERVER_ERROR_500, response.getStatus());
       JSONObject jsonObject = JsonUtils.toJSONObject(response.getBody());
-      assertEquals(1, jsonObject.keySet().size(), "Number of top-level keys");
+      assertEquals(java.util.Set.of("error", "code", "message", "traceId"), jsonObject.keySet(), "Error body keys");
    }
 
 

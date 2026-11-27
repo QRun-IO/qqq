@@ -23,13 +23,15 @@ package com.kingsrook.qqq.backend.core.model.metadata.security;
 
 import java.io.Serializable;
 import java.util.List;
+import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.FieldMaskStyle;
 
 
 /*******************************************************************************
  ** Define, for a field, a lock that controls if users can or cannot see the field.
  *******************************************************************************/
-public class FieldSecurityLock
+public class FieldSecurityLock implements Serializable
 {
+   private FieldMaskStyle maskStyle;
    private String             securityKeyType;
    private Behavior           defaultBehavior = Behavior.DENY;
    private List<Serializable> overrideValues;
@@ -52,7 +54,9 @@ public class FieldSecurityLock
    public enum Behavior
    {
       ALLOW,
-      DENY
+      DENY,
+      MASK,
+      REVEAL
    }
 
 
@@ -150,4 +154,35 @@ public class FieldSecurityLock
    }
 
 
+
+
+
+   /*******************************************************************************
+    ** Getter for maskStyle
+    *******************************************************************************/
+   public FieldMaskStyle getMaskStyle()
+   {
+      return (maskStyle);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for maskStyle
+    *******************************************************************************/
+   public void setMaskStyle(FieldMaskStyle maskStyle)
+   {
+      this.maskStyle = maskStyle;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for maskStyle
+    *******************************************************************************/
+   public FieldSecurityLock withMaskStyle(FieldMaskStyle maskStyle)
+   {
+      setMaskStyle(maskStyle);
+      return (this);
+   }
 }

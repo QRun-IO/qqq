@@ -31,6 +31,9 @@ import java.util.Set;
 import com.kingsrook.qqq.backend.core.model.metadata.QSupplementalInstanceMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.help.QHelpContent;
 import com.kingsrook.qqq.backend.core.model.metadata.help.QHelpRole;
+import com.kingsrook.qqq.backend.core.model.metadata.layout.QAppMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.layout.QAppSection;
+import com.kingsrook.qqq.backend.core.model.metadata.layout.QAppSectionRole;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.DenyBehavior;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.PermissionLevel;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.QPermissionRules;
@@ -172,7 +175,7 @@ class MetaDataSpecV1Test extends SpecTestBase
       assertThat(jsonObject.getJSONObject("processes").has(TestUtils.PROCESS_NAME_SIMPLE_SLEEP)).isFalse();
 
       JSONObject supplemental = jsonObject.getJSONObject("supplementalInstanceMetaData");
-      assertEquals(Set.of("materialDashboard"), supplemental.keySet());
+      assertEquals(Set.of("materialDashboard", "uiSettings"), supplemental.keySet());
       JSONObject materialDashboard = supplemental.getJSONObject("materialDashboard");
       assertEquals(Set.of("processNamesToAddToAllQueryAndViewScreens"), materialDashboard.keySet());
       assertThat(materialDashboard.getJSONArray("processNamesToAddToAllQueryAndViewScreens").toList())
@@ -274,7 +277,7 @@ class MetaDataSpecV1Test extends SpecTestBase
 
       String     body         = getMetaDataBody();
       JSONObject supplemental = JsonUtils.toJSONObject(body).getJSONObject("supplementalInstanceMetaData");
-      assertEquals(Set.of("materialDashboardTheme"), supplemental.keySet());
+      assertEquals(Set.of("materialDashboardTheme", "uiSettings"), supplemental.keySet());
 
       JSONObject theme = supplemental.getJSONObject("materialDashboardTheme");
       assertEquals(Set.of("primaryColor", "preferInfoColorToPrimaryColor", "fontWeightBold", "typographyButtonTextTransform", "borderRadiusScale",
@@ -332,7 +335,7 @@ class MetaDataSpecV1Test extends SpecTestBase
       serverQInstance.withSupplementalMetaData(new TestMaterialDashboardThemeMetaData());
 
       JSONObject supplemental = JsonUtils.toJSONObject(getMetaDataBody()).getJSONObject("supplementalInstanceMetaData");
-      assertEquals(Set.of("materialDashboard", "materialDashboardTheme"), supplemental.keySet());
+      assertEquals(Set.of("materialDashboard", "materialDashboardTheme", "uiSettings"), supplemental.keySet());
       assertThat(supplemental.getJSONObject("materialDashboard").getJSONArray("processNamesToAddToAllQueryAndViewScreens").toList())
          .containsExactly(TestUtils.PROCESS_NAME_GREET_PEOPLE_INTERACTIVE);
       assertEquals("#0f766e", supplemental.getJSONObject("materialDashboardTheme").getString("primaryColor"));
@@ -941,6 +944,81 @@ class MetaDataSpecV1Test extends SpecTestBase
       {
          return (SECRET_VALUE);
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** App, process and report help use the same public typed shape.
+    *******************************************************************************/
+   @Test
+   void typedHelpOnEveryContainer()
+   {
+      QHelpContent help = new QHelpContent().withContentAsMarkdown("**Body**").withSummary("Tooltip").withRole(QHelpRole.APP_SCREEN);
+      String app = serverQInstance.getApps().keySet().iterator().next();
+      String process = serverQInstance.getProcesses().keySet().iterator().next();
+      serverQInstance.getApp(app).withHelpContent("help", help);
+      serverQInstance.getProcess(process).withHelpContent("help", help);
+      serverQInstance.getReport("personsReport").withHelpContent("help", help);
+      var response = Unirest.get(getBaseUrlAndPath() + "/metaData").asString();
+      assertEquals(200, response.getStatus());
+      JSONObject json = JsonUtils.toJSONObject(response.getBody());
+      for(Map.Entry<String, String> entry : Map.of("apps", app, "processes", process, "reports", "personsReport").entrySet())
+      {
+         JSONObject content = json.getJSONObject(entry.getKey()).getJSONObject(entry.getValue()).getJSONObject("helpContents").getJSONArray("help").getJSONObject(0);
+         assertEquals("Tooltip", content.getString("summary"));
+         assertEquals("MARKDOWN", content.getString("format"));
+         assertEquals("APP_SCREEN", content.getJSONArray("roles").getString(0));
+         assertThat(content.getString("contentAsHtml")).contains("<strong>Body</strong>");
+         assertFalse(content.has("permissionName"));
+         assertFalse(content.has("clientChannel"));
+      }
+   }
+
+
+   /*******************************************************************************
+    ** Navigation roles and aliases survive the full HTTP metadata response.
+    *******************************************************************************/
+   @Test
+   void testNavigationSectionsAndKeywords()
+   {
+      QAppMetaData child = new QAppMetaData().withName("navChild").withLabel("Child").withSortOrder(2).withKeyword("vendor");
+      QAppMetaData parent = new QAppMetaData().withName("navParent").withLabel("Parent").withSortOrder(1).withKeyword("old name")
+         .withChild(child).withChild(serverQInstance.getTable(TestUtils.TABLE_NAME_PERSON))
+         .withSection(new QAppSection().withName("group").withLabel("Group").withRole(QAppSectionRole.GROUP).withApp("navChild"))
+         .withSection(new QAppSection().withName("settings").withLabel("Settings").withTable(TestUtils.TABLE_NAME_PERSON));
+      child.setParentAppName(parent.getName());
+      serverQInstance.addApp(parent);
+      serverQInstance.addApp(child);
+      serverQInstance.getTable(TestUtils.TABLE_NAME_PERSON).withKeyword("contacts");
+      JSONObject json = JsonUtils.toJSONObject(getMetaDataBody());
+      JSONObject app = json.getJSONObject("apps").getJSONObject("navParent");
+      assertEquals(List.of("old name"), app.getJSONArray("keywords").toList());
+      JSONArray sections = app.getJSONArray("sections");
+      assertEquals(List.of("navChild"), sections.getJSONObject(0).getJSONArray("apps").toList());
+      assertEquals("GROUP", sections.getJSONObject(0).getString("role"));
+      assertFalse(sections.getJSONObject(0).getBoolean("collapsedByDefault"));
+      assertEquals("SETTINGS", sections.getJSONObject(1).getString("role"));
+      assertTrue(sections.getJSONObject(1).getBoolean("collapsedByDefault"));
+      JSONObject parentNode = null;
+      for(Object node : json.getJSONArray("appTree"))
+      {
+         if("navParent".equals(((JSONObject) node).getString("name")))
+         {
+            parentNode = (JSONObject) node;
+         }
+      }
+      assertThat(parentNode).isNotNull();
+      assertEquals(List.of("old name"), parentNode.getJSONArray("keywords").toList());
+      JSONArray children = parentNode.getJSONArray("children");
+      assertEquals(List.of("vendor"), children.getJSONObject(0).getJSONArray("keywords").toList());
+      assertEquals(List.of("contacts"), children.getJSONObject(1).getJSONArray("keywords").toList());
+      child.withPermissionRules(new QPermissionRules().withLevel(PermissionLevel.READ_INSERT_EDIT_DELETE_PERMISSIONS));
+      json = JsonUtils.toJSONObject(getMetaDataBody());
+      sections = json.getJSONObject("apps").getJSONObject("navParent").getJSONArray("sections");
+      assertEquals(1, sections.length());
+      assertEquals("settings", sections.getJSONObject(0).getString("name"));
+      assertEquals(List.of("navChild"), parent.getSections().get(0).getApps());
    }
 
 }

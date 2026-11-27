@@ -33,12 +33,15 @@ import com.kingsrook.qqq.backend.core.actions.ActionHelper;
 import com.kingsrook.qqq.backend.core.actions.QBackendTransaction;
 import com.kingsrook.qqq.backend.core.actions.metadata.personalization.TableMetaDataPersonalizerAction;
 import com.kingsrook.qqq.backend.core.actions.permissions.CorePermissionEnforcer;
-import com.kingsrook.qqq.backend.core.actions.permissions.FieldSecurityLockHelper;
 import com.kingsrook.qqq.backend.core.actions.permissions.TablePermissionSubType;
+import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.FieldAccessHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociatedRecordUpdate;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.RestoreWriteHelper;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.TableWriteCapabilities;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.UniqueKeyHelper;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
+import com.kingsrook.qqq.backend.core.model.actions.tables.RestoreWriteFlag;
 import com.kingsrook.qqq.backend.core.model.actions.tables.delete.DeleteInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.delete.DeleteOutput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
@@ -53,6 +56,7 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateOutput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.AdornmentType;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.Capability;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.UniqueKey;
 import com.kingsrook.qqq.backend.core.utils.CollectionUtils;
@@ -82,14 +86,26 @@ public class ReplaceAction extends AbstractQActionFunction<ReplaceInput, Replace
    @Override
    public ReplaceOutput execute(ReplaceInput input) throws QException
    {
+      CorePermissionEnforcer.checkRestoreWriteFlag(input, input.getFlags());
+
+      boolean enforce = false;
       if(input.getTableName() != null && input.getTable() != null)
       {
-         boolean enforce = input.getPerformDeletes()
+         enforce = input.getPerformDeletes()
             ? CorePermissionEnforcer.checkTablePermissions(input, TablePermissionSubType.INSERT, TablePermissionSubType.EDIT, TablePermissionSubType.DELETE)
             : CorePermissionEnforcer.checkTablePermissions(input, TablePermissionSubType.INSERT, TablePermissionSubType.EDIT);
+         if(input.getPerformDeletes())
+         {
+            TableWriteCapabilities.checkThrowing(input, Capability.TABLE_INSERT, Capability.TABLE_UPDATE, Capability.TABLE_DELETE);
+         }
+         else
+         {
+            TableWriteCapabilities.checkThrowing(input, Capability.TABLE_INSERT, Capability.TABLE_UPDATE);
+         }
+         enforce = CorePermissionEnforcer.shouldEnforceFieldAccess(input);
          if(enforce)
          {
-            FieldSecurityLockHelper.assertWritesAccessible(input.getTable(), input.getRecords());
+            FieldAccessHelper.assertWritesAllowed(input.getTable(), input.getRecords());
             if(input.getFilter() != null)
             {
                CorePermissionEnforcer.checkReadCriteria(input, null, input.getFilter(), null);
@@ -99,7 +115,19 @@ public class ReplaceAction extends AbstractQActionFunction<ReplaceInput, Replace
 
       try(CorePermissionEnforcer.AuthorizedScope ignored = CorePermissionEnforcer.openAuthorizedScope())
       {
-         return (executeInAuthorizedScope(input));
+         ReplaceOutput output = executeInAuthorizedScope(input);
+         if(enforce)
+         {
+            if(output.getInsertOutput() != null)
+            {
+               FieldAccessHelper.applyToRecords(input.getTableName(), null, output.getInsertOutput().getRecords(), "insert");
+            }
+            if(output.getUpdateOutput() != null)
+            {
+               FieldAccessHelper.applyToRecords(input.getTableName(), null, output.getUpdateOutput().getRecords(), "update");
+            }
+         }
+         return (output);
       }
    }
 
@@ -229,8 +257,14 @@ public class ReplaceAction extends AbstractQActionFunction<ReplaceInput, Replace
             deleteInput.setQueryFilter(deleteFilter);
             deleteInput.withFlags(input.getFlags());
             deleteInput.setTransaction(transaction);
-            deleteInput.setOmitDmlAudit(input.getOmitDmlAudit());
+            RestoreWriteFlag restoreWriteFlag = RestoreWriteFlag.from(input.getFlags());
+            boolean          summarizeDeletes =  restoreWriteFlag != null && !restoreWriteFlag.getPerRecordAudit() && !input.getOmitDmlAudit();
+            deleteInput.setOmitDmlAudit(input.getOmitDmlAudit() || summarizeDeletes);
             DeleteOutput deleteOutput = new DeleteAction().execute(deleteInput);
+            if(summarizeDeletes)
+            {
+               RestoreWriteHelper.writeSummaryAudit(deleteInput, "delete", deleteOutput.getDeletedRecordCount());
+            }
             requireSuccessfulRecords(deleteOutput.getRecordsWithErrors(), "DELETE");
             output.setDeleteOutput(deleteOutput);
          }

@@ -34,6 +34,7 @@ import java.util.Optional;
 import java.util.Set;
 import com.kingsrook.qqq.backend.core.actions.ActionHelper;
 import com.kingsrook.qqq.backend.core.actions.audits.DMLAuditAction;
+import com.kingsrook.qqq.backend.core.actions.collaboration.RecordReferenceSecurityHelper;
 import com.kingsrook.qqq.backend.core.actions.customizers.QCodeLoader;
 import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizerInterface;
 import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizers;
@@ -41,15 +42,18 @@ import com.kingsrook.qqq.backend.core.actions.interfaces.DeleteInterface;
 import com.kingsrook.qqq.backend.core.actions.metadata.personalization.TableMetaDataPersonalizerAction;
 import com.kingsrook.qqq.backend.core.actions.permissions.CorePermissionEnforcer;
 import com.kingsrook.qqq.backend.core.actions.permissions.TablePermissionSubType;
+import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.ClassifiedValues;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociatedRecordDiscovery;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociatedRecordUpdate;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociationJoin;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.FilterValidationHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.QueryStatManager;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.TableWriteCapabilities;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.ValidateRecordSecurityLockHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.listeners.RecordChangeEvent;
 import com.kingsrook.qqq.backend.core.actions.tables.listeners.RecordChangeListenerHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.listeners.RecordChangeType;
+import com.kingsrook.qqq.backend.core.actions.tables.listeners.TransactionalRecordChangeScope;
 import com.kingsrook.qqq.backend.core.actions.values.ValueBehaviorApplier;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
@@ -65,9 +69,11 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryOutput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
+import com.kingsrook.qqq.backend.core.model.metadata.collaboration.RecordReferenceTableMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.AdornmentType;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.Association;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.Capability;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.querystats.QueryStat;
 import com.kingsrook.qqq.backend.core.model.statusmessages.BadInputStatusMessage;
@@ -97,7 +103,7 @@ public class DeleteAction
     *******************************************************************************/
    public DeleteOutput execute(DeleteInput deleteInput) throws QException
    {
-      return execute(deleteInput, new HashSet<>());
+      return execute(deleteInput, new HashSet<>(), true);
    }
 
 
@@ -107,38 +113,65 @@ public class DeleteAction
     *******************************************************************************/
    DeleteOutput executeForAssociation(DeleteInput input, QTableMetaData parentTable, QRecord parent) throws QException
    {
-      return execute(input, new HashSet<>(Set.of(new Target(parentTable.getName(), AssociatedRecordUpdate.primaryKey(parentTable, parent)))));
+      return execute(input, new HashSet<>(Set.of(new Target(parentTable.getName(), AssociatedRecordUpdate.primaryKey(parentTable, parent)))), false);
    }
 
 
 
    /*******************************************************************************
     ** Input selection belongs to the caller, even after a failed recursive delete.
+    ** The delete a caller asks for is held to the table's capability.  The deletes
+    ** an action makes as part of another write are that action's to hold: an
+    ** update holds the stored records it is sent without before it writes, and
+    ** what a delete takes with it is the decision of the table whose record is
+    ** deleted.
     *******************************************************************************/
-   private DeleteOutput execute(DeleteInput deleteInput, Set<Target> ancestors) throws QException
+   private DeleteOutput execute(DeleteInput deleteInput, Set<Target> ancestors, boolean isCallersOwnWrite) throws QException
+   {
+      boolean preview = deleteInput.getDryRun();
+      try
+      {
+         return (executeWithPermissionChecks(deleteInput, ancestors, isCallersOwnWrite));
+      }
+      catch(QException | RuntimeException | LinkageError error)
+      {
+         TransactionalRecordChangeScope.failed(deleteInput, RecordChangeType.DELETE, preview);
+         throw (error);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Native permission checks and the complete required transaction scope.
+    *******************************************************************************/
+   private DeleteOutput executeWithPermissionChecks(DeleteInput deleteInput, Set<Target> ancestors, boolean isCallersOwnWrite) throws QException
    {
       if(deleteInput.getTableName() != null && deleteInput.getTable() != null)
       {
          if(CorePermissionEnforcer.checkTablePermissions(deleteInput, TablePermissionSubType.DELETE))
          {
-            /////////////////////////////////////////////////////////////////////////
-            // a delete filter may not read joined tables or locked fields the   //
-            // user can't (a dry run returns the matched keys, so it's a read). //
-            /////////////////////////////////////////////////////////////////////////
-            if(deleteInput.getQueryFilter() != null)
-            {
-               CorePermissionEnforcer.checkReadCriteria(deleteInput, null, deleteInput.getQueryFilter(), null);
-            }
             CorePermissionEnforcer.checkAssociatedWrites(deleteInput);
+         }
+         if(isCallersOwnWrite)
+         {
+            TableWriteCapabilities.checkThrowing(deleteInput, Capability.TABLE_DELETE);
+         }
+         if(CorePermissionEnforcer.shouldEnforceFieldAccess(deleteInput) && deleteInput.getQueryFilter() != null)
+         {
+            CorePermissionEnforcer.checkReadCriteria(deleteInput, null, deleteInput.getQueryFilter(), null);
          }
       }
 
       List<Serializable> primaryKeys = deleteInput.getPrimaryKeys() == null ? null : new ArrayList<>(deleteInput.getPrimaryKeys());
       QQueryFilter filter = deleteInput.getQueryFilter();
       QContext.pushAction(deleteInput);
-      try(CorePermissionEnforcer.AuthorizedScope ignored = CorePermissionEnforcer.openAuthorizedScope())
+      try(CorePermissionEnforcer.AuthorizedScope ignored = CorePermissionEnforcer.openAuthorizedScope();
+         TransactionalRecordChangeScope transactionScope = TransactionalRecordChangeScope.open(deleteInput, RecordChangeType.DELETE, deleteInput.getDryRun()))
       {
-         return executeInternal(deleteInput, ancestors);
+         DeleteOutput output = executeInternal(deleteInput, ancestors);
+         transactionScope.success();
+         return (output);
       }
       finally
       {
@@ -169,6 +202,7 @@ public class DeleteAction
       }
       table = TableMetaDataPersonalizerAction.execute(deleteInput);
       deleteInput.setTableMetaData(table);
+      TransactionalRecordChangeScope.verifyTarget(deleteInput);
       String         primaryKeyFieldName = table.getPrimaryKeyField();
       QFieldMetaData primaryKeyField     = table.getField(primaryKeyFieldName);
 
@@ -190,7 +224,7 @@ public class DeleteAction
          for(int i = 0; i < primaryKeys.size(); i++)
          {
             Serializable primaryKey       = primaryKeys.get(i);
-            Serializable valueAsFieldType = ValueUtils.getValueAsFieldType(primaryKeyField.getType(), primaryKey);
+            Serializable valueAsFieldType = ValueUtils.getValueAsFieldType(table, primaryKeyField, primaryKey);
             if(!Objects.equals(primaryKey, valueAsFieldType))
             {
                primaryKeys.set(i, valueAsFieldType);
@@ -208,7 +242,7 @@ public class DeleteAction
       //////////////////////////////////////////////////////////////////////
       // Validation and cascades must act on the exact selected key list. //
       //////////////////////////////////////////////////////////////////////
-      if(deleteInput.getQueryFilter() != null && (deleteInput.getDryRun() || !deleteInterface.supportsQueryFilterInput() || deleteInterface.supportsPreFetchQuery() || CollectionUtils.nullSafeHasContents(QContext.getQInstance().getTable(table.getName()).getAssociations())))
+      if(deleteInput.getQueryFilter() != null && (RecordReferenceTableMetaData.of(table) != null || deleteInput.getDryRun() || !deleteInterface.supportsQueryFilterInput() || deleteInterface.supportsPreFetchQuery() || CollectionUtils.nullSafeHasContents(QContext.getQInstance().getTable(table.getName()).getAssociations())))
       {
          LOG.debug("Selecting primary keys before validated or cascading delete", new LogPair("tableName", table.getName()));
          List<Serializable> primaryKeyList = getPrimaryKeysFromQueryFilter(deleteInput);
@@ -252,7 +286,7 @@ public class DeleteAction
       Optional<List<QRecord>> oldRecordList      = fetchOldRecords(deleteInput, deleteInterface);
       List<QRecord>           listenerOldRecords = fetchOldRecordsForListeners(deleteInput, oldRecordList);
 
-      List<QRecord>              customizerResult              = performValidations(deleteInput, oldRecordList, deleteInput.getDryRun());
+      List<QRecord>              customizerResult              = performValidationsOfThisWrite(deleteInput, oldRecordList, deleteInput.getDryRun());
       List<QRecord>              recordsWithValidationErrors   = new ArrayList<>();
       Map<Object, QRecord>       recordsWithValidationWarnings = new LinkedHashMap<>();
 
@@ -306,6 +340,7 @@ public class DeleteAction
          return (dryRunOutput);
       }
 
+      TransactionalRecordChangeScope.beforeMutation(deleteInput);
       List<QRecord> associationResults = deleteAssociations(deleteInput, ancestors);
       Set<Object> failedKeys = new HashSet<>();
       for(QRecord record : associationResults)
@@ -536,6 +571,17 @@ public class DeleteAction
     *******************************************************************************/
    public List<QRecord> performValidations(DeleteInput deleteInput, Optional<List<QRecord>> oldRecordList, boolean isPreview) throws QException
    {
+      TableWriteCapabilities.checkThrowing(deleteInput, Capability.TABLE_DELETE);
+      return (performValidationsOfThisWrite(deleteInput, oldRecordList, isPreview));
+   }
+
+
+
+   /*******************************************************************************
+    ** The validations of a delete whose capability check is its caller's.
+    *******************************************************************************/
+   private List<QRecord> performValidationsOfThisWrite(DeleteInput deleteInput, Optional<List<QRecord>> oldRecordList, boolean isPreview) throws QException
+   {
       if(oldRecordList.isEmpty())
       {
          return (null);
@@ -543,6 +589,7 @@ public class DeleteAction
 
       QTableMetaData table               = deleteInput.getTable();
       List<QRecord>  primaryKeysNotFound = validateRecordsExistAndCanBeAccessed(deleteInput, oldRecordList.get());
+      RecordReferenceSecurityHelper.validateWrites(table, oldRecordList.get(), RecordChangeType.DELETE, deleteInput.getTransaction());
 
       Map<Object, QRecord> visibleRecords = new LinkedHashMap<>();
       for(QRecord record : oldRecordList.get())
@@ -696,7 +743,7 @@ public class DeleteAction
                DeleteInput childInput = new DeleteInput(association.getAssociatedTableName()).withPrimaryKeys(childKeys)
                   .withInputSource(input.getInputSource()).withFlags(input.getFlags()).withTransaction(input.getTransaction())
                   .withOmitDmlAudit(input.getOmitDmlAudit()).withAuditContext(input.getAuditContext());
-               DeleteOutput childOutput = new DeleteAction().execute(childInput, ancestors);
+               DeleteOutput childOutput = new DeleteAction().execute(childInput, ancestors, false);
                if(CollectionUtils.nullSafeHasContents(childOutput.getRecordsWithErrors()) || childOutput.getDeletedRecordCount() != childKeys.size())
                {
                   result.addError(associationFailure(childOutput, association.getName()));
@@ -765,7 +812,7 @@ public class DeleteAction
     *******************************************************************************/
    private static Optional<List<QRecord>> fetchOldRecords(DeleteInput deleteInput, DeleteInterface deleteInterface) throws QException
    {
-      if(deleteInterface.supportsPreFetchQuery())
+      if(deleteInterface.supportsPreFetchQuery() || RecordReferenceTableMetaData.of(deleteInput.getTable()) != null)
       {
          return (queryOldRecords(deleteInput));
       }
@@ -828,6 +875,7 @@ public class DeleteAction
       }
       catch(Exception e)
       {
+         RecordChangeListenerHelper.preparationFailed(deleteInput.getTableName(), RecordChangeType.DELETE, e);
          LOG.warn("Error fetching old records for record change listeners", e, new LogPair("tableName", deleteInput.getTableName()));
          return (null);
       }
@@ -856,10 +904,15 @@ public class DeleteAction
             .withType(RecordChangeType.DELETE)
             .withRecords(deletedRecords)
             .withOldRecords(deletedRecords)
-            .withTransaction(deleteInput.getTransaction()));
+            .withTransaction(deleteInput.getTransaction()), deleteInput.getOmitRecordChangeEvents());
       }
       catch(Exception e)
       {
+         if(e instanceof RecordChangeListenerHelper.RequiredListenerException required)
+         {
+            throw (required);
+         }
+         RecordChangeListenerHelper.preparationFailed(deleteInput.getTableName(), RecordChangeType.DELETE, e);
          LOG.warn("Error preparing record change event", e, new LogPair("tableName", deleteInput.getTableName()));
       }
    }
@@ -889,14 +942,14 @@ public class DeleteAction
       }
       for(Serializable primaryKeyValue : deleteInput.getPrimaryKeys())
       {
-         primaryKeyValue = ValueUtils.getValueAsFieldType(primaryKeyField.getType(), primaryKeyValue);
+         primaryKeyValue = ValueUtils.getValueAsFieldType(table, primaryKeyField, primaryKeyValue);
          QRecord record = new QRecord().withValue(primaryKeyField.getName(), primaryKeyValue);
          if(!oldRecordKeys.contains(AssociatedRecordUpdate.primaryKey(table, record)))
          {
             recordsWithErrors.add(record);
             record.addError(new NotFoundStatusMessage(primaryKeyField.getIsHidden() || primaryKeyField.getType().needsMasked()
                ? "No record was found to delete"
-               : "No record was found to delete for " + Objects.requireNonNullElse(primaryKeyField.getLabel(), primaryKeyField.getName()) + " = " + primaryKeyValue));
+               : "No record was found to delete for " + Objects.requireNonNullElse(primaryKeyField.getLabel(), primaryKeyField.getName()) + " = " + ClassifiedValues.diagnostic(table, primaryKeyField.getName(), primaryKeyValue)));
          }
       }
 

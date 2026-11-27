@@ -157,4 +157,27 @@ public class AppMetaData implements ToSchema
       return (new LinkedHashMap<>(CollectionUtils.nonNullMap(this.wrapped.getSupplementalAppMetaData())));
    }
 
+
+
+   /*******************************************************************************
+    ** Help content by slot, filtered for the current session.
+    *******************************************************************************/
+   @OpenAPIDescription("Help entries by slot, filtered for the current session.")
+   @OpenAPIMapValueType(value = HelpContentV1.class, useRef = true, array = true)
+   public Map<String, List<HelpContentV1>> getHelpContents()
+   {
+      return (HelpContentV1.of(wrapped.getHelpContents()));
+   }
+
+
+   /*******************************************************************************
+    ** Search aliases for this navigation item.
+    *******************************************************************************/
+   @OpenAPIDescription("Search aliases (old labels, jargon, vendor names); match search on label, keywords and ancestor labels; never display")
+   @OpenAPIListItems(value = String.class)
+   public List<String> getKeywords()
+   {
+      return (this.wrapped.getKeywords());
+   }
+
 }

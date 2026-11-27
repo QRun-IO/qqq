@@ -35,6 +35,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import com.kingsrook.qqq.backend.core.actions.QBackendTransaction;
 import com.kingsrook.qqq.backend.core.actions.tables.DeleteAction;
 import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
@@ -52,6 +53,7 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryOutput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.expressions.Now;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.expressions.NowWithOffset;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.expressions.StartOfPeriod;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.expressions.ThisOrLastPeriod;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
@@ -61,6 +63,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.fields.QVirtualFieldMetaDat
 import com.kingsrook.qqq.backend.core.model.metadata.fields.functions.FieldFunction;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.functions.implementations.StringLengthFunction;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.functions.implementations.SubStringFunction;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.functions.implementations.WeekdayOfDateFunction;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.functions.implementations.WeekdayOfDateTimeFunction;
 import com.kingsrook.qqq.backend.core.model.metadata.security.RecordSecurityLock;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
@@ -727,6 +730,18 @@ public class RDBMSQueryActionTest extends RDBMSActionTest
          .hasRootCauseMessage("Unsupported unit: Hours");
       assertThatThrownBy(() -> testFunction.apply(filter -> filter.withCriteria(new QFilterCriteria("birthDate", QCriteriaOperator.LESS_THAN, ThisOrLastPeriod.last(ChronoUnit.MINUTES)))))
          .hasRootCauseMessage("Unsupported unit: Minutes");
+
+      /////////////////////////////////////////////////////////////////////////////////////
+      // StartOfPeriod: a half-open range of whole days, as a pair of >= and < criteria  //
+      /////////////////////////////////////////////////////////////////////////////////////
+      assertOneRecordWithFirstName("today", testFunction.apply(filter -> filter.withCriteria(new QFilterCriteria("birthDate", QCriteriaOperator.EQUALS, StartOfPeriod.of(StartOfPeriod.Unit.DAYS, 0)))));
+      assertOneRecordWithFirstName("yesterday", testFunction.apply(filter -> filter.withCriteria(new QFilterCriteria("birthDate", QCriteriaOperator.EQUALS, StartOfPeriod.of(StartOfPeriod.Unit.DAYS, -1)))));
+      assertTwoRecordsWithFirstNames("yesterday", "today", testFunction.apply(filter -> filter
+         .withCriteria(new QFilterCriteria("birthDate", QCriteriaOperator.GREATER_THAN_OR_EQUALS, StartOfPeriod.of(StartOfPeriod.Unit.DAYS, -1)))
+         .withCriteria(new QFilterCriteria("birthDate", QCriteriaOperator.LESS_THAN, StartOfPeriod.of(StartOfPeriod.Unit.DAYS, 1)))));
+      assertOneRecordWithFirstName("tomorrow", testFunction.apply(filter -> filter
+         .withCriteria(new QFilterCriteria("birthDate", QCriteriaOperator.GREATER_THAN_OR_EQUALS, StartOfPeriod.of(StartOfPeriod.Unit.DAYS, 1)))
+         .withCriteria(new QFilterCriteria("birthDate", QCriteriaOperator.LESS_THAN, StartOfPeriod.of(StartOfPeriod.Unit.DAYS, 2)))));
    }
 
 
@@ -1220,6 +1235,30 @@ public class RDBMSQueryActionTest extends RDBMSActionTest
 
 
    /*******************************************************************************
+    ** A WeekdayOfDate criterion runs on H2 (which has no MySQL WEEKDAY()), with
+    ** the same ISO-8601 values (Monday=1 ... Sunday=7) - #1355.
+    *******************************************************************************/
+   @Test
+   void testFilterByWeekdayOfDateOnH2() throws Exception
+   {
+      FieldFunction weekday = new FieldFunction().withFieldName("birthDate").withFunctionTypeIdentifier(WeekdayOfDateFunction.IDENTIFIER);
+
+      ////////////////////////////////////////////////////////////////////////
+      // test data: 1980-05-15 and 1981-01-01 are Thursdays (4); 1980-05-31 //
+      // is a Saturday (6); 1976-05-28 is a Friday (5)                      //
+      ////////////////////////////////////////////////////////////////////////
+      List<QRecord> thursdays = QueryAction.execute(TestUtils.TABLE_NAME_PERSON, new QQueryFilter(
+         new QFilterCriteria("birthDate", QCriteriaOperator.IN, List.of(4)).withFieldFunction(weekday)));
+      assertEquals(Set.of(2, 5), thursdays.stream().map(r -> r.getValueInteger("id")).collect(Collectors.toSet()));
+
+      List<QRecord> weekend = QueryAction.execute(TestUtils.TABLE_NAME_PERSON, new QQueryFilter(
+         new QFilterCriteria("birthDate", QCriteriaOperator.IN, List.of(6, 7)).withFieldFunction(weekday)));
+      assertEquals(Set.of(1), weekend.stream().map(r -> r.getValueInteger("id")).collect(Collectors.toSet()));
+   }
+
+
+
+   /*******************************************************************************
     **
     *******************************************************************************/
    @Test
@@ -1506,6 +1545,48 @@ public class RDBMSQueryActionTest extends RDBMSActionTest
       catch(Exception e)
       {
          return ts;
+      }
+   }
+
+
+   /*******************************************************************************
+    ** Provider-only selections must produce valid SQL without exposing internal IDs.
+    *******************************************************************************/
+   @Test
+   void testProviderOnlyProjection() throws QException
+   {
+      QueryInput input = initQueryRequest();
+      input.getTable().withVirtualField(new QVirtualFieldMetaData("provided", QFieldType.STRING)
+         .withIsQuerySelectable(true).withValueProvider(new QCodeReference(IdentityValueProvider.class)));
+      input.setFieldNamesToInclude(java.util.Set.of("provided"));
+      var records = new com.kingsrook.qqq.backend.core.actions.tables.QueryAction().execute(input).getRecords();
+      assertEquals(5, records.size());
+      assertEquals(java.util.Set.of("provided"), input.getFieldNamesToInclude());
+      for(QRecord record : records)
+      {
+         assertEquals(java.util.Set.of("provided"), record.getValues().keySet());
+         assertTrue(record.getValueString("provided").startsWith("record-"));
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Simulate a provider's batched lookup by reading each source identity.
+    *******************************************************************************/
+   public static class IdentityValueProvider implements com.kingsrook.qqq.backend.core.actions.tables.query.VirtualFieldValueProviderInterface
+   {
+      /***************************************************************************
+       ** Assert identity exists before deriving the selected value.
+       ***************************************************************************/
+      @Override
+      public void fill(QTableMetaData table, String fieldName, List<QRecord> records, QueryInput input)
+      {
+         for(QRecord record : records)
+         {
+            org.junit.jupiter.api.Assertions.assertNotNull(record.getValue(table.getPrimaryKeyField()));
+            record.setValue(fieldName, "record-" + record.getValue(table.getPrimaryKeyField()));
+         }
       }
    }
 

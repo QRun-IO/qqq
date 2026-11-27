@@ -28,32 +28,46 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import com.kingsrook.qqq.backend.core.actions.customizers.QCodeLoader;
 import com.kingsrook.qqq.backend.core.actions.permissions.CorePermissionEnforcer;
 import com.kingsrook.qqq.backend.core.actions.permissions.FieldSecurityLockHelper;
-import com.kingsrook.qqq.backend.core.actions.permissions.PermissionEnforcement;
+import com.kingsrook.qqq.backend.core.actions.permissions.PermissionsHelper;
+import com.kingsrook.qqq.backend.core.actions.permissions.SystemTablePermissions;
+import com.kingsrook.qqq.backend.core.actions.permissions.TablePermissionSubType;
+import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.FieldAccessHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
+import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.exceptions.QPermissionDeniedException;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
+import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.CriteriaOption;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterCriteria;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterOrderBy;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryOutput;
 import com.kingsrook.qqq.backend.core.model.actions.values.SearchPossibleValueSourceInput;
 import com.kingsrook.qqq.backend.core.model.actions.values.SearchPossibleValueSourceOutput;
+import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.possiblevalues.QPossibleValue;
+import com.kingsrook.qqq.backend.core.model.metadata.possiblevalues.QPossibleValuePicker;
 import com.kingsrook.qqq.backend.core.model.metadata.possiblevalues.QPossibleValueSource;
 import com.kingsrook.qqq.backend.core.model.metadata.possiblevalues.QPossibleValueSourceType;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
+import com.kingsrook.qqq.backend.core.utils.CollectionUtils;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import com.kingsrook.qqq.backend.core.utils.ValueUtils;
 import static com.kingsrook.qqq.backend.core.logging.LogUtils.logPair;
@@ -67,10 +81,13 @@ public class SearchPossibleValueSourceAction
 {
    private static final QLogger LOG = QLogger.getLogger(SearchPossibleValueSourceAction.class);
 
+   private static final int PICKER_MAX_LIMIT = 200;
+
    private static final Set<String> warnedAboutUnexpectedValueField                = Collections.synchronizedSet(new HashSet<>());
    private static final Set<String> warnedAboutUnexpectedNoOfFieldsToSearchByLabel = Collections.synchronizedSet(new HashSet<>());
 
    private QPossibleValueTranslator possibleValueTranslator;
+   private boolean enforceFieldAccess;
 
 
 
@@ -88,10 +105,25 @@ public class SearchPossibleValueSourceAction
       // under ENFORCE, a caller-supplied filter still may not use fields that  //
       // a field security lock denies on the possible-value source's table.     //
       ////////////////////////////////////////////////////////////////////////////
+      enforceFieldAccess = CorePermissionEnforcer.shouldEnforceFieldAccess(input);
       QPossibleValueSource possibleValueSource = QContext.getQInstance() == null ? null : QContext.getQInstance().getPossibleValueSource(input.getPossibleValueSourceName());
-      if(PermissionEnforcement.ENFORCE.equals(input.getPermissionEnforcement()) && possibleValueSource != null && possibleValueSource.getTableName() != null)
+      if(enforceFieldAccess && possibleValueSource != null && possibleValueSource.getTableName() != null)
       {
-         FieldSecurityLockHelper.assertCriteriaAccessible(possibleValueSource.getTableName(), null, input.getDefaultQueryFilter(), null);
+         FieldAccessHelper.assertCriteriaAllowed(possibleValueSource.getTableName(), null, input.getDefaultQueryFilter(), null, false);
+         FieldAccessHelper.assertCriteriaAllowed(possibleValueSource.getTableName(), null, input.getPickerFilter(), null, false);
+      }
+
+      //////////////////////////////////////////////////////////////////////////
+      // except for QQQ's system tables (audit, query statistics, sessions):   //
+      // a user's own search of a source over one of them (e.g., a standalone  //
+      // possible-value request) needs READ on that table, so their contents   //
+      // can't be listed through possible values by users who can't query them //
+      //////////////////////////////////////////////////////////////////////////
+      if(possibleValueSource != null && SystemTablePermissions.isSystemTable(possibleValueSource.getTableName())
+         && QInputSource.USER.equals(input.getInputSource()) && QContext.getAuthorizedActionScopeDepth() == 0
+         && !PermissionsHelper.hasTablePermission(input, possibleValueSource.getTableName(), TablePermissionSubType.READ))
+      {
+         throw (new QPermissionDeniedException("Permission denied."));
       }
 
       try(CorePermissionEnforcer.AuthorizedScope ignored = CorePermissionEnforcer.openAuthorizedScope())
@@ -114,7 +146,7 @@ public class SearchPossibleValueSourceAction
          throw new QException("Missing possible value source named [" + input.getPossibleValueSourceName() + "]");
       }
 
-      possibleValueTranslator = new QPossibleValueTranslator(QContext.getQInstance(), QContext.getQSession());
+      possibleValueTranslator = new QPossibleValueTranslator(QContext.getQInstance(), QContext.getQSession()).withFieldAccessEnforcement(enforceFieldAccess);
       SearchPossibleValueSourceOutput output = null;
       if(possibleValueSource.getType().equals(QPossibleValueSourceType.ENUM))
       {
@@ -235,6 +267,37 @@ public class SearchPossibleValueSourceAction
 
 
    /*******************************************************************************
+    ** For a table source whose id field is numeric, convert the requested ids to
+    ** that type - an id that is not a number is a bad request (rather than a
+    ** failed query).  Ids for other id types are passed through unchanged.
+    *******************************************************************************/
+   private static List<Serializable> convertIdsToNumericIdFieldType(QTableMetaData table, String idFieldName, List<Serializable> idList) throws QBadRequestException
+   {
+      QFieldMetaData idField = table.getFields() == null ? null : table.getFields().get(idFieldName);
+      if(idField == null || idField.getType() == null || !idField.getType().isNumeric())
+      {
+         return (idList);
+      }
+
+      List<Serializable> rs = new ArrayList<>();
+      for(Serializable id : idList)
+      {
+         try
+         {
+            rs.add(ValueUtils.getValueAsFieldType(idField.getType(), id));
+         }
+         catch(Exception e)
+         {
+            String message = "Id [" + id + "] is not a valid " + idField.getType().name().toLowerCase(Locale.ROOT) + " id for " + table.getLabel() + ".";
+            throw (new QBadRequestException(message, e).withFieldError("ids", message));
+         }
+      }
+      return (rs);
+   }
+
+
+
+   /*******************************************************************************
     ** The input list of ids might come through as a type that isn't the same as
     ** the type of the ids in the enum (e.g., strings from a frontend, integers
     ** in an enum).  So, this method type-converts them.
@@ -293,10 +356,253 @@ public class SearchPossibleValueSourceAction
 
 
    /*******************************************************************************
+    ** OR a criteria per search field into the filter: strings by the given
+    ** operator, ignoring case (as record search does - PostgreSQL's and H2's
+    ** LIKE are case-sensitive; QRun-IO/qqq#1339), dates/date-times by
+    ** equality, other types as integers.
+    *******************************************************************************/
+   private void addSearchCriteria(QQueryFilter queryFilter, QTableMetaData table, List<String> searchFields, String searchTerm, QCriteriaOperator stringOperator)
+   {
+      for(String valueField : CollectionUtils.nonNullList(searchFields))
+      {
+         if(enforceFieldAccess && !FieldAccessHelper.getTier(table, valueField).canQuickSearch())
+         {
+            continue;
+         }
+         try
+         {
+            QFieldMetaData field = table.getField(valueField);
+            if(field.getType().equals(QFieldType.STRING))
+            {
+               queryFilter.addCriteria(new QFilterCriteria(valueField, stringOperator, List.of(searchTerm)).withOption(CriteriaOption.CASE_INSENSITIVE));
+            }
+            else if(field.getType().equals(QFieldType.DATE))
+            {
+               LocalDate searchDate = ValueUtils.getValueAsLocalDate(searchTerm);
+               if(searchDate != null)
+               {
+                  queryFilter.addCriteria(new QFilterCriteria(valueField, QCriteriaOperator.EQUALS, searchDate));
+               }
+            }
+            else if(field.getType().equals(QFieldType.DATE_TIME))
+            {
+               Instant searchDate = ValueUtils.getValueAsInstant(searchTerm);
+               if(searchDate != null)
+               {
+                  queryFilter.addCriteria(new QFilterCriteria(valueField, QCriteriaOperator.EQUALS, searchDate));
+               }
+            }
+            else
+            {
+               Integer valueAsInteger = ValueUtils.getValueAsInteger(searchTerm);
+               if(valueAsInteger != null)
+               {
+                  queryFilter.addCriteria(new QFilterCriteria(valueField, QCriteriaOperator.EQUALS, List.of(valueAsInteger)));
+               }
+            }
+         }
+         catch(Exception e)
+         {
+            //////////////////////////////////////////////////////////////////////////////////////////
+            // write a FALSE criteria upon exceptions (e.g., type conversion fails)                 //
+            // Why are we doing this?  so a single-field query finds nothing instead of everything. //
+            //////////////////////////////////////////////////////////////////////////////////////////
+            queryFilter.addCriteria(new QFilterCriteria(valueField, QCriteriaOperator.IN, List.of()));
+         }
+      }
+      if(!queryFilter.hasAnyCriteria())
+      {
+         queryFilter.addCriteria(new QFilterCriteria(table.getPrimaryKeyField(), QCriteriaOperator.IN, List.of()));
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** A record picker page: search (CONTAINS) within the field's own filter and
+    ** the picker's filter, ordered by an offered sort, paged by keyset (primary
+    ** key order) or skip, with limit + 1 rows read to know whether more follow -
+    ** never a count.  Each option carries the picker's display values only.
+    *******************************************************************************/
+   private SearchPossibleValueSourceOutput searchPossibleValueTableForPicker(SearchPossibleValueSourceInput input, QPossibleValueSource possibleValueSource) throws QException
+   {
+      QPossibleValuePicker picker = possibleValueSource.getPicker();
+      if(picker == null)
+      {
+         throw (new QBadRequestException("Possible value source " + possibleValueSource.getName() + " does not declare a picker."));
+      }
+
+      QTableMetaData table      = QContext.getQInstance().getTable(possibleValueSource.getTableName());
+      String         primaryKey = table.getPrimaryKeyField();
+      String         idField    = StringUtils.hasContent(possibleValueSource.getOverrideIdField()) ? possibleValueSource.getOverrideIdField() : primaryKey;
+
+      QQueryFilter pickerFilter = input.getPickerFilter() == null ? new QQueryFilter() : input.getPickerFilter().clone();
+      assertPickerFilterAllowed(picker, pickerFilter);
+      List<QFilterOrderBy> orderBys = pickerOrderBys(picker, possibleValueSource, pickerFilter, primaryKey);
+      pickerFilter.setOrderBys(new ArrayList<>());
+
+      QQueryFilter queryFilter = new QQueryFilter();
+      if(input.getDefaultQueryFilter() != null)
+      {
+         queryFilter.addSubFilter(input.getDefaultQueryFilter());
+      }
+      if(CollectionUtils.nullSafeHasContents(pickerFilter.getCriteria()) || CollectionUtils.nullSafeHasContents(pickerFilter.getSubFilters()))
+      {
+         queryFilter.addSubFilter(pickerFilter);
+      }
+
+      if(input.getIdList() != null)
+      {
+         queryFilter.addCriteria(new QFilterCriteria(idField, QCriteriaOperator.IN, convertIdsToNumericIdFieldType(table, idField, input.getIdList())));
+      }
+      else if(StringUtils.hasContent(input.getSearchTerm()))
+      {
+         List<String> searchFields = CollectionUtils.nullSafeHasContents(picker.getSearchFields()) ? picker.getSearchFields() : possibleValueSource.getSearchFields();
+         QQueryFilter searchFilter = new QQueryFilter().withBooleanOperator(QQueryFilter.BooleanOperator.OR);
+         addSearchCriteria(searchFilter, table, searchFields, input.getSearchTerm().trim(), QCriteriaOperator.CONTAINS);
+         queryFilter.addSubFilter(searchFilter);
+      }
+
+      ///////////////////////////////////////////////////////////////////////////////
+      // keyset paging: ordered by the primary key alone, continue after the last  //
+      // id seen (an index range scan) instead of skipping rows (OFFSET).          //
+      ///////////////////////////////////////////////////////////////////////////////
+      int limit = Math.max(1, Math.min(PICKER_MAX_LIMIT, input.getLimit() == null ? picker.getPageSize() : input.getLimit()));
+      if(input.getAfterId() != null && orderBys.size() == 1 && primaryKey.equals(orderBys.get(0).getFieldName()))
+      {
+         QCriteriaOperator operator = orderBys.get(0).getIsAscending() ? QCriteriaOperator.GREATER_THAN : QCriteriaOperator.LESS_THAN;
+         queryFilter.addCriteria(new QFilterCriteria(primaryKey, operator, ValueUtils.getValueAsFieldType(table.getField(primaryKey).getType(), input.getAfterId())));
+      }
+      else
+      {
+         queryFilter.setSkip(input.getSkip() == null ? 0 : Math.max(0, input.getSkip()));
+      }
+      queryFilter.setLimit(limit + 1);
+      queryFilter.setOrderBys(orderBys);
+
+      QueryInput queryInput = new QueryInput();
+      queryInput.setTableName(possibleValueSource.getTableName());
+      queryInput.setFilter(queryFilter);
+      queryInput.setShouldGenerateDisplayValues(true);
+      queryInput.setShouldTranslatePossibleValues(true);
+      FieldAccessHelper.PendingExactMatch exactMatch = enforceFieldAccess ? FieldAccessHelper.assertCriteriaAllowed(table.getName(), null, queryFilter, null) : null;
+      List<QRecord> records = new QueryAction().execute(queryInput).getRecords();
+      if(enforceFieldAccess)
+      {
+         FieldAccessHelper.applyToRecords(table.getName(), null, records, "search");
+         exactMatch.complete(records.size(), "search");
+      }
+
+      SearchPossibleValueSourceOutput output = new SearchPossibleValueSourceOutput();
+      output.setHasMore(records.size() > limit);
+      if(records.size() > limit)
+      {
+         records = new ArrayList<>(records.subList(0, limit));
+      }
+
+      Set<String>                                  deniedFields  = enforceFieldAccess ? FieldSecurityLockHelper.getDeniedFieldNames(table) : Set.of();
+      Map<Serializable, Map<String, Serializable>> values        = new LinkedHashMap<>();
+      Map<Serializable, Map<String, String>>       displayValues = new LinkedHashMap<>();
+      List<Serializable>                           ids           = new ArrayList<>();
+      for(QRecord record : records)
+      {
+         Serializable id = record.getValue(idField);
+         ids.add(id);
+         Map<String, Serializable> recordValues  = new LinkedHashMap<>();
+         Map<String, String>       recordDisplay = new LinkedHashMap<>();
+         for(String fieldName : picker.getDisplayFieldNames())
+         {
+            if(deniedFields.contains(fieldName))
+            {
+               continue;
+            }
+            Serializable value = record.getValue(fieldName);
+            recordValues.put(fieldName, value);
+            String displayValue = record.getDisplayValue(fieldName);
+            if(displayValue != null && !displayValue.equals(value == null ? null : String.valueOf(value)))
+            {
+               recordDisplay.put(fieldName, displayValue);
+            }
+         }
+         values.put(id, recordValues);
+         displayValues.put(id, recordDisplay);
+      }
+
+      output.setResults(possibleValueTranslator.buildTranslatedPossibleValueList(possibleValueSource, ids));
+      output.setPickerValues(values);
+      output.setPickerDisplayValues(displayValues);
+      return (output);
+   }
+
+
+
+   /*******************************************************************************
+    ** A picker request may only filter on the picker's filter fields (so other
+    ** columns of the source table cannot be probed), by value - not by
+    ** comparison to another field.
+    *******************************************************************************/
+   private static void assertPickerFilterAllowed(QPossibleValuePicker picker, QQueryFilter filter) throws QBadRequestException
+   {
+      Set<String> allowed = new HashSet<>(CollectionUtils.nonNullList(picker.getFilterFields()));
+      for(QFilterCriteria criteria : CollectionUtils.nonNullList(filter.getCriteria()))
+      {
+         if(!allowed.contains(criteria.getFieldName()) || criteria.getOtherFieldName() != null)
+         {
+            throw (new QBadRequestException("The picker cannot filter on field: " + criteria.getFieldName()));
+         }
+      }
+      for(QQueryFilter subFilter : CollectionUtils.nonNullList(filter.getSubFilters()))
+      {
+         assertPickerFilterAllowed(picker, subFilter);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** The requested ordering when every field is an offered sort field (or the
+    ** primary key, as a tie-breaker), else the picker's first sort, else the
+    ** source's own ordering.
+    *******************************************************************************/
+   private static List<QFilterOrderBy> pickerOrderBys(QPossibleValuePicker picker, QPossibleValueSource possibleValueSource, QQueryFilter filter, String primaryKey) throws QBadRequestException
+   {
+      Set<String> allowed = new HashSet<>();
+      allowed.add(primaryKey);
+      CollectionUtils.nonNullList(picker.getSorts()).forEach(sort -> allowed.add(sort.getFieldName()));
+
+      if(CollectionUtils.nullSafeHasContents(filter.getOrderBys()))
+      {
+         for(QFilterOrderBy orderBy : filter.getOrderBys())
+         {
+            if(!allowed.contains(orderBy.getFieldName()))
+            {
+               throw (new QBadRequestException("The picker cannot sort by field: " + orderBy.getFieldName()));
+            }
+         }
+         return (new ArrayList<>(filter.getOrderBys()));
+      }
+
+      if(CollectionUtils.nullSafeHasContents(picker.getSorts()))
+      {
+         QPossibleValuePicker.Sort sort = picker.getSorts().get(0);
+         return (new ArrayList<>(List.of(new QFilterOrderBy(sort.getFieldName(), sort.getIsAscending()))));
+      }
+
+      return (new ArrayList<>(CollectionUtils.nonNullList(possibleValueSource.getOrderByFields())));
+   }
+
+
+
+   /*******************************************************************************
     **
     *******************************************************************************/
    private SearchPossibleValueSourceOutput searchPossibleValueTable(SearchPossibleValueSourceInput input, QPossibleValueSource possibleValueSource) throws QException
    {
+      if(input.getPickerRequest())
+      {
+         return (searchPossibleValueTableForPicker(input, possibleValueSource));
+      }
+
       SearchPossibleValueSourceOutput output = new SearchPossibleValueSourceOutput();
 
       QueryInput queryInput = new QueryInput();
@@ -309,7 +615,7 @@ public class SearchPossibleValueSourceAction
 
       if(input.getIdList() != null)
       {
-         queryFilter.addCriteria(new QFilterCriteria(table.getPrimaryKeyField(), QCriteriaOperator.IN, input.getIdList()));
+         queryFilter.addCriteria(new QFilterCriteria(table.getPrimaryKeyField(), QCriteriaOperator.IN, convertIdsToNumericIdFieldType(table, table.getPrimaryKeyField(), input.getIdList())));
       }
       else if(input.getLabelList() != null)
       {
@@ -343,7 +649,12 @@ public class SearchPossibleValueSourceAction
             }
          }
 
-         if(fieldNames.size() == 1)
+         fieldNames.removeIf(name -> enforceFieldAccess && !FieldAccessHelper.getTier(table, name).canQuickSearch());
+         if(fieldNames.isEmpty())
+         {
+            queryFilter.addCriteria(new QFilterCriteria(table.getPrimaryKeyField(), QCriteriaOperator.IN, List.of()));
+         }
+         else if(fieldNames.size() == 1)
          {
             queryFilter.addCriteria(new QFilterCriteria(fieldNames.get(0), QCriteriaOperator.IN, input.getLabelList()));
          }
@@ -363,49 +674,7 @@ public class SearchPossibleValueSourceAction
          String searchTerm = input.getSearchTerm();
          if(StringUtils.hasContent(searchTerm))
          {
-            for(String valueField : possibleValueSource.getSearchFields())
-            {
-               try
-               {
-                  QFieldMetaData field = table.getField(valueField);
-                  if(field.getType().equals(QFieldType.STRING))
-                  {
-                     queryFilter.addCriteria(new QFilterCriteria(valueField, QCriteriaOperator.STARTS_WITH, List.of(searchTerm)));
-                  }
-                  else if(field.getType().equals(QFieldType.DATE))
-                  {
-                     LocalDate searchDate = ValueUtils.getValueAsLocalDate(searchTerm);
-                     if(searchDate != null)
-                     {
-                        queryFilter.addCriteria(new QFilterCriteria(valueField, QCriteriaOperator.EQUALS, searchDate));
-                     }
-                  }
-                  else if(field.getType().equals(QFieldType.DATE_TIME))
-                  {
-                     Instant searchDate = ValueUtils.getValueAsInstant(searchTerm);
-                     if(searchDate != null)
-                     {
-                        queryFilter.addCriteria(new QFilterCriteria(valueField, QCriteriaOperator.EQUALS, searchDate));
-                     }
-                  }
-                  else
-                  {
-                     Integer valueAsInteger = ValueUtils.getValueAsInteger(searchTerm);
-                     if(valueAsInteger != null)
-                     {
-                        queryFilter.addCriteria(new QFilterCriteria(valueField, QCriteriaOperator.EQUALS, List.of(valueAsInteger)));
-                     }
-                  }
-               }
-               catch(Exception e)
-               {
-                  //////////////////////////////////////////////////////////////////////////////////////////
-                  // write a FALSE criteria upon exceptions (e.g., type conversion fails)                 //
-                  // Why are we doing this?  so a single-field query finds nothing instead of everything. //
-                  //////////////////////////////////////////////////////////////////////////////////////////
-                  queryFilter.addCriteria(new QFilterCriteria(valueField, QCriteriaOperator.IN, List.of()));
-               }
-            }
+            addSearchCriteria(queryFilter, table, possibleValueSource.getSearchFields(), searchTerm, QCriteriaOperator.STARTS_WITH);
          }
       }
 
@@ -421,11 +690,16 @@ public class SearchPossibleValueSourceAction
       queryFilter.setLimit(input.getLimit());
       queryFilter.setSkip(input.getSkip());
 
-      queryFilter.setOrderBys(possibleValueSource.getOrderByFields());
+      queryFilter.setOrderBys(CollectionUtils.nonNullList(possibleValueSource.getOrderByFields()).stream().filter(order -> !enforceFieldAccess || FieldAccessHelper.getTier(table, order.getFieldName()).canSort()).toList());
 
       queryInput.setFilter(queryFilter);
 
+      FieldAccessHelper.PendingExactMatch exactMatch = enforceFieldAccess ? FieldAccessHelper.assertCriteriaAllowed(table.getName(), null, queryFilter, null) : null;
       QueryOutput queryOutput = new QueryAction().execute(queryInput);
+      if(exactMatch != null)
+      {
+         exactMatch.complete(queryOutput.getRecords().size(), "search");
+      }
 
       String fieldName;
       if(StringUtils.hasContent(possibleValueSource.getOverrideIdField()))

@@ -107,6 +107,7 @@ class AssociationMetaDataHttpTest
             return instance;
          }
       }).withPort(0).withServeFrontendMaterialDashboard(false)
+         .withServeLegacyUnversionedMiddlewareAPI(true)
          .withMiddlewareVersionList(List.of(new MiddlewareVersionV1())).withJavalinConfigurationCustomizer(service::set);
       server.start();
       base = "http://localhost:" + service.get().port();

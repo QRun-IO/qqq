@@ -86,7 +86,7 @@ public class CsvExportStreamer implements ExportStreamerInterface
       {
          if(StringUtils.hasContent(exportInput.getTitleRow()))
          {
-            outputStream.write((exportInput.getTitleRow() + "\n").getBytes(StandardCharsets.UTF_8));
+            outputStream.write((QRecordToCsvAdapter.quotedCell(exportInput.getTitleRow()) + "\n").getBytes(StandardCharsets.UTF_8));
          }
 
          if(exportInput.getIncludeHeaderRow())
@@ -98,7 +98,7 @@ public class CsvExportStreamer implements ExportStreamerInterface
                {
                   outputStream.write(',');
                }
-               outputStream.write(('"' + column.getLabel() + '"').getBytes(StandardCharsets.UTF_8));
+               outputStream.write(QRecordToCsvAdapter.quotedCell(column.getLabel()).getBytes(StandardCharsets.UTF_8));
             }
             outputStream.write('\n');
          }

@@ -35,6 +35,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import com.kingsrook.qqq.backend.core.actions.metadata.MetaDataAction;
 import com.kingsrook.qqq.backend.core.actions.metadata.TableMetaDataAction;
 import com.kingsrook.qqq.backend.core.actions.permissions.PermissionsHelper;
@@ -115,6 +117,8 @@ import picocli.CommandLine.UnmatchedArgumentException;
  *******************************************************************************/
 public class QPicoCliImplementation
 {
+   private static final Pattern CRITERION_PATTERN = Pattern.compile("^\\s*(\\S+)\\s+(\\S+)(?:\\s+(.*))?$", Pattern.DOTALL);
+
    public static final int DEFAULT_QUERY_LIMIT = 20;
 
    private final QInstance qInstance;
@@ -683,23 +687,73 @@ public class QPicoCliImplementation
    /*******************************************************************************
     **
     *******************************************************************************/
-   private QQueryFilter generateQueryFilter(ParseResult subParseResult)
+   private QQueryFilter generateQueryFilter(ParseResult subParseResult) throws QException
    {
       QQueryFilter filter = new QQueryFilter();
 
       String[] criteria = subParseResult.matchedOptionValue("criteria", new String[] { });
       for(String criterion : criteria)
       {
-         // todo - parse!
-         String[]        parts          = criterion.split(" ");
-         QFilterCriteria qQueryCriteria = new QFilterCriteria();
-         qQueryCriteria.setFieldName(parts[0]);
-         qQueryCriteria.setOperator(QCriteriaOperator.valueOf(parts[1]));
-         qQueryCriteria.setValues(List.of(parts[2]));
-         filter.addCriteria(qQueryCriteria);
+         filter.addCriteria(parseCriterion(criterion));
       }
 
       return filter;
+   }
+
+
+
+   /*******************************************************************************
+    ** Parse a criterion given as a single argument, of the form
+    ** "fieldName OPERATOR value".  The field name and the operator can't contain
+    ** whitespace, but everything after them is the value - verbatim, so values
+    ** that contain spaces (e.g., "name EQUALS Export Ω") are kept whole.
+    ** Operators that don't take a value (e.g., IS_BLANK) are given only a field
+    ** name and operator.  Anything else is rejected.
+    *******************************************************************************/
+   static QFilterCriteria parseCriterion(String criterion) throws QException
+   {
+      Matcher matcher = CRITERION_PATTERN.matcher(criterion == null ? "" : criterion);
+      if(!matcher.matches())
+      {
+         throw (new QUserFacingException("Invalid criteria [" + criterion + "] - expected the form: fieldName OPERATOR value"));
+      }
+
+      String fieldName    = matcher.group(1);
+      String operatorName = matcher.group(2);
+      String value        = matcher.group(3);
+
+      QCriteriaOperator operator;
+      try
+      {
+         operator = QCriteriaOperator.valueOf(operatorName);
+      }
+      catch(IllegalArgumentException e)
+      {
+         throw (new QUserFacingException("Invalid criteria [" + criterion + "] - unrecognized operator [" + operatorName + "]"));
+      }
+
+      QFilterCriteria qQueryCriteria = new QFilterCriteria().withFieldName(fieldName).withOperator(operator);
+
+      boolean operatorTakesValue = switch(operator)
+      {
+         case IS_BLANK, IS_NOT_BLANK, TRUE, FALSE -> false;
+         default -> true;
+      };
+
+      if(operatorTakesValue)
+      {
+         if(value == null || value.isEmpty())
+         {
+            throw (new QUserFacingException("Invalid criteria [" + criterion + "] - operator [" + operatorName + "] requires a value"));
+         }
+         qQueryCriteria.setValues(List.of(value));
+      }
+      else if(value != null && !value.isEmpty())
+      {
+         throw (new QUserFacingException("Invalid criteria [" + criterion + "] - operator [" + operatorName + "] does not take a value"));
+      }
+
+      return (qQueryCriteria);
    }
 
 

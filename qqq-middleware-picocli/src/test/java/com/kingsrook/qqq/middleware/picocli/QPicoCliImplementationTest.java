@@ -32,7 +32,13 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
+import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
+import com.kingsrook.qqq.backend.core.exceptions.QUserFacingException;
+import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterCriteria;
+import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.Capability;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
@@ -250,6 +256,69 @@ class QPicoCliImplementationTest
       assertNotNull(countResult);
       count = countResult.getInt("count");
       assertEquals(1, count);
+   }
+
+
+
+   /*******************************************************************************
+    ** test that a criteria value containing spaces (and non-ascii characters) is
+    ** kept whole, not truncated at the first space.
+    *******************************************************************************/
+   @Test
+   public void test_tableCountCriteriaValueWithSpaces() throws Exception
+   {
+      new InsertAction().execute(new InsertInput("person").withRecords(List.of(
+         new QRecord().withValue("firstName", "Export Ω").withValue("lastName", "Spaced").withValue("email", "spaced@example.com"),
+         new QRecord().withValue("firstName", "Export").withValue("lastName", "Plain").withValue("email", "plain@example.com"))));
+
+      TestOutput testOutput = testCli("person", "count", "--criteria", "firstName EQUALS Export Ω");
+      assertEquals(1, JsonUtils.toJSONObject(testOutput.getOutput()).getInt("count"));
+
+      testOutput = testCli("person", "count", "--criteria", "firstName EQUALS Export");
+      assertEquals(1, JsonUtils.toJSONObject(testOutput.getOutput()).getInt("count"));
+
+      testOutput = testCli("person", "count", "--criteria", "firstName STARTS_WITH Export ");
+      assertEquals(1, JsonUtils.toJSONObject(testOutput.getOutput()).getInt("count"));
+
+      testOutput = testCli("person", "count", "--criteria", "firstName IS_BLANK");
+      assertEquals(0, JsonUtils.toJSONObject(testOutput.getOutput()).getInt("count"));
+   }
+
+
+
+   /*******************************************************************************
+    ** test parsing of criteria strings.
+    *******************************************************************************/
+   @Test
+   public void test_parseCriterion() throws Exception
+   {
+      QFilterCriteria criterion = QPicoCliImplementation.parseCriterion("name EQUALS Export Ω");
+      assertEquals("name", criterion.getFieldName());
+      assertEquals(QCriteriaOperator.EQUALS, criterion.getOperator());
+      assertEquals(List.of("Export Ω"), criterion.getValues());
+
+      //////////////////////////////////////////////////////////////////////////////
+      // inner whitespace in the value is preserved - only the separator is eaten //
+      //////////////////////////////////////////////////////////////////////////////
+      assertEquals(List.of("a  b   c "), QPicoCliImplementation.parseCriterion("name  LIKE   a  b   c ").getValues());
+      assertEquals(List.of("x y"), QPicoCliImplementation.parseCriterion("name EQUALS x y").getValues());
+
+      criterion = QPicoCliImplementation.parseCriterion("name IS_NOT_BLANK");
+      assertEquals(QCriteriaOperator.IS_NOT_BLANK, criterion.getOperator());
+      assertTrue(criterion.getValues() == null || criterion.getValues().isEmpty());
+
+      for(String malformed : new String[] { "", "   ", "name", "name EQUALS", "name EQUALS ", "name NOT_AN_OPERATOR value", "name IS_BLANK value" })
+      {
+         try
+         {
+            QPicoCliImplementation.parseCriterion(malformed);
+            fail("Expected malformed criteria to be rejected: [" + malformed + "]");
+         }
+         catch(QUserFacingException e)
+         {
+            assertThat(e.getMessage()).contains("Invalid criteria");
+         }
+      }
    }
 
 

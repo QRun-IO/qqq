@@ -205,6 +205,39 @@ views, sharing, audits and bulk processes, now `clientCapabilities`) are closed 
 
 ## 7. Authentication for CLI, TUI and native clients
 
+**Server-mediated terminal login (1.13.0): the default for a CLI or TUI.** When `GET /version`
+lists `terminalLogin` (on by default, with every authentication type), sign in through the
+browser with no identity provider client, redirect URI or configuration of the terminal's own:
+1. Make a PKCE verifier (43-128 base64url characters, e.g. 32 random bytes) and its S256
+   challenge (base64url SHA-256, no padding). `POST /terminalLogin` with
+   `{"codeChallenge", "codeChallengeMethod": "S256", "clientName"?, "clientHost"?}` and your
+   `X-QQQ-Client` channel. The answer has `pollToken`, `userCode` (`XXXX-XXXX`),
+   `verificationPath`, `verificationUrl`, `expiresIn` (300) and `interval` (2).
+2. Show the user `verificationUrl` and `userCode` (open the browser when you can). The page asks
+   the user to sign in if needed and to confirm the code: the Next UI's `/terminal-login`, else the
+   server's built-in `/qqq/v1/terminalLogin/authorize`.
+3. Poll `POST /terminalLogin/poll` with `{"pollToken", "codeVerifier"}` every `interval` seconds
+   while `status` is `PENDING`. `APPROVED` carries `sessionUUID`, `authType` and `user`;
+   `DENIED` and `EXPIRED` end the login. Any answer but `PENDING` is given once: a later poll is
+   `401`, as is a wrong token or verifier.
+4. Send `Authorization: Bearer {sessionUUID}` on every later call, store it like a token
+   (keychain or a 0600 file), and `POST /logout` with it to sign out. It is a session of its own:
+   signing the terminal out never signs the browser out, and the reverse.
+
+Browser side (for frontend authors): `GET /terminalLogin/lookup?userCode=` describes a pending
+login (client name, host and channel; `404` when unknown or expired). The Next UI signs the user
+in with its usual OAuth2 flow and posts the fresh `code`, `codeVerifier` and `redirectUri` (or, for
+Auth0, the `accessToken`) to `POST /terminalLogin/complete` with the `userCode` instead of to
+`/manageSession`: the server makes a new session for the terminal (its own stored session and
+refresh token) and sets no cookie, so the browser's session is untouched. Other dashboards, and
+MOCK, FULLY_ANONYMOUS and TABLE_BASED servers, approve from the signed-in session with
+`POST /terminalLogin/approve` and the header `X-QQQ-Terminal-Approve: 1` (CSRF protection).
+`POST /terminalLogin/deny` refuses. Every route answers `Cache-Control: no-store`, is rate limited
+per client (`429`), and is `404` when the server turned the feature off
+(`QApplicationJavalinServer.withTerminalLoginEnabled(false)`). Pending logins live in the memory
+of the node that started them: behind a load balancer with several nodes, route
+`/qqq/v1/terminalLogin` with sticky sessions.
+
 **Configured native cookie sessions (1.9.0).** When `GET /version` advertises
 `nativeSessionLogin` and OAuth2 authentication metadata includes
 `values.nativeSessionLogin`, use the [explicit native session contract](NATIVE-SESSION-LOGIN.md).

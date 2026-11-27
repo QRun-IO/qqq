@@ -961,4 +961,55 @@ public class TableBasedAuthenticationModule implements QAuthenticationModuleInte
       }
    }
 
+
+
+   /*******************************************************************************
+    ** Server-mediated terminal login: a new session row (new uuid) for the
+    ** approving session's user, so ending either session never ends the other.
+    *******************************************************************************/
+   @Override
+   public QSession createTerminalSession(QInstance qInstance, QSession approvingSession) throws QAuthenticationException
+   {
+      TableBasedAuthenticationMetaData metaData = (TableBasedAuthenticationMetaData) qInstance.getAuthentication();
+      if(approvingSession == null || !StringUtils.hasContent(approvingSession.getUuid()))
+      {
+         throw (new QAuthenticationException("A stored session is required to approve a terminal login."));
+      }
+
+      QSession contextSessionBefore = QContext.getQSession();
+      String   newUuid              = UUID.randomUUID().toString();
+      try
+      {
+         QContext.setQSession(chickenAndEggSession);
+         QRecord approvingRow = new GetAction().executeForRecord(new GetInput(metaData.getSessionTableName())
+            .withUniqueKey(Map.of(metaData.getSessionTableUuidField(), approvingSession.getUuid())));
+         if(approvingRow == null)
+         {
+            throw (new QAuthenticationException("Session not found."));
+         }
+
+         InsertOutput insertOutput = new InsertAction().execute(new InsertInput(metaData.getSessionTableName()).withRecords(List.of(new QRecord()
+            .withValue(metaData.getSessionTableUuidField(), newUuid)
+            .withValue(metaData.getSessionTableAccessTimestampField(), Instant.now())
+            .withValue(metaData.getSessionTableUserIdField(), approvingRow.getValue(metaData.getSessionTableUserIdField())))));
+         if(CollectionUtils.nullSafeHasContents(insertOutput.getRecords().get(0).getErrors()))
+         {
+            throw (new QAuthenticationException("Could not create a terminal session."));
+         }
+      }
+      catch(QAuthenticationException e)
+      {
+         throw (e);
+      }
+      catch(QException e)
+      {
+         throw (new QAuthenticationException("Could not create a terminal session.", e));
+      }
+      finally
+      {
+         QContext.setQSession(contextSessionBefore);
+      }
+      return (createSession(qInstance, Map.of(SESSION_UUID_KEY, newUuid)));
+   }
+
 }

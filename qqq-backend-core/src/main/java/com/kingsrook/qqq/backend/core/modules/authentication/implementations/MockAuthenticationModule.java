@@ -23,6 +23,7 @@ package com.kingsrook.qqq.backend.core.modules.authentication.implementations;
 
 import java.io.Serializable;
 import java.util.Map;
+import java.util.UUID;
 import com.kingsrook.qqq.backend.core.actions.customizers.QCodeLoader;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QAuthenticationException;
@@ -200,6 +201,17 @@ public class MockAuthenticationModule implements QAuthenticationModuleInterface
          logger.warn("Error getting customizer.", e);
          return (null);
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** Server-mediated terminal login: a new mock session with its own uuid.
+    *******************************************************************************/
+   @Override
+   public QSession createTerminalSession(QInstance qInstance, QSession approvingSession) throws QAuthenticationException
+   {
+      return (createSession(qInstance, Map.of("sessionUUID", UUID.randomUUID().toString())));
    }
 
 }

@@ -41,6 +41,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.reporting.QReportView;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.utils.JsonUtils;
+import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import com.kingsrook.qqq.backend.core.utils.memoization.Memoization;
 
 
@@ -270,12 +271,23 @@ public class JsonExportStreamer implements ExportStreamerInterface
     *******************************************************************************/
    String getLabelForJson(QFieldMetaData field)
    {
+      ////////////////////////////////////////////////////////////////////////////
+      // a missing or blank label falls back to the field name (a blank key is  //
+      // never useful).                                                         //
+      ////////////////////////////////////////////////////////////////////////////
+      if(!StringUtils.hasContent(field.getLabel()))
+      {
+         return (field.getName());
+      }
+
       //////////////////////////////////////////////////////////////////////////
       // memoize, to avoid running these regex/replacements millions of times //
+      // - keyed by the label (which is all the result depends on), not the   //
+      // field name - as views can give the same field name different labels. //
       //////////////////////////////////////////////////////////////////////////
-      Optional<String> result = fieldLabelMemoization.getResult(field.getName(), fieldName ->
+      Optional<String> result = fieldLabelMemoization.getResult(field.getLabel(), label ->
       {
-         String labelForJson = field.getLabel().replace(" ", "");
+         String labelForJson = label.replace(" ", "");
 
          /////////////////////////////////////////////////////////////////////////////
          // now fix up any field-name-parts after the table: portion of a join name //
@@ -323,7 +335,6 @@ public class JsonExportStreamer implements ExportStreamerInterface
             labelForJson = colonThenOneCapMatcher.replaceAll(m -> m.group(1) + m.group(2).toLowerCase() + m.group(3));
          }
 
-         System.out.println("Label: " + labelForJson);
          return (labelForJson);
       });
 

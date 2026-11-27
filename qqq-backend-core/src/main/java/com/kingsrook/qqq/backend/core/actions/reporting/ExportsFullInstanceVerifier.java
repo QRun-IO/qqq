@@ -36,6 +36,7 @@ import com.kingsrook.qqq.backend.core.model.actions.reporting.ReportDestination;
 import com.kingsrook.qqq.backend.core.model.actions.reporting.ReportFormat;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
+import com.kingsrook.qqq.backend.core.model.metadata.QBackendMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.Capability;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.ExposedJoin;
@@ -69,7 +70,18 @@ public class ExportsFullInstanceVerifier
       Map<Pair<String, String>, Exception> caughtExceptions = new LinkedHashMap<>();
       for(QTableMetaData table : tables)
       {
-         if(table.isCapabilityEnabled(QContext.getQInstance().getBackendForTable(table.getName()), Capability.TABLE_QUERY))
+         ////////////////////////////////////////////////////////////////////////////
+         // a table on a variant backend can't be queried without a variant chosen //
+         // in the session - skip it (exports fail when their query fails).        //
+         ////////////////////////////////////////////////////////////////////////////
+         QBackendMetaData backend = QContext.getQInstance().getBackendForTable(table.getName());
+         if(backend != null && Boolean.TRUE.equals(backend.getUsesVariants()))
+         {
+            LOG.info("Skipping export verification of a table on a variant backend", logPair("tableName", table.getName()));
+            continue;
+         }
+
+         if(table.isCapabilityEnabled(backend, Capability.TABLE_QUERY))
          {
             LOG.info("Verifying Exports on table", logPair("tableName", table.getName()));
 

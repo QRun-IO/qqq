@@ -27,6 +27,7 @@ import java.util.concurrent.TimeUnit;
 import com.kingsrook.qqq.backend.core.actions.reporting.BufferedRecordPipe;
 import com.kingsrook.qqq.backend.core.actions.reporting.RecordPipe;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.exceptions.QUserFacingException;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.utils.SleepUtils;
 import com.kingsrook.qqq.backend.core.utils.lambdas.UnsafeFunction;
@@ -60,6 +61,13 @@ public class AsyncRecordPipeLoop
 
    private Integer minRecordsToConsume = 10;
    private String  forcedJobUUID;
+
+   ////////////////////////////////////////////////////////////////////////////
+   // the callback of the job this loop runs within (e.g., a process step or //
+   // report) - if cancellation of that job is requested, the loop stops,    //
+   // cancelling its supplier job and terminating its pipe.                  //
+   ////////////////////////////////////////////////////////////////////////////
+   private AsyncJobCallback parentCallback;
 
    //////////////////////////////////////////////////////////////
    // feature flag - see class javadoc and usages inline below //
@@ -138,6 +146,8 @@ public class AsyncRecordPipeLoop
 
          while(jobState.equals(AsyncJobState.RUNNING))
          {
+            throwIfParentCancelled();
+
             if(recordPipe.countAvailableRecords() < minRecordsToConsume)
             {
                ///////////////////////////////////////////////////////////////
@@ -217,6 +227,7 @@ public class AsyncRecordPipeLoop
          {
             throw (new QException("Job failed with an error", asyncJobStatus.getCaughtException()));
          }
+         throwIfParentCancelled();
 
          ///////////////////////////////////////////////////////////////////////////////////////////
          // send the final records to the consumer                                                //
@@ -254,6 +265,32 @@ public class AsyncRecordPipeLoop
          }
          throw e;
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** if the parent job has been asked to cancel, stop (the catch in run cancels
+    ** the supplier job and terminates the pipe).
+    *******************************************************************************/
+   private void throwIfParentCancelled() throws QException
+   {
+      if(parentCallback != null && parentCallback.wasCancelRequested())
+      {
+         throw (new QUserFacingException("The job was cancelled."));
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for parentCallback - the callback of the job this loop runs
+    ** within, whose cancellation the loop observes (and passes to its supplier).
+    *******************************************************************************/
+   public AsyncRecordPipeLoop withParentCallback(AsyncJobCallback parentCallback)
+   {
+      this.parentCallback = parentCallback;
+      return (this);
    }
 
 

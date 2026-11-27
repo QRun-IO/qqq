@@ -610,12 +610,19 @@ public class SearchPossibleValueSourceAction
 
       QTableMetaData table = QContext.getQInstance().getTable(possibleValueSource.getTableName());
 
+      //////////////////////////////////////////////////////////////////////////////
+      // the id of a possible value is the overrideIdField when one is configured //
+      // (else the primary key) - use that same field for selected-id lookups,    //
+      // as is done for the ids extracted from the results below.                 //
+      //////////////////////////////////////////////////////////////////////////////
+      String idField = StringUtils.hasContent(possibleValueSource.getOverrideIdField()) ? possibleValueSource.getOverrideIdField() : table.getPrimaryKeyField();
+
       QQueryFilter queryFilter = new QQueryFilter();
       queryFilter.setBooleanOperator(QQueryFilter.BooleanOperator.OR);
 
       if(input.getIdList() != null)
       {
-         queryFilter.addCriteria(new QFilterCriteria(table.getPrimaryKeyField(), QCriteriaOperator.IN, convertIdsToNumericIdFieldType(table, table.getPrimaryKeyField(), input.getIdList())));
+         queryFilter.addCriteria(new QFilterCriteria(idField, QCriteriaOperator.IN, convertIdsToNumericIdFieldType(table, idField, input.getIdList())));
       }
       else if(input.getLabelList() != null)
       {
@@ -628,7 +635,7 @@ public class SearchPossibleValueSourceAction
          {
             if("id".equals(valueField))
             {
-               fieldNames.add(table.getPrimaryKeyField());
+               fieldNames.add(idField);
             }
             else if("label".equals(valueField))
             {
@@ -701,17 +708,7 @@ public class SearchPossibleValueSourceAction
          exactMatch.complete(queryOutput.getRecords().size(), "search");
       }
 
-      String fieldName;
-      if(StringUtils.hasContent(possibleValueSource.getOverrideIdField()))
-      {
-         fieldName = possibleValueSource.getOverrideIdField();
-      }
-      else
-      {
-         fieldName = table.getPrimaryKeyField();
-      }
-
-      List<Serializable>      ids             = queryOutput.getRecords().stream().map(r -> r.getValue(fieldName)).toList();
+      List<Serializable>      ids             = queryOutput.getRecords().stream().map(r -> r.getValue(idField)).toList();
       List<QPossibleValue<?>> qPossibleValues = possibleValueTranslator.buildTranslatedPossibleValueList(possibleValueSource, ids);
       output.setResults(qPossibleValues);
 

@@ -730,7 +730,7 @@ public class CronDescriber
                {
                   yield (value + "nd");
                }
-               else if(value % 10 == 3)
+               else if(value % 10 == 3 && value != 13)
                {
                   yield (value + "rd");
                }

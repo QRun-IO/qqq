@@ -373,6 +373,14 @@ public class RDBMSQueryAction extends AbstractRDBMSAction implements QueryInterf
             sql.append(" OFFSET ").append(filter.getSkip());
          }
       }
+      else if(filter != null && filter.getSkip() != null && filter.getSkip() > 0)
+      {
+         //////////////////////////////////////////////////////////////////////////
+         // a skip without a limit must still skip.  several dialects (MySQL,    //
+         // SQLite) only allow OFFSET after a LIMIT, so give a no-op upper bound. //
+         //////////////////////////////////////////////////////////////////////////
+         sql.append(" LIMIT ").append(Integer.MAX_VALUE).append(" OFFSET ").append(filter.getSkip());
+      }
 
       if(queryInput.getLockMode() == QueryLockMode.FOR_UPDATE_SKIP_LOCKED)
       {

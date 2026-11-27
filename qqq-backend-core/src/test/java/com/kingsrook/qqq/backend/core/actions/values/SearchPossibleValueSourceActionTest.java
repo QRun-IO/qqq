@@ -34,6 +34,7 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
 import com.kingsrook.qqq.backend.core.model.actions.values.SearchPossibleValueSourceInput;
 import com.kingsrook.qqq.backend.core.model.actions.values.SearchPossibleValueSourceOutput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.possiblevalues.QPossibleValueSource;
 import com.kingsrook.qqq.backend.core.modules.backend.implementations.memory.MemoryRecordStore;
 import com.kingsrook.qqq.backend.core.utils.TestUtils;
@@ -251,6 +252,31 @@ class SearchPossibleValueSourceActionTest extends BaseTest
       assertEquals(2, output.getResults().size());
       assertThat(output.getResults()).anyMatch(pv -> pv.getId().equals(2) && pv.getLabel().equals("Square"));
       assertThat(output.getResults()).anyMatch(pv -> pv.getId().equals(3) && pv.getLabel().equals("Circle"));
+   }
+
+
+
+   /*******************************************************************************
+    ** A table PVS with an overrideIdField must look up selected ids (idList) by
+    ** that field - not by the (integer) primary key (#544).
+    *******************************************************************************/
+   @Test
+   void testSearchPvsAction_tableByIdsWithOverrideIdField() throws QException
+   {
+      QContext.getQInstance().getPossibleValueSource(TestUtils.POSSIBLE_VALUE_SOURCE_SHAPE)
+         .withIdType(QFieldType.STRING)
+         .withOverrideIdField("name");
+
+      SearchPossibleValueSourceOutput output = getSearchPossibleValueSourceOutputByIds(List.of((Serializable) "Square", "Circle"), TestUtils.POSSIBLE_VALUE_SOURCE_SHAPE);
+      assertEquals(2, output.getResults().size());
+      assertThat(output.getResults()).anyMatch(pv -> pv.getId().equals("Square") && pv.getLabel().equals("Square"));
+      assertThat(output.getResults()).anyMatch(pv -> pv.getId().equals("Circle") && pv.getLabel().equals("Circle"));
+
+      ////////////////////////////////////////////////////////////////
+      // search results carry the same override ids as the lookup   //
+      ////////////////////////////////////////////////////////////////
+      output = getSearchPossibleValueSourceOutput("Squ", TestUtils.POSSIBLE_VALUE_SOURCE_SHAPE);
+      assertThat(output.getResults()).anyMatch(pv -> pv.getId().equals("Square"));
    }
 
 

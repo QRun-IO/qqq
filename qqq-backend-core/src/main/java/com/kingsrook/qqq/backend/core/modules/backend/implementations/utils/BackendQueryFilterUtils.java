@@ -896,6 +896,19 @@ public class BackendQueryFilterUtils
             {
                continue;
             }
+
+            /////////////////////////////////////////////////////////////////////////
+            // nulls sort low (first when ascending, last when descending), as in  //
+            // H2/MySQL - rather than failing to compare them against a value.     //
+            /////////////////////////////////////////////////////////////////////////
+            if(valueA == null)
+            {
+               return (orderBy.getIsAscending() ? -1 : 1);
+            }
+            else if(valueB == null)
+            {
+               return (orderBy.getIsAscending() ? 1 : -1);
+            }
             else if(isGreaterThan(valueA, valueB))
             {
                return (orderBy.getIsAscending() ? -1 : 1);

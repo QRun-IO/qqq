@@ -34,7 +34,8 @@ public class CacheUseCase implements Cloneable
 {
 
    /***************************************************************************
-    **
+    ** Cache use-case types.  Note: only UNIQUE_KEY_TO_UNIQUE_KEY is implemented;
+    ** QInstanceValidator rejects the other (declared, but unimplemented) types.
     ***************************************************************************/
    public enum Type
    {
@@ -46,7 +47,7 @@ public class CacheUseCase implements Cloneable
 
 
    private Type    type;
-   private boolean cacheSourceMisses = false; // whether or not, if a "miss" happens in the SOURCE, if that fact gets cached.
+   private boolean cacheSourceMisses = false; // whether or not, if a "miss" happens in the SOURCE, if that fact gets cached.  not implemented - true is rejected by QInstanceValidator.
 
    //////////////////////////
    // for UNIQUE_KEY types //

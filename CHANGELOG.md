@@ -151,6 +151,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the per-RC Next waiver owner-approval gate by owner decision on 2026-10-13; releases no longer require a comment on #798. The seven Next-owned successor features report missing/pending acceptance evidence without blocking releases. Failed tests and invalid supplied receipts still block strict coverage; non-Next requirements are unchanged.
 
 ### Fixed
+- **Record security on joined tables (#887):** a query that explicitly joins, or filters through, a table whose own record security lock walks a join chain the main table's lock also uses no longer writes that lock's criteria into an ON clause that references an alias defined later in the FROM clause. Scoped (non-all-access) sessions got `missing FROM-clause entry` on PostgreSQL (`Column ... not found` on H2). `JoinsContext` now re-uses a query join for that chain only when it hangs off the alias being walked, puts the criteria on the join that defines the alias, and gives a colliding security join a prefixed unique alias (`sj2_<alias>`). Also released as 4.0.1.
 - **Model/table API: a malformed primary key in the path (`GET /api/v1/order/none`) returns 404.** A key that cannot be a value of a numeric (integer or long) primary key field names no record. `get`, `update` and `delete` threw a backend query error and answered 500; they now throw `QNotFoundException` before reaching the backend.
 - **MongoDB results are typed, and no longer depend on the host's time zone** (#520, #530). Query and Aggregate no longer hand back BSON wrapper classes: `Decimal128` is a `BigDecimal` and `Binary` is a `byte[]` (also inside nested documents and lists). A `DATE` or `TIME` value, which MongoDB holds as a UTC instant, is read back as a `LocalDate`/`LocalTime` interpreted in UTC, so the same stored value reads the same on every host. An aggregate's average of an `INTEGER` or `LONG` field is a decimal unless the `Aggregate` names a type, which is now honored as given; a `COUNT` of a temporal or boolean field is a number.
 - **MongoDB Aggregate honors `AggregateInput.limit`, orders by what it groups by, and cleans up its timeout** (#521, #522). The limit is applied to the grouped results (zero returns none; a negative limit is refused). A plain order-by on a group-by field sorts on the group key, an order-by on an aggregate that was not selected is still computed for the sort, and an order-by on a field that is not a selected group-by is refused rather than silently ignored. The timeout task is cancelled when the aggregate returns nothing or fails, not only after a first result.
@@ -514,6 +515,11 @@ The seven affected Next contracts remain pending. Stable `4.0.0` remains availab
   explicitly; `withServeFrontendMaterialDashboard(true)` alone keeps Material (Next is then not served
   at the same root). Hosting both requires Material at another path. Deep links differ: Material uses
   `/<app>/<table>/<id>`, Next uses `/app/<table>/<id>`.
+
+## [4.0.1] - 2026-10-23
+
+### Fixed
+- **Record security on joined tables (#887):** a query that explicitly joins, or filters through, a table whose own record security lock walks a join chain the main table's lock also uses no longer writes that lock's criteria into an ON clause that references an alias defined later in the FROM clause. Scoped (non-all-access) sessions got `missing FROM-clause entry` on PostgreSQL (`Column ... not found` on H2). `JoinsContext` now re-uses a query join for that chain only when it hangs off the alias being walked, puts the criteria on the join that defines the alias, and gives a colliding security join a prefixed unique alias (`sj2_<alias>`).
 
 ## [4.0.0] - 2026-09-24
 

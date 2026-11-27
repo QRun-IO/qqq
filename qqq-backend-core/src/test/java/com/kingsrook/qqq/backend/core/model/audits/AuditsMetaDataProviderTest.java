@@ -155,14 +155,14 @@ class AuditsMetaDataProviderTest extends BaseTest
       new AuditsMetaDataProvider().withDefineRecordScreens(true).defineAll(qInstance, TestUtils.MEMORY_BACKEND_NAME, null);
 
       QTableMetaData audit = qInstance.getTable(AuditsMetaDataProvider.TABLE_NAME_AUDIT);
-      assertEquals(List.of("audit", AuditsMetaDataProvider.FIELD_CHANGES_SECTION_NAME), audit.getSections().stream().map(QFieldSection::getName).toList());
+      assertEquals(List.of("audit", AuditsMetaDataProvider.FIELD_CHANGES_SECTION_NAME, "dates"), audit.getSections().stream().map(QFieldSection::getName).toList());
       String widgetName = audit.getSection(AuditsMetaDataProvider.FIELD_CHANGES_SECTION_NAME).getWidgetName();
       assertEquals(WidgetType.CHILD_RECORD_LIST.getType(), qInstance.getWidget(widgetName).getType());
       assertEquals("Table", audit.getField("auditTableId").getLabel());
 
       QTableMetaData detail = qInstance.getTable(AuditsMetaDataProvider.TABLE_NAME_AUDIT_DETAIL);
       assertEquals(List.of("fieldName"), detail.getRecordLabelFields());
-      assertEquals(List.of("change"), detail.getSections().stream().map(QFieldSection::getName).toList());
+      assertEquals(List.of("change", "dates"), detail.getSections().stream().map(QFieldSection::getName).toList());
 
       for(String tableName : List.of(AuditsMetaDataProvider.TABLE_NAME_AUDIT_TABLE, AuditsMetaDataProvider.TABLE_NAME_AUDIT_USER))
       {

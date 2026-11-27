@@ -21,6 +21,7 @@
 package com.kingsrook.qqq.esb.outbox;
 
 
+import com.kingsrook.qqq.backend.core.model.metadata.fields.DynamicDefaultValueBehavior;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
@@ -53,6 +54,7 @@ public final class EsbOutboxTable
    public static final String FIELD_LEASE_EXPIRES_AT = "leaseExpiresAt";
    public static final String FIELD_LAST_ERROR       = "lastError";
    public static final String FIELD_CREATE_DATE      = "createDate";
+   public static final String FIELD_MODIFY_DATE      = "modifyDate";
    public static final String FIELD_SENT_AT          = "sentAt";
 
    public static final String STATUS_PENDING = "PENDING";
@@ -96,6 +98,7 @@ public final class EsbOutboxTable
          .withField(new QFieldMetaData(FIELD_LEASE_EXPIRES_AT, QFieldType.DATE_TIME).withBackendName("lease_expires_at"))
          .withField(new QFieldMetaData(FIELD_LAST_ERROR, QFieldType.TEXT).withBackendName("last_error"))
          .withField(new QFieldMetaData(FIELD_CREATE_DATE, QFieldType.DATE_TIME).withBackendName("created_at"))
+         .withField(new QFieldMetaData(FIELD_MODIFY_DATE, QFieldType.DATE_TIME).withBackendName("modify_date").withIsEditable(false).withBehavior(DynamicDefaultValueBehavior.MODIFY_DATE))
          .withField(new QFieldMetaData(FIELD_SENT_AT, QFieldType.DATE_TIME).withBackendName("sent_at")));
    }
 

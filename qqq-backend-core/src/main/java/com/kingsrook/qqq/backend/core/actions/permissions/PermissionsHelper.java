@@ -48,6 +48,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.dashboard.QWidgetMetaDataInterface;
 import com.kingsrook.qqq.backend.core.model.metadata.layout.QAppMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.ClientChannelsMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.permissions.DeclaredPermissionsMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.DenyBehavior;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.MetaDataWithName;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.MetaDataWithPermissionRules;
@@ -297,6 +298,33 @@ public class PermissionsHelper
             return getPermissionDeniedCheckResult(rules);
          }
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** An input of the kind the action itself would use - insert, edit and delete
+    ** take their write input, read takes a query - for callers that check a table
+    ** permission on behalf of an action they are not running (bulk processes, use
+    ** the table's permission). A table's custom permission checker can then tell
+    ** what is being asked, as it can for the real action.
+    *******************************************************************************/
+   public static AbstractTableActionInput tableActionInputFor(String tableName, TablePermissionSubType permissionSubType)
+   {
+      if(permissionSubType == null)
+      {
+         AbstractTableActionInput untyped = new AbstractTableActionInput();
+         untyped.setTableName(tableName);
+         return (untyped);
+      }
+
+      return (switch(permissionSubType)
+      {
+         case INSERT -> new com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput(tableName);
+         case EDIT -> new com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput(tableName);
+         case DELETE -> new com.kingsrook.qqq.backend.core.model.actions.tables.delete.DeleteInput(tableName);
+         case READ -> new com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput(tableName);
+      });
    }
 
 
@@ -553,6 +581,12 @@ public class PermissionsHelper
          {
             addEffectiveAvailablePermission(rules, PrivatePermissionSubType.HAS_ACCESS, rs, baseName, widgetMetaData, "Widget");
          }
+      }
+
+      DeclaredPermissionsMetaData declaredPermissions = DeclaredPermissionsMetaData.of(instance);
+      if(declaredPermissions != null)
+      {
+         rs.addAll(declaredPermissions.getPermissions());
       }
 
       return (rs);

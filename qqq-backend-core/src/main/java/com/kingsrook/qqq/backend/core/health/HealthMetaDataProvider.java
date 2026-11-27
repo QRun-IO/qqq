@@ -34,12 +34,14 @@ import com.kingsrook.qqq.backend.core.alerts.AlertSeverity;
 import com.kingsrook.qqq.backend.core.alerts.AlertsInstanceMetaData;
 import com.kingsrook.qqq.backend.core.alerts.QAlertTypeMetaData;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.instances.QMetaDataVariableInterpreter;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterOrderBy;
 import com.kingsrook.qqq.backend.core.model.dashboard.widgets.WidgetType;
 import com.kingsrook.qqq.backend.core.model.metadata.QBackendMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
 import com.kingsrook.qqq.backend.core.model.metadata.dashboard.QWidgetMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.DynamicDefaultValueBehavior;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.joins.JoinOn;
@@ -88,11 +90,14 @@ public class HealthMetaDataProvider
 
       QTableMetaData checks = table(CHECK_TABLE, "Health Checks", backendName).withUniqueKey(new UniqueKey("name"));
       checks.withoutCapabilities(Capability.TABLE_INSERT, Capability.TABLE_DELETE);
-      fields(checks, QFieldType.STRING, "name", "label", "component", "category", "kind", "severity", "currentStatus", "currentMessage", "recentTransitionsJson");
+      // The runner rewrites a check's row on every run, so its modifyDate is not a record version:
+      // a person saving a check's settings is not in conflict with the run that happened meanwhile.
+      checks.withRecordVersionField("");
+      fields(checks, QFieldType.STRING, "name", "label", "component", "category", "kind", "severity", "currentStatus", "currentMessage", "recentTransitionsJson", "runnerPod");
       fields(checks, QFieldType.INTEGER, "intervalSeconds", "timeoutMs", "failureThreshold", "recoveryThreshold", "consecutiveFailures", "consecutiveSuccesses");
       fields(checks, QFieldType.LONG, "lastLatencyMs");
       fields(checks, QFieldType.BOOLEAN, "enabled", "registered", "flapping");
-      fields(checks, QFieldType.DATE_TIME, "currentSince", "lastRunAt", "nextDueAt");
+      fields(checks, QFieldType.DATE_TIME, "currentSince", "lastRunAt", "nextDueAt", "runnerLeaseExpiresAt");
       checks.getField("category").withPossibleValueSourceName(HealthCategory.NAME);
       checks.getField("kind").withPossibleValueSourceName(HealthCheckKind.NAME);
       checks.getField("currentStatus").withPossibleValueSourceName(HealthStatus.NAME);
@@ -105,9 +110,9 @@ public class HealthMetaDataProvider
       {
          checks.getField(editable).setIsEditable(true);
       }
-      checks.withSection(new QFieldSection("identity", new QIcon("badge"), Tier.T1, List.of("id", "name", "label", "component", "category", "kind", "severity", "registered")))
+      checks.withSection(new QFieldSection("identity", new QIcon("badge"), Tier.T1, List.of("id", "name", "label", "component", "category", "kind", "severity", "registered", "runnerPod", "runnerLeaseExpiresAt")))
          .withSection(new QFieldSection("schedule", new QIcon("schedule"), Tier.T2, List.of("enabled", "intervalSeconds", "timeoutMs", "failureThreshold", "recoveryThreshold", "nextDueAt")))
-         .withSection(new QFieldSection("currentState", new QIcon("monitor_heart"), Tier.T2, List.of("currentStatus", "currentMessage", "currentSince", "lastRunAt", "lastLatencyMs", "consecutiveFailures", "consecutiveSuccesses", "flapping")))
+         .withSection(new QFieldSection("currentState", new QIcon("monitor_heart"), Tier.T2, List.of("currentStatus", "currentMessage", "currentSince", "lastRunAt", "lastLatencyMs", "consecutiveFailures", "consecutiveSuccesses", "flapping", "createDate", "modifyDate")))
          .withAssociation(new Association().withName("results").withAssociatedTableName(RESULT_TABLE).withJoinName(RESULT_JOIN))
          .withSection(new QFieldSection("recentResults", new QIcon("history"), Tier.T2).withWidgetName(RESULT_JOIN))
          .withSection(new QFieldSection("latency", new QIcon("show_chart"), Tier.T2).withWidgetName(HealthLatencyWidget.NAME));
@@ -135,6 +140,7 @@ public class HealthMetaDataProvider
       components.getField("status").withPossibleValueSourceName(HealthStatus.NAME);
       for(QTableMetaData table : List.of(checks, results, components))
       {
+         standardDates(table);
          if(table != checks)
          {
             table.withoutCapabilities(Capability.TABLE_INSERT, Capability.TABLE_UPDATE, Capability.TABLE_DELETE);
@@ -191,6 +197,18 @@ public class HealthMetaDataProvider
 
 
    /*******************************************************************************
+    ** The two standard dates, which QQQ sets in the inserts and updates the runner
+    ** already makes: when the row was written, and when it was last written.
+    *******************************************************************************/
+   private void standardDates(QTableMetaData table)
+   {
+      table.withField(new QFieldMetaData("createDate", QFieldType.DATE_TIME).withBackendName("create_date").withIsEditable(false).withBehavior(DynamicDefaultValueBehavior.CREATE_DATE));
+      table.withField(new QFieldMetaData("modifyDate", QFieldType.DATE_TIME).withBackendName("modify_date").withIsEditable(false).withBehavior(DynamicDefaultValueBehavior.MODIFY_DATE));
+   }
+
+
+
+   /*******************************************************************************
     ** Shared column enricher; callers may add backend-specific schema metadata.
     *******************************************************************************/
    private void fields(QTableMetaData table, QFieldType type, String... names)
@@ -236,11 +254,20 @@ public class HealthMetaDataProvider
       registry.withCheck(new HealthCheckMetaData().withName("core.scheduler").withLabel("Scheduler").withComponent("core")
          .withCategory(HealthCategory.CORE).withKind(HealthCheckKind.READINESS).withSeverity(AlertSeverity.ERROR)
          .withCheck(new QCodeReference(HealthSchedulerCheck.class)));
-      if(QSessionStoreRegistry.getInstance().isAvailable())
+      if(QSessionStoreRegistry.getInstance(qInstance).isAvailable())
       {
          registry.withCheck(new HealthCheckMetaData().withName("core.session_store").withLabel("Session store").withComponent("core")
             .withCategory(HealthCategory.CORE).withKind(HealthCheckKind.READINESS).withSeverity(AlertSeverity.ERROR).withIntervalSeconds(30)
             .withCheck(new QCodeReference(HealthSessionStoreCheck.class)));
+      }
+      if(JvmMemoryPressure.get().getSettings().enabled())
+      {
+         JvmMemoryPressureCheck.definitions().forEach(registry::withCheck);
+      }
+      HealthCheckMetaData podRestarts = KubernetesPodRestartsCheck.definitionFromEnvironment(new QMetaDataVariableInterpreter());
+      if(podRestarts != null)
+      {
+         registry.withCheck(podRestarts);
       }
       registry.withCheck(new HealthCheckMetaData().withName("core.health.retention").withLabel("Health retention").withComponent("core")
          .withCategory(HealthCategory.CORE).withKind(HealthCheckKind.DEPENDENCY).withIntervalSeconds(86400)
@@ -250,6 +277,14 @@ public class HealthMetaDataProvider
       for(QBackendMetaData backend : qInstance.getBackends().values())
       {
          HealthCheck check = new QBackendModuleDispatcher().getQBackendModule(backend).getHealthCheck(backend);
+         HealthCheck local = new QBackendModuleDispatcher().getQBackendModule(backend).getNodeLocalHealthCheck(backend);
+         if(local != null)
+         {
+            registry.withCheck(new HealthCheckMetaData().withName("core.pool." + HealthChecksMetaData.toNamePart(backend.getName()))
+               .withLabel("Connection pool " + backend.getName()).withComponent("database").withCategory(HealthCategory.DATABASE)
+               .withKind(HealthCheckKind.DEPENDENCY).withIntervalSeconds(30).withTimeoutMs(1000).withFailureThreshold(1)
+               .withExecutionScope(HealthCheckMetaData.ExecutionScope.NODE_LOCAL).withCheckInstance(local));
+         }
          if(check != null)
          {
             registry.withCheck(new HealthCheckMetaData().withName("core.database." + HealthChecksMetaData.toNamePart(backend.getName())).withLabel("Database " + backend.getName())

@@ -25,6 +25,7 @@ import java.io.Serializable;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -105,6 +106,13 @@ public class RunProcessAction
 
    public static final String PROCESS_TRACER_CODE_REFERENCE_FIELD = "processTracerCodeReference";
 
+   /////////////////////////////////////////////////////////////////////////////////
+   // the record selection a process was started with (a JSON QQueryFilter), kept //
+   // in the process state, so a step on a later call (e.g., after a frontend     //
+   // form) can still find the selected records.  set by the middleware at init.  //
+   /////////////////////////////////////////////////////////////////////////////////
+   public static final String INIT_RECORDS_FILTER_JSON = "initRecordsFilterJSON";
+
    ////////////////////////////////////////////////////////////////////////////////////////////////
    // indicator that the timestamp field should be updated - e.g., the execute step is finished. //
    ////////////////////////////////////////////////////////////////////////////////////////////////
@@ -170,6 +178,7 @@ public class RunProcessAction
       {
          validateFieldAccessInput(runProcessInput, process);
       }
+      restoreInitRecordsCallback(runProcessInput);
 
       /////////////////////////////////////////////////////////////////////////////////////////////////////////////
       // these should always be clear when we're starting a run - so make sure they haven't leaked from previous //
@@ -245,6 +254,12 @@ public class RunProcessAction
          // always put the final state in the process result //
          //////////////////////////////////////////////////////
          runProcessOutput.setProcessState(processState);
+
+         /////////////////////////////////////////////////////////////////////////////
+         // the values of the run are now in the caller's input too: note which of //
+         // them are the run's own, for a caller that runs the same input again    //
+         /////////////////////////////////////////////////////////////////////////////
+         runProcessInput.setServerConfiguredValuesOfTheRun(serverConfiguredValuesOf(process, processState));
       }
 
       traceBreakOrFinish(runProcessInput, runProcessOutput, null);
@@ -650,6 +665,10 @@ public class RunProcessAction
       {
          ProcessStateAccess.requireAccess(optionalProcessState.get().getStateAccess(), process.getName(), runProcessInput.getProcessUUID());
       }
+      if(optionalProcessState.isPresent() && optionalProcessState.get().getIsCancelled())
+      {
+         throw (new QBadRequestException("This process was cancelled, so it cannot run any more steps."));
+      }
       if(optionalProcessState.isEmpty())
       {
          if(runProcessInput.getStartAfterStep() == null)
@@ -715,6 +734,29 @@ public class RunProcessAction
 
       ProcessState processState = optionalProcessState.get();
       return processState;
+   }
+
+
+
+   /*******************************************************************************
+    ** A call without a records callback (e.g., a later step over HTTP) gets one
+    ** for the selection the process was started with, if one is in its state, so
+    ** a step that reads the selected records finds them whichever call runs it.
+    *******************************************************************************/
+   private void restoreInitRecordsCallback(RunProcessInput runProcessInput) throws QException
+   {
+      String filterJSON = runProcessInput.getValueString(INIT_RECORDS_FILTER_JSON);
+      if(runProcessInput.getCallback() == null && StringUtils.hasContent(filterJSON))
+      {
+         try
+         {
+            runProcessInput.setCallback(QProcessCallbackFactory.forFilter(JsonUtils.toObject(filterJSON, QQueryFilter.class)));
+         }
+         catch(java.io.IOException e)
+         {
+            throw (new QBadRequestException("Invalid process records filter."));
+         }
+      }
    }
 
 
@@ -941,7 +983,7 @@ public class RunProcessAction
     ** Store the process state from a function result to the state provider
     **
     *******************************************************************************/
-   private void storeState(UUIDAndTypeStateKey stateKey, ProcessState processState)
+   protected void storeState(UUIDAndTypeStateKey stateKey, ProcessState processState)
    {
       getStateProvider().put(stateKey, processState);
    }
@@ -1243,6 +1285,11 @@ public class RunProcessAction
 
    /*******************************************************************************
     ** Validate external values before restoring trusted state or performing I/O.
+    **
+    ** A person's request does not carry a value for an input the process says
+    ** the server configures.  An input that this action has run before (a caller
+    ** that runs one input for step after step of a run) holds the values of the
+    ** run: those, as the run left them, are not a person's.
     *******************************************************************************/
    public static void validateUserInputValues(RunProcessInput input) throws QBadRequestException
    {
@@ -1255,12 +1302,56 @@ public class RunProcessAction
       {
          throw new QBadRequestException("Unknown process");
       }
+      Map<String, Serializable> ofTheRun = input.getServerConfiguredValuesOfTheRun();
       for(QFieldMetaData field : process.getInputFields())
       {
          if(!field.getIsEditable() && input.getValues().containsKey(field.getName()))
          {
+            if(ofTheRun != null && ofTheRun.containsKey(field.getName()) && Objects.equals(ofTheRun.get(field.getName()), input.getValues().get(field.getName())))
+            {
+               continue;
+            }
             throw new QBadRequestException("Process input [" + field.getName() + "] is configured by the server and cannot be supplied by a user.");
          }
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** What a run holds for the inputs its process says the server configures.
+    *******************************************************************************/
+   private static Map<String, Serializable> serverConfiguredValuesOf(QProcessMetaData process, ProcessState processState)
+   {
+      Map<String, Serializable> rs = new HashMap<>();
+      if(processState != null && processState.getValues() != null)
+      {
+         for(QFieldMetaData field : process.getInputFields())
+         {
+            if(!field.getIsEditable() && processState.getValues().containsKey(field.getName()))
+            {
+               rs.put(field.getName(), processState.getValues().get(field.getName()));
+            }
+         }
+      }
+      return (rs);
+   }
+
+
+
+   /*******************************************************************************
+    ** The check a person's run of a process gets where it enters the process,
+    ** for code that hands a person's values to a process another way (the launch
+    ** of a background job): when field access is enforced for this input, its
+    ** filters and the fields a bulk edit names are held to what the person of
+    ** this session may use.
+    *******************************************************************************/
+   public static void validateFieldAccessOfUserInput(RunProcessInput input) throws QException
+   {
+      QProcessMetaData process = input.getProcessMetaData();
+      if(process != null && CorePermissionEnforcer.shouldEnforceFieldAccess(input))
+      {
+         validateFieldAccessInput(input, process);
       }
    }
 
@@ -1270,7 +1361,7 @@ public class RunProcessAction
     ** Validate restored and newly supplied caller values before any process step.
     ** Final customized extraction filters are checked again at the query boundary.
     *******************************************************************************/
-   private void validateFieldAccessInput(RunProcessInput input, QProcessMetaData process) throws QException
+   private static void validateFieldAccessInput(RunProcessInput input, QProcessMetaData process) throws QException
    {
       String tableName = input.getValueString("sourceTable");
       if(tableName == null)
@@ -1287,7 +1378,7 @@ public class RunProcessAction
             .map(QFieldMetaData::getDefaultValue).filter(Objects::nonNull).map(String::valueOf).findFirst().orElse(null);
       }
       QTableMetaData table = QContext.getQInstance().getTable(tableName);
-      for(String name : List.of("queryFilterJson", "filterJSON", "defaultQueryFilter"))
+      for(String name : List.of("queryFilterJson", "filterJSON", "defaultQueryFilter", INIT_RECORDS_FILTER_JSON))
       {
          Serializable supplied = input.getValue(name);
          if(supplied == null || supplied instanceof String string && string.isBlank())

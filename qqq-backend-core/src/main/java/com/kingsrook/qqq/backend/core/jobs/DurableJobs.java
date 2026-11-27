@@ -33,6 +33,8 @@ import java.util.Objects;
 import java.util.Set;
 import com.kingsrook.qqq.backend.core.actions.QBackendTransaction;
 import com.kingsrook.qqq.backend.core.actions.permissions.PermissionsHelper;
+import com.kingsrook.qqq.backend.core.actions.processes.RunProcessAction;
+import com.kingsrook.qqq.backend.core.actions.processes.ServerConfiguredProcessInputs;
 import com.kingsrook.qqq.backend.core.actions.tables.CountAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
@@ -201,8 +203,49 @@ public final class DurableJobs
 
 
    /*******************************************************************************
+    ** Enlist one fixed host process on the exact active required record event.
+    ** The returned identity is provisional until its caller commits the source.
+    *******************************************************************************/
+   public static Integer enlistFixedProcess(com.kingsrook.qqq.backend.core.actions.tables.listeners.RecordChangeEvent event, FixedProcessRequest request) throws QException
+   {
+      return (FixedProcessEnlistment.enlist(event, request));
+   }
+
+
+
+   /*******************************************************************************
+    ** Verified immutable data for a fixed enlisted process running in this worker.
+    *******************************************************************************/
+   public static com.kingsrook.qqq.backend.core.jobs.runtime.EnlistedExecution.Verified requireEnlistedExecution(String processName, String revision) throws QException
+   {
+      return (com.kingsrook.qqq.backend.core.jobs.runtime.EnlistedExecution.require(processName, revision));
+   }
+
+
+
+   /*******************************************************************************
+    ** Verify a pinned transactional process immediately before worker execution.
+    *******************************************************************************/
+   public static void requireEnlistedProcessRevision(QRecord job, QProcessMetaData process) throws QException
+   {
+      if(job.getValueString("enlistmentKey") != null
+         && !Objects.equals(job.getValueString("processRevision"), FixedProcessEnlistment.requireProcess(process)))
+      {
+         throw (new QException("The enlisted process revision is no longer available"));
+      }
+   }
+
+
+
+   /*******************************************************************************
     ** Launch a process as a durable job, as the current session's user. Returns
     ** the job id. A launch from the assistant channel waits for confirmation.
+    **
+    ** The values of a launch do not set an input the process says the server
+    ** configures (the tables of a streamed process among them): what a launch
+    ** gives for one is left out, and what the process declares is used. A
+    ** person's values and filter are held to the field access of that person as
+    ** they are where a run of the process begins.
     *******************************************************************************/
    public static Integer launch(LaunchRequest request) throws QException
    {
@@ -243,9 +286,12 @@ public final class DurableJobs
          throw (new QBadRequestException("Process " + process.getName() + " cannot run as a background job."));
       }
 
+      Map<String, Serializable> values = ServerConfiguredProcessInputs.asDeclared(process, request.getValues());
+
       RunProcessInput permissionInput = new RunProcessInput();
       permissionInput.setProcessName(process.getName());
-      PermissionsHelper.checkProcessPermissionThrowing(permissionInput, process.getName(), request.getValues());
+      PermissionsHelper.checkProcessPermissionThrowing(permissionInput, process.getName(), values);
+      validateFieldAccess(process, request, values);
 
       DurableJobStore store     = new DurableJobStore(settings);
       boolean         assistant = isAssistant(session);
@@ -323,7 +369,7 @@ public final class DurableJobs
          .withValue("credentialScopeJson", JsonUtils.toJson(launchScope))
          .withValue("sourceType", sourceType.name())
          .withValue("sourceJson", JsonUtils.toJson(source))
-         .withValue("paramsJson", JsonUtils.toJson(paramValues(request.getValues())))
+         .withValue("paramsJson", JsonUtils.toJson(paramValues(values)))
          .withValue("idempotency", idempotency.name())
          .withValue("semantics", semantics.name())
          .withValue("chunkSize", durable != null && durable.getChunkSize() != null ? durable.getChunkSize() : settings.getDefaultChunkSize())
@@ -398,6 +444,32 @@ public final class DurableJobs
 
 
    /*******************************************************************************
+    ** A job runs its process as the system, so what a person's run of the process
+    ** is held to where it begins is looked at here, when the job is launched, as
+    ** the person who launches it: the filters and the fields a bulk edit names,
+    ** when field access is enforced for them.
+    *******************************************************************************/
+   private static void validateFieldAccess(QProcessMetaData process, LaunchRequest request, Map<String, Serializable> values) throws QException
+   {
+      if(request.getInputSource() == null || !request.getInputSource().isAPerson())
+      {
+         return;
+      }
+
+      RunProcessInput input = new RunProcessInput();
+      input.setProcessName(process.getName());
+      input.setInputSource(request.getInputSource());
+      input.setValues(new LinkedHashMap<>(values));
+      if(request.getFilter() != null)
+      {
+         input.addValue("queryFilterJson", JsonUtils.toJson(request.getFilter()));
+      }
+      RunProcessAction.validateFieldAccessOfUserInput(input);
+   }
+
+
+
+   /*******************************************************************************
     ** Take a control action on a job, as the current session. Owners may control
     ** their own jobs; jobs_admin may control any. From the assistant channel only
     ** pause and cancel are allowed. Returns a one-line result for summaries.
@@ -406,6 +478,32 @@ public final class DurableJobs
    {
       DurableJobsMetaData settings = settings();
       DurableJobStore     store    = new DurableJobStore(settings);
+      if(settings.isTransactionalAdmissionEnabled() && action != JobAction.RUN_AGAIN && action != JobAction.RETRY_FAILED_ROWS
+         && action != JobAction.DOWNLOAD_FAILED_ROWS)
+      {
+         String result = JobAdmission.transaction(settings, null, transaction ->
+         {
+            ((TransactionalJobAdmission) transaction).lockJobControlRows(jobId);
+            return (control(new DurableJobStore(settings, transaction), jobId, action));
+         });
+         JobStatus after = new JobFinalizer(store).evaluate(jobId);
+         QRecord current = store.getJob(jobId);
+         if(after != null && current != null)
+         {
+            JobSignals.status(jobId, current.getValueString("userId"), after);
+         }
+         return (result);
+      }
+      return (control(store, jobId, action));
+   }
+
+
+
+   /*******************************************************************************
+    ** Recheck current control authority against the row read inside admission.
+    *******************************************************************************/
+   private static String control(DurableJobStore store, Integer jobId, JobAction action) throws QException
+   {
       QSession            session  = QContext.getQSession();
       QRecord             job      = store.getJob(jobId);
       if(job == null)
@@ -416,7 +514,8 @@ public final class DurableJobs
       String actor = DurableJobsSecurity.userId(session);
       if(!(session.hasPermission(PERMISSION_ADMIN) || (actor != null && actor.equals(job.getValueString("userId")))))
       {
-         throw (new QPermissionDeniedException("You can only control your own jobs."));
+         // the jobs table hides other owners' rows from this caller, so the job is not found (as status() reports it)
+         throw (new QNotFoundException("Job " + jobId + " was not found."));
       }
       if(isAssistant(session) && !action.isAllowedFromAssistant())
       {
@@ -468,7 +567,8 @@ public final class DurableJobs
       String actor = DurableJobsSecurity.userId(session);
       if(!(session.hasPermission(PERMISSION_ADMIN) || (actor != null && actor.equals(job.getValueString("userId")))))
       {
-         throw (new QPermissionDeniedException("You can only control your own jobs."));
+         // the jobs table hides other owners' rows from this caller, so the job is not found (as status() reports it)
+         throw (new QNotFoundException("Job " + jobId + " was not found."));
       }
       if(isAssistant(session) && !action.isAllowedFromAssistant())
       {

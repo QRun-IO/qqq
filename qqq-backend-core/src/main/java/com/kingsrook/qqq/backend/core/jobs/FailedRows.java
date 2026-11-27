@@ -47,6 +47,7 @@ import com.kingsrook.qqq.backend.core.jobs.model.LaunchRequest;
 import com.kingsrook.qqq.backend.core.jobs.plans.ChunkedProcessPlan;
 import com.kingsrook.qqq.backend.core.jobs.plans.StepsJobPlan;
 import com.kingsrook.qqq.backend.core.jobs.store.DurableJobStore;
+import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterCriteria;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterOrderBy;
@@ -134,7 +135,8 @@ public final class FailedRows
          .withNotifyEmail(job.getValueBoolean("notifyEmail"))
          .withNotifyOnSuccess(job.getValueBoolean("notifyOnSuccess"))
          .withParentJobId(jobId)
-         .withLabel("Retry of " + job.getValueString("label"));
+         .withLabel("Retry of " + job.getValueString("label"))
+         .withInputSource(QInputSource.SYSTEM);
       Integer childId = DurableJobs.launch(request);
 
       ///////////////////////////////////////////////////
@@ -142,6 +144,7 @@ public final class FailedRows
       ///////////////////////////////////////////////////
       SystemScope.call(() -> new ConditionalUpdateAction().execute(new ConditionalUpdateInput(TABLE_ROW_ERROR)
          .withValue("retryJobId", childId)
+         .withValue("modifyDate", Instant.now())
          .withFilter(new QQueryFilter()
             .withCriteria(new QFilterCriteria("jobId", QCriteriaOperator.EQUALS, jobId))
             .withCriteria(new QFilterCriteria("resolved", QCriteriaOperator.NOT_EQUALS_OR_IS_NULL, true)))));
@@ -173,6 +176,7 @@ public final class FailedRows
          {
             SystemScope.call(() -> new ConditionalUpdateAction().execute(new ConditionalUpdateInput(TABLE_ROW_ERROR)
                .withValue("resolved", true)
+               .withValue("modifyDate", Instant.now())
                .withFilter(new QQueryFilter(new QFilterCriteria("id", QCriteriaOperator.EQUALS, error.getValueInteger("id"))))));
          }
       }

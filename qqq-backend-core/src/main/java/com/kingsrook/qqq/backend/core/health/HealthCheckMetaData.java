@@ -31,6 +31,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
  *******************************************************************************/
 public class HealthCheckMetaData implements QMetaDataObject
 {
+   private ExecutionScope executionScope = ExecutionScope.SHARED;
    private String name;
    private String label;
    private String component;
@@ -42,6 +43,8 @@ public class HealthCheckMetaData implements QMetaDataObject
    private int failureThreshold = 2;
    private int recoveryThreshold = 1;
    private boolean includeInReadiness = false;
+   private boolean includeInLivenessProbe = false;
+   private boolean probeCache = true;
    private QCodeReference check;
    private transient HealthCheck checkInstance;
 
@@ -389,6 +392,71 @@ public class HealthCheckMetaData implements QMetaDataObject
 
 
    /*******************************************************************************
+    ** Getter for includeInLivenessProbe: a DOWN outcome fails /live, so the
+    ** orchestrator restarts the process. Only for checks a restart can fix.
+    *******************************************************************************/
+   public boolean getIncludeInLivenessProbe()
+   {
+      return (includeInLivenessProbe);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for includeInLivenessProbe
+    *******************************************************************************/
+   public void setIncludeInLivenessProbe(boolean includeInLivenessProbe)
+   {
+      this.includeInLivenessProbe = includeInLivenessProbe;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for includeInLivenessProbe
+    *******************************************************************************/
+   public HealthCheckMetaData withIncludeInLivenessProbe(boolean includeInLivenessProbe)
+   {
+      setIncludeInLivenessProbe(includeInLivenessProbe);
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for probeCache: whether /ready may answer from the runner's last
+    ** outcome (true) or must run the check live on every probe (false; for
+    ** cheap, fast-changing checks such as memory pressure).
+    *******************************************************************************/
+   public boolean getProbeCache()
+   {
+      return (probeCache);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for probeCache
+    *******************************************************************************/
+   public void setProbeCache(boolean probeCache)
+   {
+      this.probeCache = probeCache;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for probeCache
+    *******************************************************************************/
+   public HealthCheckMetaData withProbeCache(boolean probeCache)
+   {
+      setProbeCache(probeCache);
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
     ** Getter for check
     *******************************************************************************/
    public QCodeReference getCheck()
@@ -446,5 +514,61 @@ public class HealthCheckMetaData implements QMetaDataObject
    {
       setCheckInstance(checkInstance);
       return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Shared checks observe a service; node-local checks observe one JVM resource.
+    *******************************************************************************/
+   public enum ExecutionScope
+   {
+      SHARED, NODE_LOCAL
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for executionScope.
+    *******************************************************************************/
+   public ExecutionScope getExecutionScope()
+   {
+      return (executionScope);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for executionScope; existing definitions remain shared by default.
+    *******************************************************************************/
+   public void setExecutionScope(ExecutionScope executionScope)
+   {
+      this.executionScope = executionScope == null ? ExecutionScope.SHARED : executionScope;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for executionScope.
+    *******************************************************************************/
+   public HealthCheckMetaData withExecutionScope(ExecutionScope executionScope)
+   {
+      setExecutionScope(executionScope);
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Stable, bounded storage identity without mutating the shared definition.
+    *******************************************************************************/
+   public String storageName(String podId)
+   {
+      if(executionScope == ExecutionScope.SHARED)
+      {
+         return (name);
+      }
+      String identity = name + "\u0000" + java.util.Objects.requireNonNull(podId);
+      return (name.substring(0, Math.min(180, name.length())) + ".pod." + java.util.UUID.nameUUIDFromBytes(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
    }
 }

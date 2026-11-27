@@ -27,6 +27,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import com.kingsrook.qqq.backend.core.model.actions.tables.InputSource;
+import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
 
 
@@ -51,6 +53,7 @@ public class LaunchRequest
    private Integer                   parentJobId;
    private Long                      expectedRows;
    private Map<String, Object>       rowSetSource;
+   private InputSource               inputSource    = QInputSource.USER;
 
 
 
@@ -397,6 +400,35 @@ public class LaunchRequest
    public LaunchRequest withRowSetSource(Map<String, Object> rowSetSource)
    {
       this.rowSetSource = rowSetSource;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for inputSource: whose the values and the filter of this launch are.
+    ** A person's (QInputSource.USER, which a launch is unless the code that
+    ** makes it says otherwise) are held, when the job is launched, to what a
+    ** person's run of the process is held to where it enters the process.  Code
+    ** that launches a job with values the server already holds (a run that was
+    ** held where it began, a stored job, a schedule) says QInputSource.SYSTEM.
+    **
+    ** Whatever the source, a launch does not set an input the process says the
+    ** server configures: see ServerConfiguredProcessInputs.
+    *******************************************************************************/
+   public InputSource getInputSource()
+   {
+      return (this.inputSource);
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for inputSource
+    *******************************************************************************/
+   public LaunchRequest withInputSource(InputSource inputSource)
+   {
+      this.inputSource = inputSource;
       return (this);
    }
 

@@ -118,6 +118,7 @@ public class QApplicationJavalinServer
    private Consumer<NextDashboardSecurityHeaders> nextDashboardSecurityHeadersCustomizer = null;
    private Boolean                                sessionCookieHttpOnly                  = null;
    private boolean                                terminalLoginEnabled                   = true;
+   private QJavalinCorsPolicy                     corsPolicy                             = null;
 
    private long                lastQInstanceHotSwapMillis;
    private long                millisBetweenHotSwaps = 2500;
@@ -251,6 +252,29 @@ public class QApplicationJavalinServer
          if((serveMaterial || serveNext) && getClass().getResource("/material-dashboard-overlay") != null)
          {
             config.staticFiles.add("/material-dashboard-overlay");
+         }
+
+         //////////////////////////////////////////////////////////////////////
+         // optional strict allowlist CORS policy for UI API & legacy routes //
+         //////////////////////////////////////////////////////////////////////
+         if(corsPolicy != null)
+         {
+            config.routes.before("/qqq/*", corsPolicy::apply);
+            if(serveLegacyUnversionedMiddlewareAPI)
+            {
+               for(String legacyRoot : QJavalinImplementation.LEGACY_ROUTE_ROOTS)
+               {
+                  config.routes.before(legacyRoot, corsPolicy::apply);
+                  config.routes.before(legacyRoot + "/*", corsPolicy::apply);
+               }
+            }
+            for(String pattern : CollectionUtils.nonNullList(corsPolicy.getPathPatterns()))
+            {
+               if(StringUtils.hasContent(pattern))
+               {
+                  config.routes.before(pattern, corsPolicy::apply);
+               }
+            }
          }
 
          ///////////////////////////////////////////
@@ -1383,6 +1407,38 @@ public class QApplicationJavalinServer
    public QApplicationJavalinServer withJavalinMetaData(QJavalinMetaData javalinMetaData)
    {
       this.javalinMetaData = javalinMetaData;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for corsPolicy
+    *******************************************************************************/
+   public QJavalinCorsPolicy getCorsPolicy()
+   {
+      return (this.corsPolicy);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for corsPolicy (allowlist CORS for {@code /qqq/*}, legacy routes
+    ** when enabled, and any additional configured path patterns).
+    *******************************************************************************/
+   public void setCorsPolicy(QJavalinCorsPolicy corsPolicy)
+   {
+      this.corsPolicy = corsPolicy;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for corsPolicy
+    *******************************************************************************/
+   public QApplicationJavalinServer withCorsPolicy(QJavalinCorsPolicy corsPolicy)
+   {
+      this.corsPolicy = corsPolicy;
       return (this);
    }
 

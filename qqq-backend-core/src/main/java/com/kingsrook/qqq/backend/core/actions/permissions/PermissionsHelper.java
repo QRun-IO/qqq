@@ -608,8 +608,14 @@ public class PermissionsHelper
          CustomPermissionChecker customPermissionChecker = QCodeLoader.getAdHoc(CustomPermissionChecker.class, rules.getCustomPermissionChecker());
          if(customPermissionChecker.handlesBuildAvailablePermission())
          {
-            AvailablePermission availablePermission = customPermissionChecker.buildAvailablePermission(rules, permissionSubType, baseName, metaDataWithName, objectType);
-            CollectionUtils.addIfNotNull(rs, availablePermission);
+            Collection<AvailablePermission> availablePermissions = customPermissionChecker.buildAvailablePermissions(rules, permissionSubType, baseName, metaDataWithName, objectType);
+            if(availablePermissions != null)
+            {
+               for(AvailablePermission availablePermission : availablePermissions)
+               {
+                  CollectionUtils.addIfNotNull(rs, availablePermission);
+               }
+            }
             return;
          }
       }

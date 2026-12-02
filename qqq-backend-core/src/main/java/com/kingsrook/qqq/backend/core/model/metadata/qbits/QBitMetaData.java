@@ -21,8 +21,16 @@
 package com.kingsrook.qqq.backend.core.model.metadata.qbits;
 
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Objects;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.kingsrook.qqq.backend.core.actions.permissions.AvailablePermission;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.TopLevelMetaDataInterface;
+import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
+import com.kingsrook.qqq.backend.core.modules.authentication.QSessionSecurityKeyProvider;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
 
 
@@ -50,6 +58,13 @@ public class QBitMetaData implements TopLevelMetaDataInterface
    private String namespace;
 
    private QBitConfig config;
+
+   private List<AvailablePermission> declaredPermissions;
+
+   private QCodeReference sessionSecurityKeyProvider;
+
+   @JsonIgnore
+   private transient QSessionSecurityKeyProvider sessionSecurityKeyProviderInstance;
 
 
 
@@ -230,6 +245,152 @@ public class QBitMetaData implements TopLevelMetaDataInterface
    public QBitMetaData withNamespace(String namespace)
    {
       this.namespace = namespace;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for declaredPermissions
+    *******************************************************************************/
+   public List<AvailablePermission> getDeclaredPermissions()
+   {
+      return (this.declaredPermissions);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for declaredPermissions
+    *******************************************************************************/
+   public void setDeclaredPermissions(List<AvailablePermission> declaredPermissions)
+   {
+      this.declaredPermissions = declaredPermissions;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluently declare a custom permission contributed by this QBit.
+    *******************************************************************************/
+   public QBitMetaData withDeclaredPermission(AvailablePermission permission)
+   {
+      if(permission == null || !StringUtils.hasContent(permission.getName()))
+      {
+         return (this);
+      }
+      if(this.declaredPermissions == null)
+      {
+         this.declaredPermissions = new ArrayList<>();
+      }
+      this.declaredPermissions.removeIf(existing -> Objects.equals(existing.getName(), permission.getName()));
+      this.declaredPermissions.add(permission);
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluently declare a collection of custom permissions contributed by this QBit.
+    *******************************************************************************/
+   public QBitMetaData withDeclaredPermissions(Collection<AvailablePermission> permissions)
+   {
+      if(permissions != null)
+      {
+         for(AvailablePermission permission : permissions)
+         {
+            withDeclaredPermission(permission);
+         }
+      }
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluently declare custom permission names contributed by this QBit.
+    *******************************************************************************/
+   public QBitMetaData withDeclaredPermissionNames(Collection<String> names)
+   {
+      if(names != null)
+      {
+         String objectName = (StringUtils.hasContent(groupId) && StringUtils.hasContent(artifactId)) ? getName() : artifactId;
+         for(String name : names)
+         {
+            if(StringUtils.hasContent(name))
+            {
+               withDeclaredPermission(new AvailablePermission()
+                  .withName(name)
+                  .withObjectName(objectName)
+                  .withObjectType("QBit")
+                  .withPermissionType("Custom"));
+            }
+         }
+      }
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for sessionSecurityKeyProvider
+    *******************************************************************************/
+   public QCodeReference getSessionSecurityKeyProvider()
+   {
+      return (this.sessionSecurityKeyProvider);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for sessionSecurityKeyProvider
+    *******************************************************************************/
+   public void setSessionSecurityKeyProvider(QCodeReference sessionSecurityKeyProvider)
+   {
+      this.sessionSecurityKeyProvider = sessionSecurityKeyProvider;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for sessionSecurityKeyProvider (code reference)
+    *******************************************************************************/
+   public QBitMetaData withSessionSecurityKeyProvider(QCodeReference sessionSecurityKeyProvider)
+   {
+      this.sessionSecurityKeyProvider = sessionSecurityKeyProvider;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for transient programmatic sessionSecurityKeyProviderInstance
+    *******************************************************************************/
+   @JsonIgnore
+   public QSessionSecurityKeyProvider getSessionSecurityKeyProviderInstance()
+   {
+      return (this.sessionSecurityKeyProviderInstance);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for transient programmatic sessionSecurityKeyProviderInstance
+    *******************************************************************************/
+   @JsonIgnore
+   public void setSessionSecurityKeyProviderInstance(QSessionSecurityKeyProvider sessionSecurityKeyProviderInstance)
+   {
+      this.sessionSecurityKeyProviderInstance = sessionSecurityKeyProviderInstance;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for programmatic sessionSecurityKeyProvider
+    *******************************************************************************/
+   public QBitMetaData withSessionSecurityKeyProvider(QSessionSecurityKeyProvider sessionSecurityKeyProvider)
+   {
+      this.sessionSecurityKeyProviderInstance = sessionSecurityKeyProvider;
       return (this);
    }
 

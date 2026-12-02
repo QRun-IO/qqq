@@ -25,12 +25,14 @@ import java.util.function.Consumer;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.audits.AuditLevel;
 import com.kingsrook.qqq.backend.core.model.metadata.audits.QAuditRules;
+import com.kingsrook.qqq.backend.core.model.metadata.authentication.SessionSecurityKeyProvidersMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.AdornmentType;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.FieldAdornment;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.layout.QIcon;
+import com.kingsrook.qqq.backend.core.model.metadata.permissions.DeclaredPermissionsMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.DenyBehavior;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.PermissionLevel;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.QPermissionRules;
@@ -92,6 +94,10 @@ public class UserProfileMetaDataProvider
       }
       qInstance.addTable(table);
       UserPreferencesMetaData.ofOrWithNew(qInstance).withSection(defineSection());
+      DeclaredPermissionsMetaData.ofOrWithNew(qInstance)
+         .withPermission(UserProfilesMetaData.PERMISSION_ADMIN, "User Profiles", "User Profiles", "Admin");
+      SessionSecurityKeyProvidersMetaData.ofOrWithNew(qInstance)
+         .withProvider(new QCodeReference(UserProfiles.SessionSecurityKeyProvider.class));
    }
 
 

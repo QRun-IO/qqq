@@ -22,11 +22,13 @@ package com.kingsrook.qqq.backend.core.model.metadata.permissions;
 
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import com.kingsrook.qqq.backend.core.actions.permissions.AvailablePermission;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.QSupplementalInstanceMetaData;
+import com.kingsrook.qqq.backend.core.utils.StringUtils;
 
 
 /*******************************************************************************
@@ -78,8 +80,70 @@ public class DeclaredPermissionsMetaData implements QSupplementalInstanceMetaDat
     *******************************************************************************/
    public DeclaredPermissionsMetaData withPermission(AvailablePermission permission)
    {
+      if(permission == null || !StringUtils.hasContent(permission.getName()))
+      {
+         return (this);
+      }
       permissions.removeIf(existing -> Objects.equals(existing.getName(), permission.getName()));
       permissions.add(permission);
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Declare a permission by its components, replacing any previous declaration
+    ** of the same name.
+    *******************************************************************************/
+   public DeclaredPermissionsMetaData withPermission(String name, String objectName, String objectType, String permissionType)
+   {
+      if(!StringUtils.hasContent(name))
+      {
+         return (this);
+      }
+      return (withPermission(new AvailablePermission()
+         .withName(name)
+         .withObjectName(objectName)
+         .withObjectType(objectType)
+         .withPermissionType(permissionType)));
+   }
+
+
+
+   /*******************************************************************************
+    ** Declare a collection of permissions, replacing any previous declarations
+    ** with matching names.
+    *******************************************************************************/
+   public DeclaredPermissionsMetaData withPermissions(Collection<AvailablePermission> permissionsToAdd)
+   {
+      if(permissionsToAdd != null)
+      {
+         for(AvailablePermission permission : permissionsToAdd)
+         {
+            withPermission(permission);
+         }
+      }
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Declare a collection of permission names sharing the given object name and
+    ** object type.
+    *******************************************************************************/
+   public DeclaredPermissionsMetaData withPermissionNames(Collection<String> names, String objectName, String objectType)
+   {
+      if(names != null)
+      {
+         for(String name : names)
+         {
+            if(StringUtils.hasContent(name))
+            {
+               withPermission(name, objectName, objectType, "Custom");
+            }
+         }
+      }
       return (this);
    }
 

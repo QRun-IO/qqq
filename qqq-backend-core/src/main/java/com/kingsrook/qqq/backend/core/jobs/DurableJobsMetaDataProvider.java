@@ -43,6 +43,7 @@ import com.kingsrook.qqq.backend.core.jobs.uploads.UploadRefs;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.audits.AuditLevel;
 import com.kingsrook.qqq.backend.core.model.metadata.audits.QAuditRules;
+import com.kingsrook.qqq.backend.core.model.metadata.authentication.SessionSecurityKeyProvidersMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.DisplayFormat;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.DynamicDefaultValueBehavior;
@@ -156,6 +157,8 @@ public class DurableJobsMetaDataProvider
       ///////////////////////////////////////////////////////////////////////////////
       DeclaredPermissionsMetaData.ofOrWithNew(instance).withPermission(new AvailablePermission()
          .withName(PERMISSION_ADMIN).withObjectName("Jobs").withObjectType("Jobs").withPermissionType("Admin"));
+      SessionSecurityKeyProvidersMetaData.ofOrWithNew(instance)
+         .withProvider(new QCodeReference(DurableJobsSecurity.SessionSecurityKeyProvider.class));
    }
 
 

@@ -58,6 +58,7 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
 import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
+import com.kingsrook.qqq.backend.core.model.metadata.authentication.SessionSecurityKeyProvidersMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.authentication.TableBasedAuthenticationMetaData;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.model.session.QSystemUserSession;
@@ -578,6 +579,8 @@ public class TableBasedAuthenticationModule implements QAuthenticationModuleInte
          user.put("name", StringUtils.hasContent(fullName) ? fullName : username);
          user.put("username", username);
          qSession.withValueForFrontend("user", user);
+
+         SessionSecurityKeyProvidersMetaData.applyAll(qInstance, qSession);
 
          return (qSession);
       }

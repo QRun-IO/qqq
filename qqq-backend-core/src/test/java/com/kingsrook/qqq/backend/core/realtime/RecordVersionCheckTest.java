@@ -22,8 +22,10 @@ package com.kingsrook.qqq.backend.core.realtime;
 
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import com.kingsrook.qqq.backend.core.BaseTest;
 import com.kingsrook.qqq.backend.core.actions.QBackendTransaction;
 import com.kingsrook.qqq.backend.core.actions.collaboration.RuntimeMetaDataOverlay;
@@ -52,6 +54,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -260,6 +263,42 @@ class RecordVersionCheckTest extends BaseTest
          .withRecord(new QRecord().withValue("id", 2).withValue("name", "fresh")));
       assertEquals(1, batch.getRecords().stream().filter(record -> !record.getErrors().isEmpty()).count());
       assertEquals("fresh", new GetAction().execute(new GetInput("realtimeRecord").withPrimaryKey(2)).getRecord().getValue("name"));
+   }
+
+
+
+   /*******************************************************************************
+    ** A date-time version is read from the clock once per write: every record of
+    ** one update gets the same new version, even when the clock ticks while the
+    ** records are being advanced (which made SQLiteUpdateActionTest's same-values
+    ** update intermittently fall back to a batch of per-record updates).
+    *******************************************************************************/
+   @Test
+   void dateTimeVersionIsOneInstantPerWrite() throws Exception
+   {
+      QInstance instance = QContext.getQInstance();
+      instance.addTable(new QTableMetaData().withName("datedRecord").withBackendName("realtimeMemory").withPrimaryKeyField("id")
+         .withRecordVersionField("modifiedAt")
+         .withField(new QFieldMetaData("id", QFieldType.INTEGER))
+         .withField(new QFieldMetaData("name", QFieldType.STRING))
+         .withField(new QFieldMetaData("modifiedAt", QFieldType.DATE_TIME)));
+      new QInstanceEnricher(instance).enrich();
+
+      int           count   = 5000;
+      List<QRecord> inserts = new ArrayList<>();
+      List<QRecord> updates = new ArrayList<>();
+      for(int i = 1; i <= count; i++)
+      {
+         inserts.add(new QRecord().withValue("id", i).withValue("name", "original"));
+         updates.add(new QRecord().withValue("id", i).withValue("name", "same"));
+      }
+      new InsertAction().execute(new InsertInput("datedRecord").withRecords(inserts));
+      new UpdateAction().execute(new UpdateInput("datedRecord").withRecords(updates));
+
+      Set<Object> versions = new HashSet<>();
+      updates.forEach(record -> versions.add(record.getValue("modifiedAt")));
+      assertEquals(1, versions.size(), "all records of one update share one version instant");
+      assertNotNull(versions.iterator().next());
    }
 }
 

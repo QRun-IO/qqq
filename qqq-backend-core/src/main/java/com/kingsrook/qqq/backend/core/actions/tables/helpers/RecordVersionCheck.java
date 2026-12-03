@@ -58,6 +58,14 @@ public class RecordVersionCheck
       }
       Map<String, QRecord> previous = new LinkedHashMap<>();
       oldRecords.forEach(row -> previous.put(ValueUtils.getValueAsString(row.getValue(table.getPrimaryKeyField())), row));
+
+      ///////////////////////////////////////////////////////////////////////////
+      // one clock reading for the whole write: reading it per record let the  //
+      // millisecond tick part-way through, giving the records of one update   //
+      // different date-time versions (so a backend could no longer write      //
+      // them as one statement - e.g., RDBMS's same-values IN-list update)     //
+      ///////////////////////////////////////////////////////////////////////////
+      java.time.Instant now = java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
       for(QRecord record : input.getRecords())
       {
          if(record.getErrors() != null && !record.getErrors().isEmpty())
@@ -77,7 +85,6 @@ public class RecordVersionCheck
             case STRING -> java.util.UUID.randomUUID().toString();
             case DATE_TIME ->
             {
-               var now = java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
                var prior = value == null ? java.time.Instant.MIN : (java.time.Instant) ValueUtils.getValueAsFieldType(table, field, value);
                yield now.isAfter(prior) ? now : prior.truncatedTo(java.time.temporal.ChronoUnit.MILLIS).plusMillis(1);
             }

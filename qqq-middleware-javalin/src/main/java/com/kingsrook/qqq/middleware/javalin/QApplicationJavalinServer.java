@@ -173,6 +173,15 @@ public class QApplicationJavalinServer
          addRouteProvidersFromMetaData(javalinMetaData);
       }
 
+      //////////////////////////////////////////////////////////////////////////
+      // the versioned (v1) middleware reads the javalin meta-data (e.g., the //
+      // uploaded-file archive table for multipart process uploads, the       //
+      // access-log filter) from QJavalinImplementation's static state - set  //
+      // it here, whether or not the legacy unversioned API (whose            //
+      // constructor used to be the only thing that set it) is served         //
+      //////////////////////////////////////////////////////////////////////////
+      QJavalinImplementation.javalinMetaData = javalinMetaData;
+
       //////////////////////////////////////////////////////////////////////////////////////////////
       // Use IsolatedSpaRouteProvider for Material Dashboard to get proper deep linking support.  //
       // This ensures the <base href> tag is injected into index.html, fixing relative URL        //

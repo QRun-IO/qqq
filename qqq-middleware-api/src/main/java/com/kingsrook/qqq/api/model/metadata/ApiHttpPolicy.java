@@ -23,6 +23,7 @@ package com.kingsrook.qqq.api.model.metadata;
 
 import java.util.ArrayList;
 import java.util.List;
+import com.kingsrook.qqq.middleware.javalin.QJavalinCorsPolicy;
 
 
 /*******************************************************************************
@@ -41,10 +42,15 @@ import java.util.List;
  ** (credentials, writes, errors) is {@code private, no-store}, so a shared cache
  ** never stores an answer that depends on who asked.</p>
  **
- ** <p>CORS: public reads answer {@code Access-Control-Allow-Origin: *} with no
+ ** <p>CORS: when {@link #getCorsAllowCredentials()} is {@code false} (default),
+ ** public reads answer {@code Access-Control-Allow-Origin: *} with no
  ** credentials and no {@code Vary: Origin}, so one cached copy serves every
- ** caller.  Other requests are allowed only from {@link #getCorsAllowedOrigins()}
- ** (echoed, with {@code Vary: Origin}); preflight OPTIONS requests answer 204.</p>
+ ** caller, and other requests are allowed only from
+ ** {@link #getCorsAllowedOrigins()} (echoed, with {@code Vary: Origin}).  When
+ ** {@link #getCorsAllowCredentials()} is {@code true}, every response carries
+ ** {@code Vary: Origin} and emits {@code Access-Control-Allow-Origin} plus
+ ** {@code Access-Control-Allow-Credentials: true} only for allowlisted origins
+ ** (never wildcard {@code *}).  Preflight OPTIONS requests answer 204.</p>
  **
  ** <p>An ApiInstanceMetaData without a policy keeps the historical behaviour (no
  ** cache headers; CORS reflects any origin).</p>
@@ -61,6 +67,9 @@ public class ApiHttpPolicy
    private boolean      etags                       = true;
    private int          maxEtagBodyBytes            = 8 * 1024 * 1024;
    private List<String> corsAllowedOrigins          = new ArrayList<>();
+   private boolean      corsAllowCredentials        = false;
+   private List<String> corsAllowedHeaders          = new ArrayList<>(CORS_ALLOWED_HEADERS);
+   private List<String> corsExposedHeaders          = new ArrayList<>(CORS_EXPOSED_HEADERS);
 
 
 
@@ -108,7 +117,7 @@ public class ApiHttpPolicy
     *******************************************************************************/
    public boolean isCorsAllowedOrigin(String origin)
    {
-      return (origin != null && corsAllowedOrigins != null && corsAllowedOrigins.contains(origin));
+      return (QJavalinCorsPolicy.matchesAllowedOrigin(origin, corsAllowedOrigins));
    }
 
 
@@ -294,6 +303,99 @@ public class ApiHttpPolicy
    public ApiHttpPolicy withCorsAllowedOrigins(List<String> corsAllowedOrigins)
    {
       this.corsAllowedOrigins = corsAllowedOrigins;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for corsAllowCredentials
+    *******************************************************************************/
+   public boolean getCorsAllowCredentials()
+   {
+      return (this.corsAllowCredentials);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for corsAllowCredentials
+    *******************************************************************************/
+   public void setCorsAllowCredentials(boolean corsAllowCredentials)
+   {
+      this.corsAllowCredentials = corsAllowCredentials;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for corsAllowCredentials
+    *******************************************************************************/
+   public ApiHttpPolicy withCorsAllowCredentials(boolean corsAllowCredentials)
+   {
+      this.corsAllowCredentials = corsAllowCredentials;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for corsAllowedHeaders
+    *******************************************************************************/
+   public List<String> getCorsAllowedHeaders()
+   {
+      return (this.corsAllowedHeaders);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for corsAllowedHeaders
+    *******************************************************************************/
+   public void setCorsAllowedHeaders(List<String> corsAllowedHeaders)
+   {
+      this.corsAllowedHeaders = corsAllowedHeaders;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for corsAllowedHeaders
+    *******************************************************************************/
+   public ApiHttpPolicy withCorsAllowedHeaders(List<String> corsAllowedHeaders)
+   {
+      this.corsAllowedHeaders = corsAllowedHeaders;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for corsExposedHeaders
+    *******************************************************************************/
+   public List<String> getCorsExposedHeaders()
+   {
+      return (this.corsExposedHeaders);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for corsExposedHeaders
+    *******************************************************************************/
+   public void setCorsExposedHeaders(List<String> corsExposedHeaders)
+   {
+      this.corsExposedHeaders = corsExposedHeaders;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for corsExposedHeaders
+    *******************************************************************************/
+   public ApiHttpPolicy withCorsExposedHeaders(List<String> corsExposedHeaders)
+   {
+      this.corsExposedHeaders = corsExposedHeaders;
       return (this);
    }
 }

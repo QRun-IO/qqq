@@ -175,12 +175,14 @@ public class QApplicationJavalinServer
       }
 
       //////////////////////////////////////////////////////////////////////////
-      // the versioned (v1) middleware reads the javalin meta-data (e.g., the //
+      // the versioned (v1) middleware and route authenticators read qInstance //
+      // and javalin meta-data (e.g., SimpleRouteAuthenticator.setupSession,  //
       // uploaded-file archive table for multipart process uploads, the       //
       // access-log filter) from QJavalinImplementation's static state - set  //
-      // it here, whether or not the legacy unversioned API (whose            //
-      // constructor used to be the only thing that set it) is served         //
+      // both here, whether or not the legacy unversioned API (whose          //
+      // constructor used to be the only thing that set them) is served       //
       //////////////////////////////////////////////////////////////////////////
+      QJavalinImplementation.qInstance       = qInstance;
       QJavalinImplementation.javalinMetaData = javalinMetaData;
 
       //////////////////////////////////////////////////////////////////////////////////////////////
@@ -777,6 +779,7 @@ public class QApplicationJavalinServer
          }
 
          this.qInstance = newQInstance;
+         QJavalinImplementation.qInstance = newQInstance;
          LOG.info("Swapped qInstance");
       }
       catch(QInstanceValidationException e)

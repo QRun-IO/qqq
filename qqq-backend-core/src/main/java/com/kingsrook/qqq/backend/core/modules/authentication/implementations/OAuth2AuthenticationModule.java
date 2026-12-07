@@ -65,6 +65,7 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.authentication.OAuth2AuthenticationMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.authentication.SessionSecurityKeyProvidersMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.model.session.QSystemUserSession;
@@ -922,6 +923,23 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
       {
          getCustomizer().customizeAutomatedSessionForUser(qInstance, session, userId);
       }
+      SessionSecurityKeyProvidersMetaData providers = SessionSecurityKeyProvidersMetaData.of(qInstance);
+      if(providers != null && providers.hasProviders())
+      {
+         QInstance beforeInstance = QContext.getQInstance();
+         QSession  beforeSession  = QContext.getQSession();
+         try
+         {
+            QContext.setQInstance(qInstance);
+            QContext.setQSession(new QSystemUserSession());
+            SessionSecurityKeyProvidersMetaData.applyAll(qInstance, session);
+         }
+         finally
+         {
+            QContext.setQInstance(beforeInstance);
+            QContext.setQSession(beforeSession);
+         }
+      }
       return session;
    }
 
@@ -1301,12 +1319,19 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
     ***************************************************************************/
    private void finalCustomizeSession(QInstance qInstance, QSession qSession)
    {
-      if(getCustomizer() != null)
+      QAuthenticationModuleCustomizerInterface customizer = getCustomizer();
+      SessionSecurityKeyProvidersMetaData      providers  = SessionSecurityKeyProvidersMetaData.of(qInstance);
+      if(customizer != null || (providers != null && providers.hasProviders()))
       {
          QContext.withTemporaryContext(QContext.capture(), () ->
          {
+            QContext.setQInstance(qInstance);
             QContext.setQSession(new QSystemUserSession());
-            getCustomizer().finalCustomizeSession(qInstance, qSession);
+            if(customizer != null)
+            {
+               customizer.finalCustomizeSession(qInstance, qSession);
+            }
+            SessionSecurityKeyProvidersMetaData.applyAll(qInstance, qSession);
          });
       }
    }

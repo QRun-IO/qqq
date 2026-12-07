@@ -21,6 +21,8 @@
 package com.kingsrook.qqq.backend.core.actions.permissions;
 
 
+import java.util.Collection;
+import java.util.List;
 import com.kingsrook.qqq.backend.core.exceptions.QPermissionDeniedException;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.actions.AbstractActionInput;
@@ -111,6 +113,7 @@ public interface CustomPermissionChecker
     * To assist with {@link PermissionsHelper#getAllAvailablePermissions(QInstance)}
     * this method indicates that this implementation of this interface has implemented
     * {@link #buildAvailablePermission(QPermissionRules, PermissionSubType, String, MetaDataWithName, String)}
+    * or {@link #buildAvailablePermissions(QPermissionRules, PermissionSubType, String, MetaDataWithName, String)}.
     *
     * @return in the default implementation, false is returned.
     ***************************************************************************/
@@ -128,6 +131,7 @@ public interface CustomPermissionChecker
     *
     * @return an {@link AvailablePermission} object to add to the set of all
     * available permissions.  If null, then no permission is added to that result.
+    * @see #buildAvailablePermissions(QPermissionRules, PermissionSubType, String, MetaDataWithName, String)
     * @see #buildBaseAvailablePermission(QPermissionRules, PermissionSubType, MetaDataWithName, String)
     ***************************************************************************/
    default AvailablePermission buildAvailablePermission(QPermissionRules rules, PermissionSubType permissionSubType, String baseName, MetaDataWithName metaDataWithName, String objectType)
@@ -138,6 +142,31 @@ public interface CustomPermissionChecker
       }
 
       return (null);
+   }
+
+
+   /***************************************************************************
+    * To assist with {@link PermissionsHelper#getAllAvailablePermissions(QInstance)}
+    * this method lets a custom permission checker that checks more than one
+    * permission name (e.g., an admin permission or an operator permission)
+    * declare all of them.
+    *
+    * <p>The default implementation delegates to
+    * {@link #buildAvailablePermission(QPermissionRules, PermissionSubType, String, MetaDataWithName, String)}
+    * for full backwards compatibility.</p>
+    *
+    * @return zero or more {@link AvailablePermission} objects to add to the set
+    * of all available permissions.
+    ***************************************************************************/
+   default Collection<AvailablePermission> buildAvailablePermissions(
+      QPermissionRules rules,
+      PermissionSubType permissionSubType,
+      String baseName,
+      MetaDataWithName metaDataWithName,
+      String objectType)
+   {
+      AvailablePermission single = buildAvailablePermission(rules, permissionSubType, baseName, metaDataWithName, objectType);
+      return (single == null ? List.of() : List.of(single));
    }
 
 

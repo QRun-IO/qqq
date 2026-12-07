@@ -83,6 +83,7 @@ public class QSession implements Serializable, Cloneable
 
    public static final String VALUE_KEY_USER_TIMEZONE                = "UserTimezone";
    public static final String VALUE_KEY_USER_TIMEZONE_OFFSET_MINUTES = "UserTimezoneOffsetMinutes";
+   public static final String CLIENT_IP_KEY                          = "clientIp";
 
 
 

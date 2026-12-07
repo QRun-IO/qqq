@@ -186,6 +186,7 @@ public class ExecutorSessionUtils
 
          setUserTimezoneOffsetMinutesInSession(context, session);
          setUserTimezoneInSession(context, session);
+         setClientIpInSession(context, session);
          setClientChannelInSession(context, qInstance, session);
          RequestIds.applyToSession(session);
 
@@ -400,6 +401,46 @@ public class ExecutorSessionUtils
       if(StringUtils.hasContent(userTimezone))
       {
          session.setValue(QSession.VALUE_KEY_USER_TIMEZONE, userTimezone);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Server-derived client IP address from the servlet request (respecting
+    ** Jetty's ForwardedRequestCustomizer when configured, and ignoring raw
+    ** X-Forwarded-For headers otherwise).
+    *******************************************************************************/
+   public static String resolveClientIp(Context context)
+   {
+      if(context == null)
+      {
+         return (null);
+      }
+      String remoteIp = context.ip();
+      return (StringUtils.hasContent(remoteIp) ? remoteIp.trim() : null);
+   }
+
+
+
+   /*******************************************************************************
+    ** Record the server-derived client IP on the request's session (clearing any
+    ** stale value when none is available).
+    *******************************************************************************/
+   public static void setClientIpInSession(Context context, QSession session)
+   {
+      if(session == null)
+      {
+         return;
+      }
+      String clientIp = resolveClientIp(context);
+      if(clientIp != null)
+      {
+         session.setValue(QSession.CLIENT_IP_KEY, clientIp);
+      }
+      else
+      {
+         session.removeValue(QSession.CLIENT_IP_KEY);
       }
    }
 

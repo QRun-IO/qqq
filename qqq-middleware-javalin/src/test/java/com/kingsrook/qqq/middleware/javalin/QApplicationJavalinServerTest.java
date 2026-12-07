@@ -21,14 +21,19 @@
 package com.kingsrook.qqq.middleware.javalin;
 
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.List;
 import java.util.function.Consumer;
+import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
+import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.instances.AbstractQQQApplication;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
 import com.kingsrook.qqq.backend.core.model.audits.AuditsMetaDataProvider;
+import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QAuthenticationType;
 import com.kingsrook.qqq.backend.core.model.metadata.QBackendMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
@@ -37,6 +42,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.authentication.QAuthenticat
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
+import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.modules.backend.QBackendModuleDispatcher;
 import com.kingsrook.qqq.backend.core.modules.backend.QBackendModuleInterface;
 import com.kingsrook.qqq.backend.core.modules.backend.implementations.memory.MemoryBackendModule;
@@ -210,6 +216,75 @@ class QApplicationJavalinServerTest
 
       HttpResponse<String> response = Unirest.get("http://localhost:" + PORT + "/qqq/v1/metaData").asString();
       assertEquals(200, response.getStatus());
+   }
+
+
+
+   /*******************************************************************************
+    ** Regression (#1152): with the legacy unversioned API left at its default
+    ** (off), a v1 process upload must still see the QJavalinMetaData's
+    ** uploaded-file archive table - it used to be wired up only by the legacy
+    ** QJavalinImplementation constructor, so v1 uploads failed with
+    ** "UploadFileArchiveTableName was not specified in javalinMetaData".
+    *******************************************************************************/
+   @Test
+   void testV1ProcessUploadWithoutLegacyImplementation() throws Exception
+   {
+      String archiveTableName = "uploadArchive1152";
+
+      ////////////////////////////////////////////////////////////////////
+      // clear static state a previous (legacy-serving) test could have //
+      // left behind, so only this server's start() can set it          //
+      ////////////////////////////////////////////////////////////////////
+      QJavalinImplementation.javalinMetaData = null;
+
+      QInstance instance = TestUtils.defineInstance();
+      instance.addTable(new QTableMetaData()
+         .withName(archiveTableName)
+         .withBackendName(TestUtils.BACKEND_NAME_MEMORY)
+         .withPrimaryKeyField("reference")
+         .withField(new QFieldMetaData("reference", QFieldType.STRING).withIsEditable(false))
+         .withField(new QFieldMetaData("contents", QFieldType.BLOB)));
+      QJavalinMetaData.ofOrWithNew(instance).withUploadedFileArchiveTableName(archiveTableName);
+
+      javalinServer = new QApplicationJavalinServer(new AbstractQQQApplication()
+      {
+         @Override
+         public QInstance defineQInstance()
+         {
+            return instance;
+         }
+      })
+         .withPort(PORT)
+         .withMiddlewareVersionList(List.of(new MiddlewareVersionV1()))
+         .withServeFrontendMaterialDashboard(false);
+      assertFalse(javalinServer.getServeLegacyUnversionedMiddlewareAPI());
+      javalinServer.start();
+
+      assertEquals(archiveTableName, QJavalinImplementation.getJavalinMetaData().getUploadedFileArchiveTableName());
+
+      HttpResponse<String> response = Unirest.post("http://localhost:" + PORT + "/qqq/v1/processes/greet/init")
+         .field("values", "{}")
+         .field("theFile", new ByteArrayInputStream("file-1152".getBytes(StandardCharsets.UTF_8)), "upload1152.txt")
+         .asString();
+      assertEquals(200, response.getStatus(), response.getBody());
+      assertThat(response.getBody()).doesNotContain("UploadFileArchiveTableName was not specified");
+
+      ///////////////////////////////////////////////////
+      // the file was streamed into the archive table //
+      ///////////////////////////////////////////////////
+      QContext.init(instance, new QSession());
+      try
+      {
+         List<QRecord> archived = new QueryAction().execute(new QueryInput(archiveTableName)).getRecords();
+         assertEquals(1, archived.size());
+         assertThat(archived.get(0).getValueString("reference")).endsWith("upload1152.txt");
+         assertArrayEquals("file-1152".getBytes(StandardCharsets.UTF_8), archived.get(0).getValueByteArray("contents"));
+      }
+      finally
+      {
+         QContext.clear();
+      }
    }
 
 

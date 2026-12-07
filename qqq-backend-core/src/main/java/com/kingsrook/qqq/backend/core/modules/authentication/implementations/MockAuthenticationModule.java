@@ -30,6 +30,7 @@ import com.kingsrook.qqq.backend.core.exceptions.QAuthenticationException;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.authentication.QAuthenticationMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.authentication.SessionSecurityKeyProvidersMetaData;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.model.session.QUser;
 import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModuleCustomizerInterface;
@@ -96,6 +97,7 @@ public class MockAuthenticationModule implements QAuthenticationModuleInterface
       {
          getCustomizer().customizeSession(qInstance, qSession, Map.of());
       }
+      applySessionSecurityKeyProviders(qInstance, qSession);
 
       return (qSession);
    }
@@ -113,7 +115,34 @@ public class MockAuthenticationModule implements QAuthenticationModuleInterface
       {
          getCustomizer().customizeAutomatedSessionForUser(qInstance, session, userId);
       }
+      applySessionSecurityKeyProviders(qInstance, session);
       return session;
+   }
+
+
+
+   /*******************************************************************************
+    **
+    *******************************************************************************/
+   private void applySessionSecurityKeyProviders(QInstance qInstance, QSession qSession)
+   {
+      SessionSecurityKeyProvidersMetaData providers = SessionSecurityKeyProvidersMetaData.of(qInstance);
+      if(providers != null && providers.hasProviders())
+      {
+         QInstance beforeInstance = QContext.getQInstance();
+         QSession  beforeSession  = QContext.getQSession();
+         try
+         {
+            QContext.setQInstance(qInstance);
+            QContext.setQSession(qSession);
+            SessionSecurityKeyProvidersMetaData.applyAll(qInstance, qSession);
+         }
+         finally
+         {
+            QContext.setQInstance(beforeInstance);
+            QContext.setQSession(beforeSession);
+         }
+      }
    }
 
 

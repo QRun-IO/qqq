@@ -146,8 +146,16 @@ public class PermissionsHelper
     *******************************************************************************/
    public static String getTablePermissionName(String tableName, TablePermissionSubType permissionSubType)
    {
-      QInstance        qInstance          = QContext.getQInstance();
-      QPermissionRules rules              = getEffectivePermissionRules(qInstance.getTable(tableName), qInstance);
+      QInstance      qInstance = QContext.getQInstance();
+      QTableMetaData table     = qInstance.getTable(tableName);
+
+      //////////////////////////////////////////////////////////////////////////
+      // a reference to a table that isn't in the instance (e.g., a widget    //
+      // that uses the permission of a table from an optional module that     //
+      // isn't installed) has no rules - so it gets the standard name rather  //
+      // than an NPE                                                          //
+      //////////////////////////////////////////////////////////////////////////
+      QPermissionRules rules              = table == null ? null : getEffectivePermissionRules(table, qInstance);
       String           permissionBaseName = getEffectivePermissionBaseName(rules, tableName);
       return (getPermissionName(permissionBaseName, permissionSubType));
    }
@@ -608,8 +616,14 @@ public class PermissionsHelper
          CustomPermissionChecker customPermissionChecker = QCodeLoader.getAdHoc(CustomPermissionChecker.class, rules.getCustomPermissionChecker());
          if(customPermissionChecker.handlesBuildAvailablePermission())
          {
-            AvailablePermission availablePermission = customPermissionChecker.buildAvailablePermission(rules, permissionSubType, baseName, metaDataWithName, objectType);
-            CollectionUtils.addIfNotNull(rs, availablePermission);
+            Collection<AvailablePermission> availablePermissions = customPermissionChecker.buildAvailablePermissions(rules, permissionSubType, baseName, metaDataWithName, objectType);
+            if(availablePermissions != null)
+            {
+               for(AvailablePermission availablePermission : availablePermissions)
+               {
+                  CollectionUtils.addIfNotNull(rs, availablePermission);
+               }
+            }
             return;
          }
       }

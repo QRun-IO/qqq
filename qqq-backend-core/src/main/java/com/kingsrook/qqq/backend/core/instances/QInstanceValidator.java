@@ -110,6 +110,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.processes.QBackendStepMetaD
 import com.kingsrook.qqq.backend.core.model.metadata.processes.QProcessMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.processes.QStepMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.processes.QSupplementalProcessMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.qbits.QBitMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.queues.QQueueMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.queues.QQueueProviderMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.queues.QueueType;
@@ -142,6 +143,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.tables.picker.RelatedRecord
 import com.kingsrook.qqq.backend.core.model.metadata.variants.BackendVariantSetting;
 import com.kingsrook.qqq.backend.core.model.metadata.variants.BackendVariantsConfig;
 import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModuleCustomizerInterface;
+import com.kingsrook.qqq.backend.core.modules.authentication.QSessionSecurityKeyProvider;
 import com.kingsrook.qqq.backend.core.utils.CollectionUtils;
 import com.kingsrook.qqq.backend.core.utils.ListingHash;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
@@ -261,6 +263,7 @@ public class QInstanceValidator
          validateSupplementalMetaData(qInstance);
          ClientChannelsMetaData.warnUnwalledSensitiveTables(qInstance, this);
          validateSupplementalCustomizers(qInstance);
+         validateQBits(qInstance);
 
          validateUniqueTopLevelNames(qInstance);
 
@@ -1575,10 +1578,25 @@ public class QInstanceValidator
    private void validateMultiRecordSecurityLock(QInstance qInstance, QTableMetaData table, MultiRecordSecurityLock multiRecordSecurityLock, String prefix)
    {
       assertCondition(multiRecordSecurityLock.getOperator() != null, prefix + "has a MultiRecordSecurityLock that is missing an operator");
+      if(!assertCondition(CollectionUtils.nullSafeHasContents(multiRecordSecurityLock.getLocks()), prefix + "has a MultiRecordSecurityLock with no locks"))
+      {
+         return;
+      }
 
       for(RecordSecurityLock lock : multiRecordSecurityLock.getLocks())
       {
-         validateRecordSecurityLock(qInstance, table, lock, prefix);
+         if(!assertCondition(lock != null, prefix + "has a MultiRecordSecurityLock containing a null lock"))
+         {
+            continue;
+         }
+         if(lock instanceof MultiRecordSecurityLock nestedMultiLock)
+         {
+            validateMultiRecordSecurityLock(qInstance, table, nestedMultiLock, prefix);
+         }
+         else
+         {
+            validateRecordSecurityLock(qInstance, table, lock, prefix);
+         }
       }
    }
 
@@ -3328,11 +3346,41 @@ public class QInstanceValidator
    /*******************************************************************************
     **
     *******************************************************************************/
+   private void validateQBits(QInstance qInstance)
+   {
+      for(QBitMetaData qBit : CollectionUtils.nonNullMap(qInstance.getQBits()).values())
+      {
+         if(qBit != null && qBit.getSessionSecurityKeyProvider() != null)
+         {
+            validateSimpleCodeReference("QBit " + qBit.getName() + " sessionSecurityKeyProvider: ", qBit.getSessionSecurityKeyProvider(), QSessionSecurityKeyProvider.class);
+         }
+      }
+   }
+
+
+
+   /*******************************************************************************
+    **
+    *******************************************************************************/
    private void validateAppChildHasValidParentAppName(QInstance qInstance, QAppMetaData appChild)
    {
       if(appChild.getParentAppName() != null)
       {
-         assertCondition(qInstance.getApp(appChild.getParentAppName()) != null, "Unrecognized parent app " + appChild.getParentAppName() + " for " + appChild.getName() + ".");
+         QAppMetaData parent = qInstance.getApp(appChild.getParentAppName());
+         if(assertCondition(parent != null, "Unrecognized parent app " + appChild.getParentAppName() + " for " + appChild.getName() + "."))
+         {
+            Set<String> visited = new HashSet<>();
+            visited.add(appChild.getName());
+            QAppMetaData current = parent;
+            while(current != null)
+            {
+               if(!assertCondition(visited.add(current.getName()), "Circular parentAppName reference detected, involving " + appChild.getName() + "."))
+               {
+                  break;
+               }
+               current = current.getParentAppName() == null ? null : qInstance.getApp(current.getParentAppName());
+            }
+         }
       }
    }
 

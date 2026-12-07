@@ -49,6 +49,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.profile.UserProfilesMetaData;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.model.session.QSystemUserSession;
+import com.kingsrook.qqq.backend.core.modules.authentication.QSessionSecurityKeyProvider;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import com.kingsrook.qqq.backend.core.utils.ValueUtils;
 import static com.kingsrook.qqq.backend.core.logging.LogUtils.logPair;
@@ -437,5 +438,23 @@ public final class UserProfiles
          LOG.warn("Could not read the user's profile for the session", e);
       }
       return (rs);
+   }
+
+
+
+   /*******************************************************************************
+    ** {@link QSessionSecurityKeyProvider} registered automatically by
+    ** {@link UserProfileMetaDataProvider#defineAll}.
+    *******************************************************************************/
+   public static class SessionSecurityKeyProvider implements QSessionSecurityKeyProvider
+   {
+      /*******************************************************************************
+       **
+       *******************************************************************************/
+      @Override
+      public void applySessionKeys(QInstance qInstance, QSession qSession)
+      {
+         applyToSession(qSession);
+      }
    }
 }

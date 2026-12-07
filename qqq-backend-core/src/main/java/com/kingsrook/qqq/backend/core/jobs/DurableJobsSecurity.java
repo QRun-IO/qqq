@@ -25,8 +25,10 @@ package com.kingsrook.qqq.backend.core.jobs;
 import java.io.Serializable;
 import java.util.List;
 import java.util.Map;
+import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.model.session.QSystemUserSession;
+import com.kingsrook.qqq.backend.core.modules.authentication.QSessionSecurityKeyProvider;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
 
 
@@ -111,6 +113,24 @@ public final class DurableJobsSecurity
          return (null);
       }
       return (session.getUser().getIdReference());
+   }
+
+
+
+   /*******************************************************************************
+    ** {@link QSessionSecurityKeyProvider} registered automatically by
+    ** {@link DurableJobsMetaDataProvider#defineAll}.
+    *******************************************************************************/
+   public static class SessionSecurityKeyProvider implements QSessionSecurityKeyProvider
+   {
+      /*******************************************************************************
+       **
+       *******************************************************************************/
+      @Override
+      public void applySessionKeys(QInstance qInstance, QSession qSession)
+      {
+         applyToSession(qSession);
+      }
    }
 
 }

@@ -36,6 +36,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizers;
 import com.kingsrook.qqq.backend.core.actions.metadata.JoinGraph;
 import com.kingsrook.qqq.backend.core.actions.metadata.MetaDataAction;
+import com.kingsrook.qqq.backend.core.actions.permissions.AvailablePermission;
 import com.kingsrook.qqq.backend.core.context.CapturedContext;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
@@ -50,6 +51,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.audits.QAuditHandlerMetaDat
 import com.kingsrook.qqq.backend.core.model.metadata.audits.QAuditRules;
 import com.kingsrook.qqq.backend.core.model.metadata.authentication.AuthScope;
 import com.kingsrook.qqq.backend.core.model.metadata.authentication.QAuthenticationMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.authentication.SessionSecurityKeyProvidersMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.automation.QAutomationProviderMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.branding.QBrandingMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
@@ -61,6 +63,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.help.QHelpContent;
 import com.kingsrook.qqq.backend.core.model.metadata.joins.QJoinMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.layout.QAppMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.messaging.QMessagingProviderMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.permissions.DeclaredPermissionsMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.QPermissionRules;
 import com.kingsrook.qqq.backend.core.model.metadata.possiblevalues.QPossibleValueSource;
 import com.kingsrook.qqq.backend.core.model.metadata.processes.QProcessMetaData;
@@ -1892,6 +1895,39 @@ public class QInstance
          throw (new IllegalArgumentException("Attempted to add a second qBit with name (formed from 'groupId:artifactId:version[:namespace]'): " + name));
       }
       this.qBits.put(name, qBitMetaData);
+
+      if(CollectionUtils.nullSafeHasContents(qBitMetaData.getDeclaredPermissions()))
+      {
+         DeclaredPermissionsMetaData declared = DeclaredPermissionsMetaData.ofOrWithNew(this);
+         for(AvailablePermission permission : qBitMetaData.getDeclaredPermissions())
+         {
+            if(permission == null || !StringUtils.hasContent(permission.getName()))
+            {
+               continue;
+            }
+            if(StringUtils.hasContent(permission.getObjectName()))
+            {
+               declared.withPermission(permission);
+            }
+            else
+            {
+               declared.withPermission(new AvailablePermission()
+                  .withName(permission.getName())
+                  .withObjectName(name)
+                  .withObjectType(StringUtils.hasContent(permission.getObjectType()) ? permission.getObjectType() : "QBit")
+                  .withPermissionType(StringUtils.hasContent(permission.getPermissionType()) ? permission.getPermissionType() : "Custom"));
+            }
+         }
+      }
+
+      if(qBitMetaData.getSessionSecurityKeyProvider() != null)
+      {
+         SessionSecurityKeyProvidersMetaData.ofOrWithNew(this).withProvider(qBitMetaData.getSessionSecurityKeyProvider());
+      }
+      if(qBitMetaData.getSessionSecurityKeyProviderInstance() != null)
+      {
+         SessionSecurityKeyProvidersMetaData.ofOrWithNew(this).withProvider(qBitMetaData.getSessionSecurityKeyProviderInstance());
+      }
    }
 
 

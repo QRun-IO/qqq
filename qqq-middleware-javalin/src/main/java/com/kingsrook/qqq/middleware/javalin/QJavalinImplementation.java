@@ -202,7 +202,7 @@ public class QJavalinImplementation
    /***************************************************************************
     ** Path roots of the legacy routes (each also with /* below it).
     ***************************************************************************/
-   private static final List<String> LEGACY_ROUTE_ROOTS = List.of("/manageSession", "/metaData", "/data", "/possibleValues", "/widget", "/serverInfo", "/processes", "/download", "/reports");
+   static final List<String> LEGACY_ROUTE_ROOTS = List.of("/manageSession", "/metaData", "/data", "/possibleValues", "/widget", "/serverInfo", "/processes", "/download", "/reports");
 
    private static final Set<String> loggedLegacyRoots = ConcurrentHashMap.newKeySet();
 
@@ -685,6 +685,7 @@ public class QJavalinImplementation
 
          setUserTimezoneOffsetMinutesInSession(context, session);
          setUserTimezoneInSession(context, session);
+         ExecutorSessionUtils.setClientIpInSession(context, session);
          RequestIds.applyToSession(session);
 
          return (session);

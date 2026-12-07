@@ -74,6 +74,7 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.authentication.Auth0AuthenticationMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.authentication.SessionSecurityKeyProvidersMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.security.QSecurityKeyType;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.model.session.QSystemUserSession;
@@ -368,12 +369,19 @@ public class Auth0AuthenticationModule implements QAuthenticationModuleInterface
     ***************************************************************************/
    private void finalCustomizeSession(QInstance qInstance, QSession qSession)
    {
-      if(getCustomizer() != null)
+      QAuthenticationModuleCustomizerInterface customizer = getCustomizer();
+      SessionSecurityKeyProvidersMetaData      providers  = SessionSecurityKeyProvidersMetaData.of(qInstance);
+      if(customizer != null || (providers != null && providers.hasProviders()))
       {
          QContext.withTemporaryContext(QContext.capture(), () ->
          {
+            QContext.setQInstance(qInstance);
             QContext.setQSession(getChickenAndEggSession());
-            getCustomizer().finalCustomizeSession(qInstance, qSession);
+            if(customizer != null)
+            {
+               customizer.finalCustomizeSession(qInstance, qSession);
+            }
+            SessionSecurityKeyProvidersMetaData.applyAll(qInstance, qSession);
          });
       }
    }

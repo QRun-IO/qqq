@@ -75,6 +75,8 @@ public class QTableMetaData implements QAppChildMetaData, Serializable, MetaData
 
    private String name;
    private String label;
+   private String navLabel;
+   private QTableNavRole navRole;
 
    private String  backendName;
    private String  primaryKeyField;
@@ -127,6 +129,67 @@ public class QTableMetaData implements QAppChildMetaData, Serializable, MetaData
    private String                            quickCreateSectionName;
 
 
+
+   /*******************************************************************************
+    ** Getter for navLabel
+    *******************************************************************************/
+   @Override
+   public String getNavLabel()
+   {
+      return (this.navLabel);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for navLabel
+    *******************************************************************************/
+   public void setNavLabel(String navLabel)
+   {
+      this.navLabel = navLabel;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for navLabel
+    *******************************************************************************/
+   public QTableMetaData withNavLabel(String navLabel)
+   {
+      this.navLabel = navLabel;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for navRole
+    *******************************************************************************/
+   public QTableNavRole getNavRole()
+   {
+      return (this.navRole);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for navRole
+    *******************************************************************************/
+   public void setNavRole(QTableNavRole navRole)
+   {
+      this.navRole = navRole;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for navRole
+    *******************************************************************************/
+   public QTableMetaData withNavRole(QTableNavRole navRole)
+   {
+      this.navRole = navRole;
+      return (this);
+   }
 
    /*******************************************************************************
     ** Default constructor.

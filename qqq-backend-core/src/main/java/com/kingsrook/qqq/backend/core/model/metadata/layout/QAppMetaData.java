@@ -53,6 +53,7 @@ public class QAppMetaData implements QAppChildMetaData, MetaDataWithPermissionRu
 
    private String name;
    private String label;
+   private String navLabel;
 
    private Integer sortOrder = DEFAULT_SORT_ORDER;
 
@@ -685,6 +686,38 @@ public class QAppMetaData implements QAppChildMetaData, MetaDataWithPermissionRu
          keywords = new ArrayList<>();
       }
       keywords.add(keyword);
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for navLabel
+    *******************************************************************************/
+   @Override
+   public String getNavLabel()
+   {
+      return (this.navLabel);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for navLabel
+    *******************************************************************************/
+   public void setNavLabel(String navLabel)
+   {
+      this.navLabel = navLabel;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for navLabel
+    *******************************************************************************/
+   public QAppMetaData withNavLabel(String navLabel)
+   {
+      this.navLabel = navLabel;
       return (this);
    }
 

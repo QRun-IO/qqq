@@ -58,6 +58,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.tables.Association;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.Capability;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QFieldSection;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableNavRole;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.Tier;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.UniqueKey;
 import com.kingsrook.qqq.backend.core.modules.authentication.QSessionStoreRegistry;
@@ -88,7 +89,7 @@ public class HealthMetaDataProvider
       qInstance.addPossibleValueSource(QPossibleValueSource.newForEnum(HealthCategory.NAME, HealthCategory.values()));
       qInstance.addPossibleValueSource(QPossibleValueSource.newForEnum(HealthTriggeredBy.NAME, HealthTriggeredBy.values()));
 
-      QTableMetaData checks = table(CHECK_TABLE, "Health Checks", backendName).withUniqueKey(new UniqueKey("name"));
+      QTableMetaData checks = table(CHECK_TABLE, "Health Checks", backendName).withUniqueKey(new UniqueKey("name")).withNavRole(QTableNavRole.PRIMARY);
       checks.withoutCapabilities(Capability.TABLE_INSERT, Capability.TABLE_DELETE);
       // The runner rewrites a check's row on every run, so its modifyDate is not a record version:
       // a person saving a check's settings is not in conflict with the run that happened meanwhile.
@@ -118,7 +119,8 @@ public class HealthMetaDataProvider
          .withSection(new QFieldSection("latency", new QIcon("show_chart"), Tier.T2).withWidgetName(HealthLatencyWidget.NAME));
 
       QTableMetaData results = table(RESULT_TABLE, "Health Check Results", backendName)
-         .withUniqueKey(new UniqueKey("healthCheckId", "slot", "onDemandRequestId"));
+         .withUniqueKey(new UniqueKey("healthCheckId", "slot", "onDemandRequestId"))
+         .withNavRole(QTableNavRole.HISTORY);
       fields(results, QFieldType.INTEGER, "healthCheckId");
       fields(results, QFieldType.LONG, "slot", "latencyMs");
       fields(results, QFieldType.STRING, "onDemandRequestId", "status", "message", "detailsJson", "metricsJson", "runnerPod", "triggeredBy");
@@ -133,7 +135,7 @@ public class HealthMetaDataProvider
       results.getField("metricsJson").withMaxLength(65536);
       results.setRecordLabelFields(List.of("status"));
 
-      QTableMetaData components = table(COMPONENT_TABLE, "Health Components", backendName).withUniqueKey(new UniqueKey("name"));
+      QTableMetaData components = table(COMPONENT_TABLE, "Health Components", backendName).withUniqueKey(new UniqueKey("name")).withNavRole(QTableNavRole.PRIMARY);
       fields(components, QFieldType.STRING, "name", "label", "status");
       fields(components, QFieldType.INTEGER, "checksUp", "checksDegraded", "checksDown", "checksUnknown", "worstCheckId");
       fields(components, QFieldType.DATE_TIME, "since", "updatedAt");
@@ -164,6 +166,7 @@ public class HealthMetaDataProvider
       qInstance.addProcess(HealthRunCheckNowProcess.define());
       HealthWidgets.define(qInstance);
       qInstance.addApp(new QAppMetaData().withName("systemHealth").withLabel("System Health").withIcon(new QIcon("monitor_heart"))
+         .withKeywords(List.of("health", "monitoring", "status", "uptime", "probes", "diagnostics"))
          .withChild(checks).withWidgets(List.of("healthSummary", "healthComponents", "healthProblems", "healthTransitions"))
          .withPermissionRules(readPermissions()));
    }

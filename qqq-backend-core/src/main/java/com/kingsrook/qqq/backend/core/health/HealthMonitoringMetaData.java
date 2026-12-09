@@ -31,6 +31,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.QSupplementalInstanceMetaDa
  *******************************************************************************/
 public class HealthMonitoringMetaData implements QSupplementalInstanceMetaData
 {
+   private boolean enabled = true;
    private String backendName;
    private boolean runnerEnabled = true;
    private int tickSeconds = 10;
@@ -73,6 +74,10 @@ public class HealthMonitoringMetaData implements QSupplementalInstanceMetaData
    @Override
    public void validate(QInstance qInstance, QInstanceValidator validator)
    {
+      if(!enabled)
+      {
+         return;
+      }
       validator.assertCondition(backendName != null && qInstance.getBackend(backendName) != null, "Health monitoring requires a valid backendName.");
       validator.assertCondition(tickSeconds > 0, "Health tickSeconds must be positive.");
       validator.assertCondition(maxConcurrentChecks > 0, "Health maxConcurrentChecks must be positive.");
@@ -80,6 +85,37 @@ public class HealthMonitoringMetaData implements QSupplementalInstanceMetaData
       validator.assertCondition(runnerUserName != null && !runnerUserName.isBlank(), "Health runnerUserName is required.");
       validator.assertCondition(databaseFailureThreshold > 0, "Health databaseFailureThreshold must be positive.");
       validator.assertCondition(databaseRecoveryThreshold > 0, "Health databaseRecoveryThreshold must be positive.");
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for enabled
+    *******************************************************************************/
+   public boolean getEnabled()
+   {
+      return (enabled);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for enabled
+    *******************************************************************************/
+   public void setEnabled(boolean enabled)
+   {
+      this.enabled = enabled;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for enabled
+    *******************************************************************************/
+   public HealthMonitoringMetaData withEnabled(boolean enabled)
+   {
+      setEnabled(enabled);
+      return (this);
    }
 
 

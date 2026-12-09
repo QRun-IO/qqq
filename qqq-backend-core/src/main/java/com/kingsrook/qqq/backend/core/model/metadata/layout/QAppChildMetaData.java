@@ -41,6 +41,24 @@ public interface QAppChildMetaData extends QMetaDataObject
    String getLabel();
 
    /*******************************************************************************
+    ** Optional short sidebar label (when set, sidebars display this instead of the
+    ** full label, while headers, breadcrumbs, and search continue using label).
+    *******************************************************************************/
+   default String getNavLabel()
+   {
+      return (null);
+   }
+
+   /*******************************************************************************
+    ** Effective label for sidebar navigation: navLabel when non-blank, else label.
+    *******************************************************************************/
+   default String getEffectiveNavLabel()
+   {
+      String navLabel = getNavLabel();
+      return (navLabel != null && !navLabel.isBlank() ? navLabel : getLabel());
+   }
+
+   /*******************************************************************************
     **
     *******************************************************************************/
    default QIcon getIcon()

@@ -56,6 +56,7 @@ public class QBitMetaData implements TopLevelMetaDataInterface
    private String artifactId;
    private String version;
    private String namespace;
+   private QBitCategory category;
 
    private QBitConfig config;
 
@@ -391,6 +392,37 @@ public class QBitMetaData implements TopLevelMetaDataInterface
    public QBitMetaData withSessionSecurityKeyProvider(QSessionSecurityKeyProvider sessionSecurityKeyProvider)
    {
       this.sessionSecurityKeyProviderInstance = sessionSecurityKeyProvider;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for category
+    *******************************************************************************/
+   public QBitCategory getCategory()
+   {
+      return (this.category);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for category
+    *******************************************************************************/
+   public void setCategory(QBitCategory category)
+   {
+      this.category = category;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for category
+    *******************************************************************************/
+   public QBitMetaData withCategory(QBitCategory category)
+   {
+      this.category = category;
       return (this);
    }
 

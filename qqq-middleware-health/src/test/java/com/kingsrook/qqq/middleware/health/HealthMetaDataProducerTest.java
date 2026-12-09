@@ -205,4 +205,60 @@ class HealthMetaDataProducerTest
          .filter(check -> "core.memory".equals(check.getName()))).hasSize(1);
       assertThat(QJavalinMetaData.ofOrWithNew(instance).getAdditionalRouteProviderReferences()).hasSize(1);
    }
+
+
+
+   /*******************************************************************************
+    ** Central System Health auto-enables when an RDBMS backend is present.
+    *******************************************************************************/
+   @Test
+   void autoEnablesCentralHealthWhenRdbmsBackendPresent() throws Exception
+   {
+      QInstance instance = new QInstance();
+      instance.addBackend(new com.kingsrook.qqq.backend.core.model.metadata.QBackendMetaData().withName("rdbms")
+         .withBackendType(com.kingsrook.qqq.backend.core.modules.backend.implementations.memory.MemoryBackendModule.class));
+      HealthMetaDataProducer producer = new HealthMetaDataProducer()
+      {
+         @Override
+         protected HealthCheckMetaData buildHealthCheckMetaData(QInstance qInstance)
+         {
+            return (new HealthCheckMetaData().withEnabled(true).withIndicators(List.of(new MemoryHealthIndicator())));
+         }
+      };
+
+      producer.produce(instance);
+
+      assertThat(instance.getTables()).containsKeys("health_check", "health_check_result", "health_component");
+      assertThat(instance.getApp("systemHealth")).isNotNull();
+      assertThat(instance.getApp("systemHealth").getLabel()).isEqualTo("System Health");
+   }
+
+
+
+   /*******************************************************************************
+    ** Applications can opt out of automatic central System Health tables via
+    ** HealthMonitoringMetaData.withEnabled(false).
+    *******************************************************************************/
+   @Test
+   void respectsExplicitCentralHealthOptOut() throws Exception
+   {
+      QInstance instance = new QInstance();
+      instance.addBackend(new com.kingsrook.qqq.backend.core.model.metadata.QBackendMetaData().withName("rdbms")
+         .withBackendType(com.kingsrook.qqq.backend.core.modules.backend.implementations.memory.MemoryBackendModule.class));
+      com.kingsrook.qqq.backend.core.health.HealthMonitoringMetaData.ofOrWithNew(instance).withEnabled(false);
+
+      HealthMetaDataProducer producer = new HealthMetaDataProducer()
+      {
+         @Override
+         protected HealthCheckMetaData buildHealthCheckMetaData(QInstance qInstance)
+         {
+            return (new HealthCheckMetaData().withEnabled(true).withIndicators(List.of(new MemoryHealthIndicator())));
+         }
+      };
+
+      producer.produce(instance);
+
+      assertThat(instance.getTable("health_check")).isNull();
+      assertThat(instance.getApp("systemHealth")).isNull();
+   }
 }

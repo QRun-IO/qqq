@@ -42,6 +42,10 @@ public class ConnectionPoolSettings
    private Integer maxIdleTimeExcessConnectionsSeconds;
    private Integer checkoutTimeoutSeconds;
    private Boolean testConnectionOnCheckout;
+   private Boolean testConnectionOnCheckin;
+   private Integer idleConnectionTestPeriodSeconds;
+   private String  preferredTestQuery;
+   private Integer maxStatementsPerConnection;
    private Integer leakDetectionThresholdSeconds;
    private Integer unreturnedConnectionTimeoutSeconds;
 
@@ -290,6 +294,130 @@ public class ConnectionPoolSettings
    public ConnectionPoolSettings withTestConnectionOnCheckout(Boolean testConnectionOnCheckout)
    {
       this.testConnectionOnCheckout = testConnectionOnCheckout;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for testConnectionOnCheckin
+    *******************************************************************************/
+   public Boolean getTestConnectionOnCheckin()
+   {
+      return (this.testConnectionOnCheckin);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for testConnectionOnCheckin
+    *******************************************************************************/
+   public void setTestConnectionOnCheckin(Boolean testConnectionOnCheckin)
+   {
+      this.testConnectionOnCheckin = testConnectionOnCheckin;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for testConnectionOnCheckin
+    *******************************************************************************/
+   public ConnectionPoolSettings withTestConnectionOnCheckin(Boolean testConnectionOnCheckin)
+   {
+      this.testConnectionOnCheckin = testConnectionOnCheckin;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for idleConnectionTestPeriodSeconds
+    *******************************************************************************/
+   public Integer getIdleConnectionTestPeriodSeconds()
+   {
+      return (this.idleConnectionTestPeriodSeconds);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for idleConnectionTestPeriodSeconds
+    *******************************************************************************/
+   public void setIdleConnectionTestPeriodSeconds(Integer idleConnectionTestPeriodSeconds)
+   {
+      this.idleConnectionTestPeriodSeconds = idleConnectionTestPeriodSeconds;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for idleConnectionTestPeriodSeconds
+    *******************************************************************************/
+   public ConnectionPoolSettings withIdleConnectionTestPeriodSeconds(Integer idleConnectionTestPeriodSeconds)
+   {
+      this.idleConnectionTestPeriodSeconds = idleConnectionTestPeriodSeconds;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for preferredTestQuery
+    *******************************************************************************/
+   public String getPreferredTestQuery()
+   {
+      return (this.preferredTestQuery);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for preferredTestQuery
+    *******************************************************************************/
+   public void setPreferredTestQuery(String preferredTestQuery)
+   {
+      this.preferredTestQuery = preferredTestQuery;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for preferredTestQuery
+    *******************************************************************************/
+   public ConnectionPoolSettings withPreferredTestQuery(String preferredTestQuery)
+   {
+      this.preferredTestQuery = preferredTestQuery;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for maxStatementsPerConnection
+    *******************************************************************************/
+   public Integer getMaxStatementsPerConnection()
+   {
+      return (this.maxStatementsPerConnection);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for maxStatementsPerConnection
+    *******************************************************************************/
+   public void setMaxStatementsPerConnection(Integer maxStatementsPerConnection)
+   {
+      this.maxStatementsPerConnection = maxStatementsPerConnection;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for maxStatementsPerConnection
+    *******************************************************************************/
+   public ConnectionPoolSettings withMaxStatementsPerConnection(Integer maxStatementsPerConnection)
+   {
+      this.maxStatementsPerConnection = maxStatementsPerConnection;
       return (this);
    }
 

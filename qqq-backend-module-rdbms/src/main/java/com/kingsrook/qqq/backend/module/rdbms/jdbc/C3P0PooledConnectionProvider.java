@@ -149,6 +149,32 @@ public class C3P0PooledConnectionProvider implements ConnectionProviderInterface
             {
                pool.setTestConnectionOnCheckout(poolSettings.getTestConnectionOnCheckout());
             }
+
+            if(poolSettings.getTestConnectionOnCheckin() != null)
+            {
+               pool.setTestConnectionOnCheckin(poolSettings.getTestConnectionOnCheckin());
+            }
+
+            if(poolSettings.getIdleConnectionTestPeriodSeconds() != null)
+            {
+               pool.setIdleConnectionTestPeriod(poolSettings.getIdleConnectionTestPeriodSeconds());
+            }
+
+            if(poolSettings.getPreferredTestQuery() != null && !poolSettings.getPreferredTestQuery().isBlank())
+            {
+               pool.setPreferredTestQuery(poolSettings.getPreferredTestQuery());
+            }
+            else if(Boolean.TRUE.equals(poolSettings.getTestConnectionOnCheckout())
+               || Boolean.TRUE.equals(poolSettings.getTestConnectionOnCheckin())
+               || (poolSettings.getIdleConnectionTestPeriodSeconds() != null && poolSettings.getIdleConnectionTestPeriodSeconds() > 0))
+            {
+               pool.setPreferredTestQuery("SELECT 1");
+            }
+
+            if(poolSettings.getMaxStatementsPerConnection() != null)
+            {
+               pool.setMaxStatementsPerConnection(poolSettings.getMaxStatementsPerConnection());
+            }
          }
 
          ////////////////////////////////////////////////////////////////////////////
@@ -401,6 +427,10 @@ public class C3P0PooledConnectionProvider implements ConnectionProviderInterface
       settings.put("maxIdleTimeExcessConnections", connectionPool.getMaxIdleTimeExcessConnections());
       settings.put("checkoutTimeout", connectionPool.getCheckoutTimeout());
       settings.put("testConnectionOnCheckout", connectionPool.isTestConnectionOnCheckout());
+      settings.put("testConnectionOnCheckin", connectionPool.isTestConnectionOnCheckin());
+      settings.put("idleConnectionTestPeriod", connectionPool.getIdleConnectionTestPeriod());
+      settings.put("preferredTestQuery", connectionPool.getPreferredTestQuery());
+      settings.put("maxStatementsPerConnection", connectionPool.getMaxStatementsPerConnection());
 
       JSONObject state = new JSONObject(new LinkedHashMap<>());
       rs.put("state", state);

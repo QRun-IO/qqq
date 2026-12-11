@@ -257,7 +257,7 @@ public class RDBMSTransaction extends QBackendTransaction implements Transaction
    @Override
    public void rollback() throws QException
    {
-      rollbackConnection();
+      rollbackConnection(false);
    }
 
 
@@ -267,15 +267,29 @@ public class RDBMSTransaction extends QBackendTransaction implements Transaction
     ** so cleanup does not invoke an application's explicit rollback override after
     ** a successful commit.
     *******************************************************************************/
-   private void rollbackConnection() throws QException
+   private void rollbackConnection(boolean fromClose) throws QException
    {
       try
       {
-         LOG.info("Rolling back transaction");
+         if(fromClose)
+         {
+            LOG.debug("Rolling back uncommitted transaction on close");
+         }
+         else
+         {
+            LOG.info("Rolling back transaction");
+         }
          connection.rollback();
          rolledBackSinceCommit = true;
          runAfterRollbackCallbacks();
-         LOG.info("Rollback complete");
+         if(fromClose)
+         {
+            LOG.debug("Rollback on close complete");
+         }
+         else
+         {
+            LOG.info("Rollback complete");
+         }
       }
       catch(Exception e)
       {
@@ -316,7 +330,7 @@ public class RDBMSTransaction extends QBackendTransaction implements Transaction
             /////////////////////////////////////////////////////////////////////////////
             if(!rolledBackSinceCommit)
             {
-               rollbackConnection();
+               rollbackConnection(true);
             }
          }
          finally

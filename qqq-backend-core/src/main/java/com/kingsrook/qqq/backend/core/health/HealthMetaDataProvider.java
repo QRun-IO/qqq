@@ -273,7 +273,7 @@ public class HealthMetaDataProvider
          registry.withCheck(podRestarts);
       }
       registry.withCheck(new HealthCheckMetaData().withName("core.health.retention").withLabel("Health retention").withComponent("core")
-         .withCategory(HealthCategory.CORE).withKind(HealthCheckKind.DEPENDENCY).withIntervalSeconds(86400)
+         .withCategory(HealthCategory.CORE).withKind(HealthCheckKind.DEPENDENCY).withIntervalSeconds(86400).withTimeoutMs(120_000)
          .withCheckInstance(input -> HealthCheckOutcome.up("Health history retained")
             .withMetrics(List.of(new HealthMetric().withName("deleted").withValue(HealthRetention.sweep(input.getQInstance(), Instant.now())).withUnit("rows")))));
       HealthMonitoringMetaData settings = HealthMonitoringMetaData.ofOrWithNew(qInstance);

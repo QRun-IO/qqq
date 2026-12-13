@@ -117,8 +117,12 @@ public class QApplicationJavalinServer
 
    private Consumer<NextDashboardSecurityHeaders> nextDashboardSecurityHeadersCustomizer = null;
    private Boolean                                sessionCookieHttpOnly                  = null;
+   private Boolean                                sessionCookieSecure                    = null;
    private boolean                                terminalLoginEnabled                   = true;
    private QJavalinCorsPolicy                     corsPolicy                             = null;
+   private Boolean                                csrfStrict                             = null;
+   private List<String>                           csrfExemptPaths                        = null;
+   private List<String>                           allowedPostLogoutRedirectUris          = null;
 
    private long                lastQInstanceHotSwapMillis;
    private long                millisBetweenHotSwaps = 2500;
@@ -249,7 +253,34 @@ public class QApplicationJavalinServer
       ///////////////////////////////////////////////////////////////////////
       boolean sessionCookieHttpOnly = getSessionCookieHttpOnly();
       QJavalinImplementation.setSessionCookieHttpOnly(sessionCookieHttpOnly);
-      LOG.info("Session cookies", LogUtils.logPair("httpOnly", sessionCookieHttpOnly));
+
+      ///////////////////////////////////////////////////////////////////////
+      // session cookies are Secure except plain-HTTP loopback requests,   //
+      // unless explicitly configured (see getSessionCookieSecure)         //
+      ///////////////////////////////////////////////////////////////////////
+      Boolean sessionCookieSecure = getSessionCookieSecure();
+      QJavalinImplementation.setSessionCookieSecure(sessionCookieSecure);
+      if(Boolean.FALSE.equals(sessionCookieSecure))
+      {
+         LOG.warn("Session cookies are explicitly not Secure: they will be sent over plain HTTP.  Only for deployments that serve browsers without TLS.");
+      }
+      LOG.info("Session cookies", LogUtils.logPair("httpOnly", sessionCookieHttpOnly), LogUtils.logPair("secure", sessionCookieSecure == null ? "auto" : sessionCookieSecure), LogUtils.logPair("sameSite", "Lax"));
+
+      ///////////////////////////////////////////////////////////////////////
+      // refuse an unsafe CORS configuration rather than serve it; its      //
+      // origins are also trusted for CSRF and post-logout redirects        //
+      ///////////////////////////////////////////////////////////////////////
+      if(corsPolicy != null)
+      {
+         corsPolicy.validate();
+      }
+      List<String> trustedOrigins = corsPolicy == null ? List.of() : CollectionUtils.nonNullList(corsPolicy.getAllowedOrigins());
+      QJavalinPostLogoutRedirectPolicy.configure(trustedOrigins, allowedPostLogoutRedirectUris);
+      QJavalinCsrfGuard csrfGuard = new QJavalinCsrfGuard()
+         .withAllowedOrigins(trustedOrigins)
+         .withStrict(isCsrfStrict())
+         .withExemptPaths(csrfExemptPaths);
+      LOG.info("CSRF protection", LogUtils.logPair("strict", csrfGuard.getStrict()));
 
       service = Javalin.create(config ->
       {
@@ -287,6 +318,12 @@ public class QApplicationJavalinServer
                }
             }
          }
+
+         ///////////////////////////////////////////////////////////////////////
+         // central CSRF guard for cookie-authenticated mutations, after CORS //
+         // (so a refusal still carries CORS headers the client can read)     //
+         ///////////////////////////////////////////////////////////////////////
+         config.routes.before(csrfGuard::apply);
 
          ///////////////////////////////////////////
          // add qqq routes to the javalin service //
@@ -1066,6 +1103,132 @@ public class QApplicationJavalinServer
    public QApplicationJavalinServer withSessionCookieHttpOnly(Boolean sessionCookieHttpOnly)
    {
       this.sessionCookieHttpOnly = sessionCookieHttpOnly;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether session cookies (sessionUUID, sessionId) are Secure: the explicit
+    ** setting, else the `qqq.javalin.sessionCookieSecure` system property, else
+    ** null - automatic: Secure on every request except plain HTTP to a loopback
+    ** host (localhost, 127.0.0.1, [::1]), so production never sends the session
+    ** cookie over plain HTTP (see QJavalinImplementation.isSessionCookieSecure).
+    ** false is only for a deployment that serves browsers over plain HTTP on a
+    ** non-loopback host, and logs a warning at start.  Session cookies are
+    ** always SameSite=Lax.
+    *******************************************************************************/
+   public Boolean getSessionCookieSecure()
+   {
+      if(sessionCookieSecure != null)
+      {
+         return (sessionCookieSecure);
+      }
+      String property = System.getProperty("qqq.javalin.sessionCookieSecure");
+      if(property != null && !property.isBlank() && !"auto".equalsIgnoreCase(property.trim()))
+      {
+         return (BooleanUtils.isTrue(ValueUtils.getValueAsBoolean(property.trim())));
+      }
+      return (null);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for sessionCookieSecure (see getSessionCookieSecure).
+    *******************************************************************************/
+   public void setSessionCookieSecure(Boolean sessionCookieSecure)
+   {
+      this.sessionCookieSecure = sessionCookieSecure;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for sessionCookieSecure (see getSessionCookieSecure).
+    *******************************************************************************/
+   public QApplicationJavalinServer withSessionCookieSecure(Boolean sessionCookieSecure)
+   {
+      this.sessionCookieSecure = sessionCookieSecure;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether the CSRF guard (QJavalinCsrfGuard) is strict: the explicit setting,
+    ** else the `qqq.javalin.csrfStrict` system property, else false.  Strict
+    ** mode also requires the anti-CSRF header (X-QQQ-CSRF: 1) on a cookie
+    ** mutation that carries no browser same-origin signal (no Origin, Referer
+    ** or Sec-Fetch-Site), i.e. from non-browser clients using cookies.  The
+    ** guard itself is always on.
+    *******************************************************************************/
+   public boolean isCsrfStrict()
+   {
+      if(csrfStrict != null)
+      {
+         return (csrfStrict);
+      }
+      String property = System.getProperty("qqq.javalin.csrfStrict");
+      return (property != null && BooleanUtils.isTrue(ValueUtils.getValueAsBoolean(property.trim())));
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for csrfStrict (see isCsrfStrict).
+    *******************************************************************************/
+   public QApplicationJavalinServer withCsrfStrict(Boolean csrfStrict)
+   {
+      this.csrfStrict = csrfStrict;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for csrfExemptPaths: exact paths (besides the built-in OIDC
+    ** back-channel logout) the CSRF guard never applies to.
+    *******************************************************************************/
+   public List<String> getCsrfExemptPaths()
+   {
+      return (this.csrfExemptPaths);
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for csrfExemptPaths.  Only for routes that authenticate by
+    ** something other than the session cookie (e.g. a signed webhook).
+    *******************************************************************************/
+   public QApplicationJavalinServer withCsrfExemptPaths(List<String> csrfExemptPaths)
+   {
+      this.csrfExemptPaths = csrfExemptPaths;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for allowedPostLogoutRedirectUris: besides the server's own origin
+    ** and the CORS allowed origins, where POST /qqq/v1/logout may let the
+    ** identity provider redirect after sign-out.  A bare origin allows any path
+    ** on it; anything else must match exactly.  See
+    ** QJavalinPostLogoutRedirectPolicy.
+    *******************************************************************************/
+   public List<String> getAllowedPostLogoutRedirectUris()
+   {
+      return (this.allowedPostLogoutRedirectUris);
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for allowedPostLogoutRedirectUris (see the getter).
+    *******************************************************************************/
+   public QApplicationJavalinServer withAllowedPostLogoutRedirectUris(List<String> allowedPostLogoutRedirectUris)
+   {
+      this.allowedPostLogoutRedirectUris = allowedPostLogoutRedirectUris;
       return (this);
    }
 

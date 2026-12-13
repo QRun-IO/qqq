@@ -22,6 +22,7 @@ package com.kingsrook.qqq.backend.core.modules.authentication.implementations;
 
 
 import java.io.Serializable;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.interfaces.RSAPublicKey;
 import java.time.Duration;
@@ -74,6 +75,7 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.authentication.Auth0AuthenticationMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.authentication.QAuthenticationMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.authentication.SessionSecurityKeyProvidersMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.security.QSecurityKeyType;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
@@ -507,6 +509,36 @@ public class Auth0AuthenticationModule implements QAuthenticationModuleInterface
          .execute();
 
       return (result.getBody().getAccessToken());
+   }
+
+
+
+   /*******************************************************************************
+    ** Auth0 browser logout URL ({@code https://<domain>/v2/logout}) with the
+    ** client id and (when given) the caller-validated {@code returnTo}.  Null
+    ** when the metadata is not Auth0 or has no domain.  Never includes the
+    ** client secret.
+    *******************************************************************************/
+   @Override
+   public String getEndSessionUrl(QInstance qInstance, QAuthenticationMetaData authenticationMetaData, String postLogoutRedirectUri)
+   {
+      if(!(authenticationMetaData instanceof Auth0AuthenticationMetaData auth0MetaData) || !StringUtils.hasContent(auth0MetaData.getBaseUrl()))
+      {
+         return (null);
+      }
+
+      StringBuilder url       = new StringBuilder(normalizeAuth0Issuer(auth0MetaData.getBaseUrl().trim())).append("v2/logout");
+      char          separator = '?';
+      if(StringUtils.hasContent(auth0MetaData.getClientId()))
+      {
+         url.append(separator).append("client_id=").append(URLEncoder.encode(auth0MetaData.getClientId(), StandardCharsets.UTF_8));
+         separator = '&';
+      }
+      if(StringUtils.hasContent(postLogoutRedirectUri))
+      {
+         url.append(separator).append("returnTo=").append(URLEncoder.encode(postLogoutRedirectUri, StandardCharsets.UTF_8));
+      }
+      return (url.toString());
    }
 
 

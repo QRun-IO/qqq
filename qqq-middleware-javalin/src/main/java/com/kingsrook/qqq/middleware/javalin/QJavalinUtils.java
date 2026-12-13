@@ -204,10 +204,19 @@ public class QJavalinUtils
 
 
    /*******************************************************************************
-    **
+    ** Respond with the error for an exception.  An authentication failure
+    ** (missing, invalid or expired session or token) is always 401, and a
+    ** permission failure always 403, wherever it sits in the cause chain and
+    ** whatever status the caller suggests; then user-facing exceptions map to
+    ** their status, and anything else is 500.
     *******************************************************************************/
    public static void handleException(HttpStatus.Code statusCode, Context context, Exception e)
    {
+      if(respondIfAuthenticationOrPermissionFailure(context, e))
+      {
+         return;
+      }
+
       QUserFacingException userFacingException = ExceptionUtils.findClassInRootChain(e, QUserFacingException.class);
       if(userFacingException != null)
       {
@@ -242,24 +251,53 @@ public class QJavalinUtils
       }
       else
       {
-         if(e instanceof QAuthenticationException)
-         {
-            respondWithError(context, HttpStatus.Code.UNAUTHORIZED, e.getMessage()); // 401
-            return;
-         }
-
-         if(e instanceof QPermissionDeniedException)
-         {
-            respondWithError(context, HttpStatus.Code.FORBIDDEN, e.getMessage()); // 403
-            return;
-         }
-
          ////////////////////////////////
          // default exception handling //
          ////////////////////////////////
          LOG.warn("Exception in javalin request", e, logPair("traceId", getTraceId(context)));
          respondWithError(context, HttpStatus.Code.INTERNAL_SERVER_ERROR, e.getClass().getSimpleName() + " (" + e.getMessage() + ")"); // 500
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** The status for an authentication (401) or permission (403) failure anywhere
+    ** in the exception's cause chain, or null when it is neither.
+    *******************************************************************************/
+   public static HttpStatus.Code authenticationOrPermissionStatus(Throwable e)
+   {
+      if(ExceptionUtils.findClassInRootChain(e, QAuthenticationException.class) != null)
+      {
+         return (HttpStatus.Code.UNAUTHORIZED);
+      }
+      if(ExceptionUtils.findClassInRootChain(e, QPermissionDeniedException.class) != null)
+      {
+         return (HttpStatus.Code.FORBIDDEN);
+      }
+      return (null);
+   }
+
+
+
+   /*******************************************************************************
+    ** Respond 401 for an authentication failure or 403 for a permission failure
+    ** anywhere in the exception's cause chain (with that exception's message).
+    **
+    ** @return whether it responded
+    *******************************************************************************/
+   private static boolean respondIfAuthenticationOrPermissionFailure(Context context, Exception e)
+   {
+      HttpStatus.Code status = authenticationOrPermissionStatus(e);
+      if(status == null)
+      {
+         return (false);
+      }
+      Throwable cause = status == HttpStatus.Code.UNAUTHORIZED
+         ? ExceptionUtils.findClassInRootChain(e, QAuthenticationException.class)
+         : ExceptionUtils.findClassInRootChain(e, QPermissionDeniedException.class);
+      respondWithError(context, status, cause.getMessage());
+      return (true);
    }
 
 

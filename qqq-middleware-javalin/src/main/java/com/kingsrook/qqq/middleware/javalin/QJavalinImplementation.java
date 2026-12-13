@@ -228,16 +228,21 @@ public class QJavalinImplementation
    private static long startTime = 0;
 
    private static boolean sessionCookieHttpOnly = false;
+   private static Boolean sessionCookieSecure   = null;
+
+   private static final Set<String> LOOPBACK_HOSTS = Set.of("localhost", "127.0.0.1", "::1");
 
 
 
    /*******************************************************************************
     ** Set a session cookie (sessionUUID, sessionId) for the whole site with
-    ** SameSite=Lax, so other sites cannot send it with cross-site POSTs, and
-    ** Secure when the request arrived over HTTPS (directly or through a proxy
-    ** that sets X-Forwarded-Proto) (QRun-IO/qqq#696). HttpOnly, so script in
-    ** the page cannot read the session token, when setSessionCookieHttpOnly is
-    ** on (QRun-IO/qqq#733).
+    ** SameSite=Lax, so other sites cannot send it with cross-site POSTs
+    ** (QRun-IO/qqq#696); Secure per isSessionCookieSecure (on, except for
+    ** plain-HTTP requests to a loopback host, unless configured); and HttpOnly,
+    ** so script in the page cannot read the session token, when
+    ** setSessionCookieHttpOnly is on (QRun-IO/qqq#733;
+    ** QApplicationJavalinServer turns it on unless it serves the Material
+    ** Dashboard).
     **
     ** @param context the request whose response sets the cookie
     ** @param name cookie name
@@ -245,7 +250,79 @@ public class QJavalinImplementation
     *******************************************************************************/
    public static void setSessionCookie(Context context, String name, String value)
    {
-      context.cookie(new Cookie(name, value, "/", SESSION_COOKIE_AGE, isSecureRequest(context), sessionCookieHttpOnly, null, SameSite.LAX));
+      context.cookie(new Cookie(name, value, "/", SESSION_COOKIE_AGE, isSessionCookieSecure(context), sessionCookieHttpOnly, null, SameSite.LAX));
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether a session cookie set on this request's response is Secure.
+    **
+    ** <p>With no explicit setting (the default) it is Secure unless the request
+    ** is plain HTTP to a loopback host ({@code localhost}, {@code 127.0.0.1},
+    ** {@code [::1]}) - local development - so a production deployment never
+    ** sends the session cookie over plain HTTP, whether or not TLS terminates
+    ** at a proxy that forgets {@code X-Forwarded-Proto}.  A deployment that
+    ** really serves browsers over plain HTTP on another host (not recommended)
+    ** must opt out explicitly with setSessionCookieSecure(false),
+    ** QApplicationJavalinServer.withSessionCookieSecure(false), or system
+    ** property {@code qqq.javalin.sessionCookieSecure=false}.</p>
+    *******************************************************************************/
+   public static boolean isSessionCookieSecure(Context context)
+   {
+      if(sessionCookieSecure != null)
+      {
+         return (sessionCookieSecure);
+      }
+      return (isSecureRequest(context) || !isLoopbackHost(context));
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether the request's Host is a loopback host (localhost, 127.0.0.1, ::1).
+    *******************************************************************************/
+   static boolean isLoopbackHost(Context context)
+   {
+      String host = context.header("Host");
+      if(!StringUtils.hasContent(host))
+      {
+         return (false);
+      }
+      host = host.trim().toLowerCase(Locale.ROOT);
+      if(host.startsWith("["))
+      {
+         int close = host.indexOf(']');
+         host = close > 0 ? host.substring(1, close) : host;
+      }
+      else if(host.indexOf(':') >= 0)
+      {
+         host = host.substring(0, host.indexOf(':'));
+      }
+      return (LOOPBACK_HOSTS.contains(host));
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for the explicit sessionCookieSecure setting (null: automatic; see
+    ** isSessionCookieSecure).
+    *******************************************************************************/
+   public static Boolean getSessionCookieSecure()
+   {
+      return (sessionCookieSecure);
+   }
+
+
+
+   /*******************************************************************************
+    ** Set whether session cookies are Secure: true always, false never (only for
+    ** a deployment that serves browsers over plain HTTP; not recommended), null
+    ** automatic (the default; see isSessionCookieSecure).
+    *******************************************************************************/
+   public static void setSessionCookieSecure(Boolean sessionCookieSecure)
+   {
+      QJavalinImplementation.sessionCookieSecure = sessionCookieSecure;
    }
 
 
@@ -1901,8 +1978,17 @@ public class QJavalinImplementation
       HttpStatus.Code statusCode = HttpStatus.Code.INTERNAL_SERVER_ERROR; // 500
       String          message    = e.getMessage();
 
+      ///////////////////////////////////////////////////////////////////////
+      // authentication is 401 and permission is 403, as on every route    //
+      // (QJavalinUtils.handleException), before user-facing exceptions    //
+      ///////////////////////////////////////////////////////////////////////
+      HttpStatus.Code      authStatus          = QJavalinUtils.authenticationOrPermissionStatus(e);
       QUserFacingException userFacingException = ExceptionUtils.findClassInRootChain(e, QUserFacingException.class);
-      if(userFacingException != null)
+      if(authStatus != null)
+      {
+         statusCode = authStatus;
+      }
+      else if(userFacingException != null)
       {
          LOG.info("User-facing exception", e);
          statusCode = HttpStatus.Code.BAD_REQUEST; // 400
@@ -1910,15 +1996,7 @@ public class QJavalinImplementation
       }
       else
       {
-         QAuthenticationException authenticationException = ExceptionUtils.findClassInRootChain(e, QAuthenticationException.class);
-         if(authenticationException != null)
-         {
-            statusCode = HttpStatus.Code.UNAUTHORIZED; // 401
-         }
-         else
-         {
-            LOG.warn("Unexpected exception in javalin report or export request", e);
-         }
+         LOG.warn("Unexpected exception in javalin report or export request", e);
       }
 
       context.status(statusCode.getCode());
@@ -2260,6 +2338,7 @@ public class QJavalinImplementation
             {
                config.routes.apiBuilder(endpointGroup);
             }
+            config.routes.before(new QJavalinCsrfGuard()::apply);
             config.routes.before(QJavalinImplementation::hotSwapQInstance);
             config.routes.before((Context context) -> context.header("Content-Type", "application/json"));
             config.routes.before(RequestIdJavalinHandlers::before);

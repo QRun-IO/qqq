@@ -1,4 +1,38 @@
 # UI API changelog (`/qqq/v1`)
+## 1.14.0 — two-tier logout, central CSRF protection, secure cookie defaults
+
+`POST /logout` answers two new optional properties (null ones are omitted; `nativeLogoutData` is unchanged):
+
+- `status`: `LOGGED_OUT`, only after the server session is invalidated. A failed invalidation is a 5xx error,
+  never a 200.
+- `endSessionUrl`: the identity provider's browser logout URL (OIDC RP-Initiated Logout `end_session_endpoint`
+  with `client_id`, or Auth0 `/v2/logout`), absent when the provider has none or its discovery is unavailable.
+  An app sign-out ignores it; a company / switch-user sign-out sends the browser to it after the response.
+
+An optional `postLogoutRedirectUri` (query parameter, or top-level JSON body property) is added to
+`endSessionUrl` (OIDC `post_logout_redirect_uri`, Auth0 `returnTo`). It must be an `https` URL (`http` only on a
+loopback host), without user-info or fragment, on the server's own origin, a CORS allowed origin, or one of
+`QApplicationJavalinServer.withAllowedPostLogoutRedirectUris(...)`; anything else is refused with 400
+(`fieldErrors` names `postLogoutRedirectUri`) and nothing is invalidated, so the endpoint is never an open
+redirect.
+
+Every cookie-authenticated `POST`, `PUT`, `PATCH` and `DELETE` (a request carrying `sessionUUID` or `sessionId`,
+without `Authorization: Bearer`) now passes a central CSRF guard: it is refused with 403 and code
+`CSRF_REJECTED` when its `Origin` (or, without one, its `Referer`) is neither the server's own origin nor a CORS
+allowed origin, or when it says `Sec-Fetch-Site: cross-site`. `Sec-Fetch-Site: same-origin` passes. Without
+any of those browser signals, a request passes when it sends `X-QQQ-CSRF: 1` (or `X-QQQ-Terminal-Approve: 1`,
+or any `X-Requested-With`), and otherwise only when the server is not in strict mode
+(`QApplicationJavalinServer.withCsrfStrict(true)` or `-Dqqq.javalin.csrfStrict=true`). Browser clients should
+send `X-QQQ-CSRF: 1` on every mutation; it is in the default CORS allowed headers. The OIDC back-channel
+logout is exempt.
+
+Session cookies (`sessionUUID`, `sessionId`) stay `SameSite=Lax` and are now `Secure` on every request except
+plain HTTP to a loopback host, unless configured (`QApplicationJavalinServer.withSessionCookieSecure(...)` or
+`-Dqqq.javalin.sessionCookieSecure=true|false|auto`); before, they were `Secure` only on HTTPS requests. A
+`QJavalinCorsPolicy` with a wildcard or otherwise non-explicit origin, or a plain-`http` non-loopback origin
+with credentials, now fails at server start. An authentication failure is 401 and a permission failure 403
+wherever it sits in the cause chain (wrapped ones were 500), including on report and export downloads.
+
 ## 1.13.0 — server-mediated terminal login
 
 New feature `terminalLogin` (advertised by `GET /version` unless the server turned it off with

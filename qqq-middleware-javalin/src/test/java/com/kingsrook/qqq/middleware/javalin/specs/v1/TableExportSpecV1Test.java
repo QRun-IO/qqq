@@ -24,7 +24,12 @@ package com.kingsrook.qqq.middleware.javalin.specs.v1;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizerInterface;
+import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizers;
 import com.kingsrook.qqq.backend.core.actions.tables.query.VirtualFieldValueProviderInterface;
+import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.exceptions.QPermissionDeniedException;
+import com.kingsrook.qqq.backend.core.model.actions.tables.QueryOrGetInputInterface;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterCriteria;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
@@ -86,6 +91,50 @@ class TableExportSpecV1Test extends SpecTestBase
       assertEquals(200, omitted.getStatus());
       assertThat(omitted.getBody()).doesNotContain("Provided", "record-");
       assertEquals(calls, HttpExportValueProvider.calls.get());
+   }
+
+
+
+   /*******************************************************************************
+    ** Auth Review A-12: a (wrapped) permission failure found before the first
+    ** byte of an export is answered 403 by the common error mapping - no
+    ** download headers, no internal exception text in the body.
+    *******************************************************************************/
+   @Test
+   void preStreamPermissionFailureIs403()
+   {
+      serverQInstance.getTable("person").withCustomizer(TableCustomizers.POST_QUERY_RECORD, new QCodeReference(WrappedDenyPostQuery.class));
+      try
+      {
+         HttpResponse<String> response = Unirest.post(getBaseUrlAndPath() + "/table/person/export")
+            .contentType(ContentType.APPLICATION_JSON.getMimeType())
+            .body(JsonUtils.toJson(Map.of("format", "csv", "includeHeaderRow", false)))
+            .asString();
+         assertEquals(403, response.getStatus(), response.getBody());
+         assertThat(response.getHeaders().getFirst("Content-Disposition")).isEmpty();
+         assertThat(response.getBody()).contains("Permission denied for this data.").doesNotContain("internal-wrapper-detail").doesNotContain("Error generating report");
+      }
+      finally
+      {
+         serverQInstance.getTable("person").getCustomizers().remove(TableCustomizers.POST_QUERY_RECORD.getRole());
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Fails every query of the table with a wrapped permission failure.
+    *******************************************************************************/
+   public static class WrappedDenyPostQuery implements TableCustomizerInterface
+   {
+      /*******************************************************************************
+       **
+       *******************************************************************************/
+      @Override
+      public List<QRecord> postQuery(QueryOrGetInputInterface queryInput, List<QRecord> records) throws QException
+      {
+         throw (new QException("internal-wrapper-detail-7d1f", new QPermissionDeniedException("Permission denied for this data.")));
+      }
    }
 
 

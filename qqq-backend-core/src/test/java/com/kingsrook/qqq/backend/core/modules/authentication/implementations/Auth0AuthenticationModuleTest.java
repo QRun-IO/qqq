@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import com.auth0.exception.Auth0Exception;
 import com.kingsrook.qqq.backend.core.BaseTest;
+import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizers;
 import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
 import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
@@ -68,9 +69,11 @@ import static com.kingsrook.qqq.backend.core.modules.authentication.implementati
 import static com.kingsrook.qqq.backend.core.modules.authentication.implementations.Auth0AuthenticationModule.TOKEN_NOT_PROVIDED_ERROR;
 import static com.kingsrook.qqq.backend.core.modules.authentication.implementations.Auth0AuthenticationModule.maskForLog;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
@@ -649,5 +652,67 @@ public class Auth0AuthenticationModuleTest extends BaseTest
 
       List<QRecord> remaining = new QueryAction().execute(new QueryInput(UserSession.TABLE_NAME).withShouldOmitHiddenFields(false).withShouldMaskPasswords(false)).getRecords();
       assertEquals(List.of("other-session"), remaining.stream().map(record -> record.getValueString("uuid")).toList());
+   }
+
+
+
+   /*******************************************************************************
+    ** A record-level deletion error is propagated (never a silent success), the
+    ** session row survives for a retry, and the cached credential is still forgotten.
+    *******************************************************************************/
+   @Test
+   void testLogoutRecordLevelDeletionErrorPropagates() throws Exception
+   {
+      assertLogoutFailurePropagates(SessionDeletionFailureCustomizers.RejectDelete.class);
+   }
+
+
+
+   /*******************************************************************************
+    ** A thrown deletion exception is propagated with a safe message (no internal
+    ** detail), the caller's session context is restored, and the cache is cleared.
+    *******************************************************************************/
+   @Test
+   void testLogoutThrownDeletionExceptionPropagates() throws Exception
+   {
+      assertLogoutFailurePropagates(SessionDeletionFailureCustomizers.ThrowingDelete.class);
+   }
+
+
+
+   /*******************************************************************************
+    **
+    *******************************************************************************/
+   private void assertLogoutFailurePropagates(Class<?> customizerClass) throws Exception
+   {
+      QInstance qInstance = QContext.getQInstance();
+      if(qInstance.getTable(UserSession.TABLE_NAME) == null)
+      {
+         qInstance.addTable(new UserSessionMetaDataProducer(TestUtils.MEMORY_BACKEND_NAME).produce(qInstance));
+      }
+      new InsertAction().execute(new InsertInput(UserSession.TABLE_NAME).withRecords(List.of(
+         new QRecord().withValue("uuid", "stuck-session").withValue("accessToken", "token-s").withValue("userId", "s@example.com"))));
+      Auth0AuthenticationModule.getAccessTokenFromSessionUUIDMemoization().storeResult("stuck-session", "token-s");
+
+      qInstance.getTable(UserSession.TABLE_NAME).withCustomizer(TableCustomizers.PRE_DELETE_RECORD, new QCodeReference(customizerClass));
+      QSession callerSession = QContext.getQSession();
+      try
+      {
+         assertThatThrownBy(() -> new Auth0AuthenticationModule().logout(qInstance, "stuck-session"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("Session invalidation failed");
+         assertSame(callerSession, QContext.getQSession());
+         assertTrue(Auth0AuthenticationModule.getAccessTokenFromSessionUUIDMemoization().getMemoizedResult("stuck-session").isEmpty());
+      }
+      finally
+      {
+         qInstance.getTable(UserSession.TABLE_NAME).getCustomizers().remove(TableCustomizers.PRE_DELETE_RECORD.getRole());
+      }
+
+      List<QRecord> remaining = new QueryAction().execute(new QueryInput(UserSession.TABLE_NAME).withShouldOmitHiddenFields(false)).getRecords();
+      assertEquals(List.of("stuck-session"), remaining.stream().map(record -> record.getValueString("uuid")).toList());
+
+      new Auth0AuthenticationModule().logout(qInstance, "stuck-session");
+      assertTrue(new QueryAction().execute(new QueryInput(UserSession.TABLE_NAME)).getRecords().isEmpty());
    }
 }

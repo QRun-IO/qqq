@@ -73,6 +73,7 @@ class QJavalinCsrfGuardTest
    void beforeEach()
    {
       Unirest.config().reset().clearDefaultHeaders().enableCookieManagement(false);
+      QJavalinForwardedHeaderPolicy.reset();
    }
 
 
@@ -89,6 +90,8 @@ class QJavalinCsrfGuardTest
          server = null;
       }
       System.clearProperty("qqq.javalin.csrfStrict");
+      System.clearProperty(QJavalinForwardedHeaderPolicy.TRUST_FORWARDED_HEADERS_PROPERTY);
+      QJavalinForwardedHeaderPolicy.reset();
       QJavalinPostLogoutRedirectPolicy.reset();
       Unirest.config().reset().clearDefaultHeaders().enableCookieManagement(false);
    }
@@ -181,13 +184,19 @@ class QJavalinCsrfGuardTest
       assertThat(guard.evaluate(cookiePost(Map.of("Sec-Fetch-Site", "same-origin", "Origin", "https://public.example.com")))).isNull();
 
       ////////////////////////////////////////////////////////////////////////
-      // Origin: own (Host or proxy X-Forwarded-Host, default ports equal), //
-      // allowlisted -> pass; anything else, even with the header -> refuse //
+      // Origin: own (request scheme + Host, default ports equal; forwarded //
+      // headers only when proxy trust is on), allowlisted -> pass;         //
+      // anything else, even with the header -> refuse                      //
       ////////////////////////////////////////////////////////////////////////
       assertThat(guard.evaluate(cookiePost(Map.of("Origin", "http://api.example.com")))).isNull();
       assertThat(guard.evaluate(cookiePost(Map.of("Origin", "http://api.example.com:80")))).isNull();
-      assertThat(guard.evaluate(cookiePost(Map.of("Origin", "https://api.example.com", "X-Forwarded-Proto", "https", "Host", "api.example.com:443")))).isNull();
-      assertThat(guard.evaluate(cookiePost(Map.of("Origin", "https://public.example.com", "X-Forwarded-Proto", "https", "X-Forwarded-Host", "public.example.com")))).isNull();
+      assertThat(guard.evaluate(cookiePost(Map.of("Origin", "https://api.example.com", "X-Forwarded-Proto", "https", "Host", "api.example.com:443"))))
+         .as("X-Forwarded-Proto is not trusted by default").isNotNull();
+      assertThat(guard.evaluate(cookiePost(Map.of("Origin", "https://public.example.com", "X-Forwarded-Proto", "https", "X-Forwarded-Host", "public.example.com"))))
+         .as("X-Forwarded-Host is not trusted by default").isNotNull();
+      QJavalinCsrfGuard behindProxy = new QJavalinCsrfGuard().withAllowedOrigins(List.of(ALLOWED_WEB)).withForwardedHeaderPolicy(new QJavalinForwardedHeaderPolicy(true, null));
+      assertThat(behindProxy.evaluate(cookiePost(Map.of("Origin", "https://api.example.com", "X-Forwarded-Proto", "https", "Host", "api.example.com:443")))).isNull();
+      assertThat(behindProxy.evaluate(cookiePost(Map.of("Origin", "https://public.example.com", "X-Forwarded-Proto", "https", "X-Forwarded-Host", "public.example.com")))).isNull();
       assertThat(guard.evaluate(cookiePost(Map.of("Origin", "HTTPS://APP.EXAMPLE.COM")))).isNull();
       assertThat(guard.evaluate(cookiePost(Map.of("Origin", EVIL_ORIGIN)))).contains("Origin");
       assertThat(guard.evaluate(cookiePost(Map.of("Origin", EVIL_ORIGIN, QJavalinCsrfGuard.CSRF_HEADER, "1")))).contains("Origin");
@@ -209,13 +218,17 @@ class QJavalinCsrfGuardTest
       assertThat(guard.evaluate(cookiePost(Map.of(QJavalinCsrfGuard.REQUESTED_WITH_HEADER, "XMLHttpRequest")))).isNull();
       assertThat(guard.evaluate(cookiePost(Map.of("Sec-Fetch-Site", "same-site", QJavalinCsrfGuard.CSRF_HEADER, "1")))).isNull();
 
-      ///////////////////////////////////////////////////
-      // no Origin, no header: Referer decides if sent //
-      ///////////////////////////////////////////////////
+      ///////////////////////////////////////////////////////////////////////
+      // no Origin: a Referer decides when sent, and an anti-CSRF header   //
+      // does not rescue an untrusted one (Auth Review A-23)               //
+      ///////////////////////////////////////////////////////////////////////
       assertThat(guard.evaluate(cookiePost(Map.of("Referer", "http://api.example.com/some/page?x=1")))).isNull();
       assertThat(guard.evaluate(cookiePost(Map.of("Referer", ALLOWED_WEB + "/page")))).isNull();
       assertThat(guard.evaluate(cookiePost(Map.of("Referer", EVIL_ORIGIN + "/page")))).contains("Referer");
       assertThat(guard.evaluate(cookiePost(Map.of("Referer", "not a url")))).contains("Referer");
+      assertThat(guard.evaluate(cookiePost(Map.of("Referer", EVIL_ORIGIN + "/page", QJavalinCsrfGuard.CSRF_HEADER, "1")))).contains("Referer");
+      assertThat(guard.evaluate(cookiePost(Map.of("Referer", EVIL_ORIGIN + "/page", QJavalinCsrfGuard.REQUESTED_WITH_HEADER, "XMLHttpRequest")))).contains("Referer");
+      assertThat(guard.evaluate(cookiePost(Map.of("Referer", ALLOWED_WEB + "/page", QJavalinCsrfGuard.CSRF_HEADER, "1")))).isNull();
 
       //////////////////////////////////////////////////////////////////////
       // no browser signal at all (CLI, script): passes unless strict     //
@@ -227,6 +240,132 @@ class QJavalinCsrfGuardTest
       assertThat(strict.evaluate(cookiePost(Map.of(QJavalinCsrfGuard.CSRF_HEADER, "true")))).contains(QJavalinCsrfGuard.CSRF_HEADER);
       assertThat(strict.evaluate(cookiePost(Map.of(QJavalinCsrfGuard.CSRF_HEADER, "1")))).isNull();
       assertThat(strict.evaluate(cookiePost(Map.of("Sec-Fetch-Site", "same-origin")))).isNull();
+   }
+
+
+
+   /*******************************************************************************
+    ** Auth Review A-23: the single precedence matrix - contradictory signals,
+    ** trusted cross-origin deployments, native mobile clients and strict mode.
+    *******************************************************************************/
+   @Test
+   void precedenceMatrix()
+   {
+      String            capacitor = "capacitor://localhost";
+      QJavalinCsrfGuard guard     = new QJavalinCsrfGuard().withAllowedOrigins(List.of(ALLOWED_WEB, capacitor));
+
+      ////////////////////////////////////////////////////////////////////////
+      // 1. Sec-Fetch-Site: cross-site passes only with an explicitly       //
+      //    configured (CORS) origin - not the server's own, not untrusted, //
+      //    not rescued by an anti-CSRF header or a trusted Referer         //
+      ////////////////////////////////////////////////////////////////////////
+      assertThat(guard.evaluate(cookiePost(Map.of("Sec-Fetch-Site", "cross-site", "Origin", ALLOWED_WEB)))).isNull();
+      assertThat(guard.evaluate(cookiePost(Map.of("Sec-Fetch-Site", "cross-site", "Origin", "http://api.example.com")))).contains("cross-site");
+      assertThat(guard.evaluate(cookiePost(Map.of("Sec-Fetch-Site", "cross-site", "Origin", EVIL_ORIGIN, QJavalinCsrfGuard.CSRF_HEADER, "1")))).contains("cross-site");
+      assertThat(guard.evaluate(cookiePost(Map.of("Sec-Fetch-Site", "cross-site", "Referer", ALLOWED_WEB + "/x", QJavalinCsrfGuard.CSRF_HEADER, "1")))).contains("cross-site");
+
+      ////////////////////////////////////////////////////////////////////////
+      // 2. same-origin (browser-set, unforgeable by a page) passes         //
+      ////////////////////////////////////////////////////////////////////////
+      assertThat(guard.evaluate(cookiePost(Map.of("Sec-Fetch-Site", "same-origin", "Referer", EVIL_ORIGIN + "/x")))).isNull();
+
+      ////////////////////////////////////////////////////////////////////////
+      // 3. an Origin outranks Referer and headers: untrusted Origin with a //
+      //    trusted Referer and the header is still refused                 //
+      ////////////////////////////////////////////////////////////////////////
+      assertThat(guard.evaluate(cookiePost(Map.of("Origin", EVIL_ORIGIN, "Referer", ALLOWED_WEB + "/x", QJavalinCsrfGuard.CSRF_HEADER, "1")))).contains("Origin");
+      assertThat(guard.evaluate(cookiePost(Map.of("Origin", ALLOWED_WEB, "Referer", EVIL_ORIGIN + "/x")))).isNull();
+      assertThat(guard.evaluate(cookiePost(Map.of("Sec-Fetch-Site", "same-site", "Origin", EVIL_ORIGIN, QJavalinCsrfGuard.CSRF_HEADER, "1")))).contains("Origin");
+
+      ////////////////////////////////////////////////////////////////////////
+      // native mobile: allowlisted Origin + X-QQQ-CSRF, with or without    //
+      // fetch metadata, passes; an unlisted native origin does not         //
+      ////////////////////////////////////////////////////////////////////////
+      assertThat(guard.evaluate(cookiePost(Map.of("Origin", capacitor, QJavalinCsrfGuard.CSRF_HEADER, "1")))).isNull();
+      assertThat(guard.evaluate(cookiePost(Map.of("Origin", capacitor, "Sec-Fetch-Site", "cross-site", QJavalinCsrfGuard.CSRF_HEADER, "1")))).isNull();
+      assertThat(guard.evaluate(cookiePost(Map.of("Origin", "ionic://localhost", QJavalinCsrfGuard.CSRF_HEADER, "1")))).contains("Origin");
+
+      ////////////////////////////////////////////////////////////////////////
+      // strict mode: the same matrix, plus the header when nothing else    //
+      // decided; an untrusted Referer is refused even with the header      //
+      ////////////////////////////////////////////////////////////////////////
+      QJavalinCsrfGuard strict = new QJavalinCsrfGuard().withAllowedOrigins(List.of(ALLOWED_WEB)).withStrict(true);
+      assertThat(strict.evaluate(cookiePost(Map.of("Origin", ALLOWED_WEB)))).isNull();
+      assertThat(strict.evaluate(cookiePost(Map.of("Sec-Fetch-Site", "cross-site", "Origin", ALLOWED_WEB)))).isNull();
+      assertThat(strict.evaluate(cookiePost(Map.of("Referer", EVIL_ORIGIN + "/x", QJavalinCsrfGuard.CSRF_HEADER, "1")))).contains("Referer");
+      assertThat(strict.evaluate(cookiePost(Map.of("Sec-Fetch-Site", "same-site")))).contains(QJavalinCsrfGuard.CSRF_HEADER);
+      assertThat(strict.evaluate(cookiePost(Map.of("Sec-Fetch-Site", "same-site", QJavalinCsrfGuard.CSRF_HEADER, "1")))).isNull();
+   }
+
+
+
+   /*******************************************************************************
+    ** Auth Review A-4: a direct request's spoofed X-Forwarded-Host is ignored
+    ** (refused as a foreign Origin) unless proxy trust is on - by builder,
+    ** system property, or a configured public origin.
+    *******************************************************************************/
+   @Test
+   void forwardedHeadersAreTrustedOnlyWhenConfigured()
+   {
+      Map<String, String> spoofed = Map.of("Origin", "https://attacker.example", "X-Forwarded-Proto", "https", "X-Forwarded-Host", "attacker.example");
+      Map<String, String> proxied = Map.of("Origin", "https://public.example.com", "X-Forwarded-Proto", "https", "X-Forwarded-Host", "public.example.com");
+
+      ///////////////////////////////////////////////
+      // default (no configuration): untrusted     //
+      ///////////////////////////////////////////////
+      assertThat(QJavalinForwardedHeaderPolicy.current().getTrustForwardedHeaders()).isFalse();
+      assertThat(new QJavalinCsrfGuard().evaluate(cookiePost(spoofed))).contains("Origin");
+      assertThat(new QJavalinCsrfGuard().evaluate(cookiePost(proxied))).contains("Origin");
+
+      ///////////////////////////////////////////////////////////////////
+      // trusted proxy: the forwarded origin is the server's own; a    //
+      // malformed forwarded host is ignored (falls back to Host)      //
+      ///////////////////////////////////////////////////////////////////
+      QJavalinCsrfGuard trusting = new QJavalinCsrfGuard().withForwardedHeaderPolicy(new QJavalinForwardedHeaderPolicy(true, null));
+      assertThat(trusting.evaluate(cookiePost(proxied))).isNull();
+      assertThat(trusting.evaluate(cookiePost(Map.of("Origin", "https://evil.example", "X-Forwarded-Proto", "https", "X-Forwarded-Host", "evil.example/x@y")))).contains("Origin");
+      assertThat(trusting.evaluate(cookiePost(Map.of("Origin", "https://api.example.com", "X-Forwarded-Proto", "https", "X-Forwarded-Host", "bad host")))).isNull();
+
+      /////////////////////////////////////////////////////////////////////
+      // the system property turns trust on for the JVM-wide policy      //
+      /////////////////////////////////////////////////////////////////////
+      System.setProperty(QJavalinForwardedHeaderPolicy.TRUST_FORWARDED_HEADERS_PROPERTY, "true");
+      assertThat(QJavalinForwardedHeaderPolicy.current().getTrustForwardedHeaders()).isTrue();
+      assertThat(new QJavalinCsrfGuard().evaluate(cookiePost(proxied))).isNull();
+      System.clearProperty(QJavalinForwardedHeaderPolicy.TRUST_FORWARDED_HEADERS_PROPERTY);
+
+      /////////////////////////////////////////////////////////////////////
+      // a canonical public origin is trusted without trusting headers  //
+      /////////////////////////////////////////////////////////////////////
+      QJavalinCsrfGuard canonical = new QJavalinCsrfGuard().withForwardedHeaderPolicy(new QJavalinForwardedHeaderPolicy(false, "https://public.example.com:443"));
+      assertThat(canonical.evaluate(cookiePost(Map.of("Origin", "https://public.example.com")))).isNull();
+      assertThat(canonical.evaluate(cookiePost(spoofed))).contains("Origin");
+   }
+
+
+
+   /*******************************************************************************
+    ** The application server: forwarded headers are ignored by default and
+    ** honoured with withTrustForwardedHeaders(true).
+    *******************************************************************************/
+   @Test
+   void serverForwardedHeaderTrust() throws QException
+   {
+      server = newServer();
+      server.start();
+      assertThat(server.getTrustForwardedHeaders()).isFalse();
+      String mutation = "http://localhost:" + server.getBoundPort() + "/custom-mutation";
+      assertThat(post(mutation).header("Origin", "https://attacker.example").header("X-Forwarded-Host", "attacker.example")
+         .header("X-Forwarded-Proto", "https").asString().getStatus()).isEqualTo(403);
+      server.stop();
+
+      server = newServer().withTrustForwardedHeaders(true);
+      server.start();
+      String trustedMutation = "http://localhost:" + server.getBoundPort() + "/custom-mutation";
+      assertThat(post(trustedMutation).header("Origin", "https://public.example.com").header("X-Forwarded-Host", "public.example.com")
+         .header("X-Forwarded-Proto", "https").asString().getBody()).isEqualTo("ok");
+      assertThat(post(trustedMutation).header("Origin", "https://attacker.example").header("X-Forwarded-Host", "public.example.com")
+         .header("X-Forwarded-Proto", "https").asString().getStatus()).isEqualTo(403);
    }
 
 
@@ -286,6 +425,37 @@ class QJavalinCsrfGuardTest
       HttpResponse<String> backChannel = post(base + "/qqq/v1/oidc/backchannel-logout").header("Origin", EVIL_ORIGIN)
          .header("Content-Type", "application/x-www-form-urlencoded").body("logout_token=x").asString();
       assertThat(backChannel.getBody()).doesNotContain(QJavalinCsrfGuard.CODE_CSRF_REJECTED);
+   }
+
+
+
+   /*******************************************************************************
+    ** Auth Review A-2: on QApplicationJavalinServer with the legacy API on, the
+    ** legacy process routes that start, run or cancel a process refuse GET with
+    ** 405 Allow: POST, and a forged cookie POST to them is refused by the guard.
+    *******************************************************************************/
+   @Test
+   void serverLegacyMutatingProcessRoutesArePostOnlyAndGuarded() throws QException
+   {
+      server = newServer().withServeLegacyUnversionedMiddlewareAPI(true);
+      server.start();
+      String base = "http://localhost:" + server.getBoundPort();
+
+      QJavalinLegacyProcessMethodTest.assertGetRefused(base);
+
+      for(String path : QJavalinLegacyProcessMethodTest.mutatingPaths())
+      {
+         HttpResponse<String> forged = post(base + path).header("Origin", EVIL_ORIGIN).asString();
+         assertThat(forged.getStatus()).as(path).isEqualTo(403);
+         assertThat(forged.getBody()).contains(QJavalinCsrfGuard.CODE_CSRF_REJECTED);
+
+         HttpResponse<String> crossSite = post(base + path).header("Sec-Fetch-Site", "cross-site").asString();
+         assertThat(crossSite.getStatus()).as(path).isEqualTo(403);
+
+         HttpResponse<String> noCookie = Unirest.post(base + path).asString();
+         assertThat(noCookie.getStatus()).as(path).isNotEqualTo(405);
+         assertThat(noCookie.getBody()).as(path).doesNotContain(QJavalinCsrfGuard.CODE_CSRF_REJECTED);
+      }
    }
 
 

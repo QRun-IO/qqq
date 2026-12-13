@@ -24,6 +24,7 @@ package com.kingsrook.qqq.middleware.javalin;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
 import java.io.Serializable;
@@ -149,6 +150,7 @@ import com.kingsrook.qqq.backend.core.utils.lambdas.UnsafeConsumer;
 import com.kingsrook.qqq.backend.core.utils.lambdas.UnsafeFunction;
 import com.kingsrook.qqq.middleware.javalin.executors.ExecutorSessionUtils;
 import com.kingsrook.qqq.middleware.javalin.executors.WidgetExecutor;
+import com.kingsrook.qqq.middleware.javalin.executors.utils.DownloadStreamGate;
 import com.kingsrook.qqq.middleware.javalin.misc.DownloadFileSupplementalAction;
 import com.kingsrook.qqq.middleware.javalin.specs.invoke.UiApiInProcessSessions;
 import io.javalin.Javalin;
@@ -227,7 +229,7 @@ public class QJavalinImplementation
 
    private static long startTime = 0;
 
-   private static boolean sessionCookieHttpOnly = false;
+   private static Boolean sessionCookieHttpOnly = null;
    private static Boolean sessionCookieSecure   = null;
 
    private static final Set<String> LOOPBACK_HOSTS = Set.of("localhost", "127.0.0.1", "::1");
@@ -239,10 +241,8 @@ public class QJavalinImplementation
     ** SameSite=Lax, so other sites cannot send it with cross-site POSTs
     ** (QRun-IO/qqq#696); Secure per isSessionCookieSecure (on, except for
     ** plain-HTTP requests to a loopback host, unless configured); and HttpOnly,
-    ** so script in the page cannot read the session token, when
-    ** setSessionCookieHttpOnly is on (QRun-IO/qqq#733;
-    ** QApplicationJavalinServer turns it on unless it serves the Material
-    ** Dashboard).
+    ** so script in the page cannot read the session token, unless
+    ** explicitly turned off (see getSessionCookieHttpOnly; QRun-IO/qqq#733).
     **
     ** @param context the request whose response sets the cookie
     ** @param name cookie name
@@ -250,7 +250,7 @@ public class QJavalinImplementation
     *******************************************************************************/
    public static void setSessionCookie(Context context, String name, String value)
    {
-      context.cookie(new Cookie(name, value, "/", SESSION_COOKIE_AGE, isSessionCookieSecure(context), sessionCookieHttpOnly, null, SameSite.LAX));
+      context.cookie(new Cookie(name, value, "/", SESSION_COOKIE_AGE, isSessionCookieSecure(context), getSessionCookieHttpOnly(), null, SameSite.LAX));
    }
 
 
@@ -270,9 +270,10 @@ public class QJavalinImplementation
     *******************************************************************************/
    public static boolean isSessionCookieSecure(Context context)
    {
-      if(sessionCookieSecure != null)
+      Boolean configured = QJavalinStartupPolicy.resolveSessionCookieSecure(sessionCookieSecure);
+      if(configured != null)
       {
-         return (sessionCookieSecure);
+         return (configured);
       }
       return (isSecureRequest(context) || !isLoopbackHost(context));
    }
@@ -328,11 +329,14 @@ public class QJavalinImplementation
 
 
    /*******************************************************************************
-    ** Whether session cookies are set HttpOnly (see setSessionCookieHttpOnly).
+    ** Whether session cookies are set HttpOnly: the explicit setting (see
+    ** setSessionCookieHttpOnly), else the {@code qqq.javalin.sessionCookieHttpOnly}
+    ** system property, else true - the same resolution as
+    ** QApplicationJavalinServer (QJavalinStartupPolicy; Auth Review A-19).
     *******************************************************************************/
    public static boolean getSessionCookieHttpOnly()
    {
-      return (sessionCookieHttpOnly);
+      return (QJavalinStartupPolicy.resolveSessionCookieHttpOnly(sessionCookieHttpOnly));
    }
 
 
@@ -341,9 +345,9 @@ public class QJavalinImplementation
     ** Set whether session cookies (sessionUUID, sessionId) are HttpOnly. The Next
     ** dashboard resumes sessions through v1 manageSession without reading the
     ** cookie, so it works either way; the Material Dashboard reads sessionUUID in
-    ** the browser, so leave this off while it is in use. Off by default here;
-    ** QApplicationJavalinServer turns it on unless it serves the Material
-    ** Dashboard (QRun-IO/qqq#733).
+    ** the browser, so turn this off explicitly while it is in use. On by
+    ** default, here and in QApplicationJavalinServer (QRun-IO/qqq#733;
+    ** Auth Review A-19).
     **
     ** @param sessionCookieHttpOnly true to set session cookies HttpOnly
     *******************************************************************************/
@@ -1880,7 +1884,7 @@ public class QJavalinImplementation
             exportInput.setIncludeHeaderRow(false);
          }
 
-         UnsafeFunction<PipedOutputStream, ExportAction, Exception> preAction = (PipedOutputStream pos) ->
+         UnsafeFunction<OutputStream, ExportAction, Exception> preAction = (OutputStream pos) ->
          {
             exportInput.getReportDestination().setReportOutputStream(pos);
 
@@ -1916,9 +1920,18 @@ public class QJavalinImplementation
 
 
    /*******************************************************************************
+    ** Run a streamed export or report: preAction prepares it (synchronously)
+    ** against the download stream, then executor writes it from an async job
+    ** while this request serves the other end of a pipe.
     **
+    ** <p>No download header is committed until the job has written its first
+    ** byte (or finished): a failure before that - notably an authentication or
+    ** permission failure - is thrown to the caller, whose common error mapping
+    ** answers it (401 / 403 / 400 / 500).  A failure after streaming started
+    ** only truncates the download, and is logged; no exception message is ever
+    ** written into the download (Auth Review A-12).</p>
     *******************************************************************************/
-   public static <T> void runStreamedExportOrReport(Context context, ReportFormat reportFormat, String filename, UnsafeFunction<PipedOutputStream, T, Exception> preAction, UnsafeConsumer<T, Exception> executor) throws Exception
+   public static <T> void runStreamedExportOrReport(Context context, ReportFormat reportFormat, String filename, UnsafeFunction<OutputStream, T, Exception> preAction, UnsafeConsumer<T, Exception> executor) throws Exception
    {
       ///////////////////////////////////////////////////////////////////////////////////////////////////////
       // set up the I/O pipe streams.                                                                      //
@@ -1928,8 +1941,9 @@ public class QJavalinImplementation
       PipedOutputStream pipedOutputStream = new PipedOutputStream();
       PipedInputStream  pipedInputStream  = new PipedInputStream();
       pipedOutputStream.connect(pipedInputStream);
+      DownloadStreamGate gate = new DownloadStreamGate(pipedOutputStream);
 
-      T t = preAction.apply(pipedOutputStream);
+      T t = preAction.apply(gate);
 
       /////////////////////////////////////////////////////////////////////////////////////////////////////
       // start the async job.                                                                            //
@@ -1944,10 +1958,30 @@ public class QJavalinImplementation
          }
          catch(Exception e)
          {
-            handleExportOrReportException(context, pipedOutputStream, e);
+            if(!gate.fail(e))
+            {
+               LOG.warn("Exception in javalin report or export after streaming started", e);
+            }
             return (false);
          }
+         finally
+         {
+            try
+            {
+               gate.close();
+            }
+            catch(Exception closeException)
+            {
+               LOG.warn("Failed to close report or export output stream", closeException);
+            }
+         }
       });
+
+      //////////////////////////////////////////////////////////////////////
+      // authorization and preparation complete before any download       //
+      // header is committed; a pre-stream failure is thrown to the caller //
+      //////////////////////////////////////////////////////////////////////
+      gate.awaitStartOrFailure();
 
       ////////////////////////////////////////////
       // set the response content type & stream //
@@ -1955,53 +1989,6 @@ public class QJavalinImplementation
       context.contentType(reportFormat.getMimeType());
       context.header("Content-Disposition", "filename=" + filename);
       context.result(pipedInputStream);
-
-      ////////////////////////////////////////////////////////////////////////////////////////////
-      // we'd like to check to see if the job failed, and if so, to give the user an error...   //
-      // but if we "block" here, then piped streams seem to never flush, so we deadlock things. //
-      ////////////////////////////////////////////////////////////////////////////////////////////
-      // AsyncJobStatus asyncJobStatus = asyncJobManager.waitForJob(jobUUID);
-      // if(asyncJobStatus.getState().equals(AsyncJobState.ERROR))
-      // {
-      //    System.out.println("Well, here we are...");
-      //    throw (new QUserFacingException("Error running report: " + asyncJobStatus.getCaughtException().getMessage()));
-      // }
-   }
-
-
-
-   /*******************************************************************************
-    **
-    *******************************************************************************/
-   private static void handleExportOrReportException(Context context, PipedOutputStream pipedOutputStream, Exception e) throws IOException
-   {
-      HttpStatus.Code statusCode = HttpStatus.Code.INTERNAL_SERVER_ERROR; // 500
-      String          message    = e.getMessage();
-
-      ///////////////////////////////////////////////////////////////////////
-      // authentication is 401 and permission is 403, as on every route    //
-      // (QJavalinUtils.handleException), before user-facing exceptions    //
-      ///////////////////////////////////////////////////////////////////////
-      HttpStatus.Code      authStatus          = QJavalinUtils.authenticationOrPermissionStatus(e);
-      QUserFacingException userFacingException = ExceptionUtils.findClassInRootChain(e, QUserFacingException.class);
-      if(authStatus != null)
-      {
-         statusCode = authStatus;
-      }
-      else if(userFacingException != null)
-      {
-         LOG.info("User-facing exception", e);
-         statusCode = HttpStatus.Code.BAD_REQUEST; // 400
-         message = userFacingException.getMessage();
-      }
-      else
-      {
-         LOG.warn("Unexpected exception in javalin report or export request", e);
-      }
-
-      context.status(statusCode.getCode());
-      pipedOutputStream.write(("Error generating report: " + message).getBytes());
-      pipedOutputStream.close();
    }
 
 
@@ -2338,7 +2325,11 @@ public class QJavalinImplementation
             {
                config.routes.apiBuilder(endpointGroup);
             }
-            config.routes.before(new QJavalinCsrfGuard()::apply);
+            ////////////////////////////////////////////////////////////////////
+            // same CSRF / forwarded-header policy resolution as the          //
+            // application server (system properties, else secure defaults)   //
+            ////////////////////////////////////////////////////////////////////
+            config.routes.before(QJavalinStartupPolicy.fromSystemProperties().newCsrfGuard(List.of(), List.of())::apply);
             config.routes.before(QJavalinImplementation::hotSwapQInstance);
             config.routes.before((Context context) -> context.header("Content-Type", "application/json"));
             config.routes.before(RequestIdJavalinHandlers::before);

@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import com.kingsrook.qqq.backend.core.BaseTest;
+import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizers;
 import com.kingsrook.qqq.backend.core.actions.permissions.PermissionsHelper;
 import com.kingsrook.qqq.backend.core.actions.permissions.TablePermissionSubType;
 import com.kingsrook.qqq.backend.core.actions.tables.GetAction;
@@ -49,6 +50,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.authentication.Auth0Authent
 import com.kingsrook.qqq.backend.core.model.metadata.authentication.AuthScope;
 import com.kingsrook.qqq.backend.core.model.metadata.authentication.QAuthenticationMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.authentication.TableBasedAuthenticationMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.DenyBehavior;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.PermissionLevel;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.QPermissionRules;
@@ -68,6 +70,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 
@@ -693,6 +696,87 @@ public class TableBasedAuthenticationModuleTest extends BaseTest
             .isInstanceOf(QAuthenticationException.class)
             .hasMessage("Session not found.");
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** Auth Review A-13: malformed Basic credentials are an ordinary sign-in
+    ** failure, and an internal operational error is not wrapped into an
+    ** authentication message (its detail stays in the server log).
+    *******************************************************************************/
+   @Test
+   void testBasicAuthErrorsDoNotDiscloseInternalDetail() throws Exception
+   {
+      QInstance                      qInstance  = getQInstance();
+      TableBasedAuthenticationModule authModule = new TableBasedAuthenticationModule();
+
+      assertThatThrownBy(() -> authModule.createSession(qInstance, Map.of(TableBasedAuthenticationModule.BASIC_AUTH_KEY, "%%%not-base64%%%")))
+         .isInstanceOf(QAuthenticationException.class)
+         .hasMessage("Incorrect username or password.");
+
+      String userTableName = ((TableBasedAuthenticationMetaData) qInstance.getAuthentication()).getUserTableName();
+      qInstance.getTables().remove(userTableName);
+      assertThatThrownBy(() -> authModule.createSession(qInstance, Map.of(TableBasedAuthenticationModule.BASIC_AUTH_KEY, encodeBasicAuth(USERNAME, PASSWORD))))
+         .isNotInstanceOf(QAuthenticationException.class)
+         .hasMessage(TableBasedAuthenticationModule.SIGN_IN_UNAVAILABLE_MESSAGE);
+   }
+
+
+
+   /*******************************************************************************
+    ** A record-level deletion error at logout is propagated, never swallowed, and
+    ** the session stays resumable (so a retry can still end it).
+    *******************************************************************************/
+   @Test
+   void testLogoutRecordLevelDeletionErrorPropagates() throws Exception
+   {
+      assertLogoutFailurePropagates(SessionDeletionFailureCustomizers.RejectDelete.class);
+   }
+
+
+
+   /*******************************************************************************
+    ** A thrown deletion exception at logout is propagated with a safe message.
+    *******************************************************************************/
+   @Test
+   void testLogoutThrownDeletionExceptionPropagates() throws Exception
+   {
+      assertLogoutFailurePropagates(SessionDeletionFailureCustomizers.ThrowingDelete.class);
+   }
+
+
+
+   /*******************************************************************************
+    **
+    *******************************************************************************/
+   private void assertLogoutFailurePropagates(Class<?> customizerClass) throws Exception
+   {
+      QInstance qInstance = getQInstance();
+      insertTestUser(qInstance, USERNAME, PASSWORD, FULL_NAME);
+
+      TableBasedAuthenticationModule authModule = new TableBasedAuthenticationModule();
+      String                         uuid       = authModule.createSession(qInstance, Map.of(TableBasedAuthenticationModule.BASIC_AUTH_KEY, encodeBasicAuth(USERNAME, PASSWORD))).getUuid();
+      String                         tableName  = ((TableBasedAuthenticationMetaData) qInstance.getAuthentication()).getSessionTableName();
+
+      qInstance.getTable(tableName).withCustomizer(TableCustomizers.PRE_DELETE_RECORD, new QCodeReference(customizerClass));
+      QSession callerSession = QContext.getQSession();
+      try
+      {
+         assertThatThrownBy(() -> authModule.logout(qInstance, uuid))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("Session invalidation failed");
+         assertSame(callerSession, QContext.getQSession());
+      }
+      finally
+      {
+         qInstance.getTable(tableName).getCustomizers().remove(TableCustomizers.PRE_DELETE_RECORD.getRole());
+      }
+
+      assertNotNull(authModule.createSession(qInstance, Map.of(TableBasedAuthenticationModule.SESSION_UUID_KEY, uuid)));
+      authModule.logout(qInstance, uuid);
+      assertThatThrownBy(() -> authModule.createSession(qInstance, Map.of(TableBasedAuthenticationModule.SESSION_UUID_KEY, uuid)))
+         .isInstanceOf(QAuthenticationException.class);
    }
 
 

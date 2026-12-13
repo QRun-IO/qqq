@@ -45,7 +45,9 @@ import io.javalin.http.Context;
  **   <li>equals one of the configured redirect URIs exactly, or</li>
  **   <li>is on one of the configured allowed origins (the server's CORS
  **       allowlist plus any origins configured here), or</li>
- **   <li>is on the server's own origin (the request's Host).</li>
+ **   <li>is on the server's own origin: the request's scheme and Host, never a
+ **       client-supplied X-Forwarded-Host unless proxy trust is configured
+ **       (see {@link QJavalinForwardedHeaderPolicy}).</li>
  ** </ul>
  **
  ** <p>Configured by {@link QApplicationJavalinServer} at start (from its CORS

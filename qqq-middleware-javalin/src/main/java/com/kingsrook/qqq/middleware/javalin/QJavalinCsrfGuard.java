@@ -50,25 +50,36 @@ import static com.kingsrook.qqq.backend.core.logging.LogUtils.logPair;
  ** (a browser cannot attach that header cross-site), or to the server-to-server
  ** OIDC back-channel logout ({@code /qqq/v{n}/oidc/backchannel-logout}).</p>
  **
- ** <p>Such a request passes when, in order:</p>
+ ** <p>Such a request is decided by the first rule that applies (one
+ ** unambiguous precedence matrix; a later, weaker signal never overrides an
+ ** earlier, stronger one):</p>
  ** <ol>
- **   <li>the browser says {@code Sec-Fetch-Site: same-origin};</li>
+ **   <li>{@code Sec-Fetch-Site: cross-site}: passes only when {@code Origin}
+ **       is one of the explicitly configured allowed origins (the CORS
+ **       allowlist, e.g. a native or separately hosted client); otherwise it
+ **       is refused, whatever other header it sends;</li>
+ **   <li>{@code Sec-Fetch-Site: same-origin} (set by the browser, which a
+ **       page cannot forge): passes;</li>
  **   <li>it has an {@code Origin}: it passes only when that origin is this
- **       server's own origin or one of the allowed origins (the CORS
- **       allowlist), else it is refused;</li>
- **   <li>{@code Sec-Fetch-Site: cross-site} without a trusted {@code Origin}
- **       is refused;</li>
+ **       server's own origin (see {@link QJavalinForwardedHeaderPolicy}) or an
+ **       allowed origin, else it is refused; an anti-CSRF header does not
+ **       rescue an untrusted {@code Origin};</li>
+ **   <li>it has a {@code Referer} (and no {@code Origin}): it passes only when
+ **       the referer's origin is trusted (as for {@code Origin}), else it is
+ **       refused; an anti-CSRF header does not rescue an untrusted
+ **       {@code Referer};</li>
  **   <li>it sends an anti-CSRF header, which a cross-site form cannot send and
  **       a cross-site script can only send after a CORS preflight this server
- **       approves: {@code X-QQQ-CSRF: 1} (sent by the Next UI on every
- **       mutation), {@code X-QQQ-Terminal-Approve: 1}, or any
- **       {@code X-Requested-With};</li>
- **   <li>it has a {@code Referer}: it passes only when the referer's origin is
- **       trusted (as for {@code Origin});</li>
+ **       approves: {@code X-QQQ-CSRF: 1} (sent by the Next UI and native clients
+ **       on every mutation), {@code X-QQQ-Terminal-Approve: 1}, or any
+ **       {@code X-Requested-With}: passes;</li>
  **   <li>otherwise (no browser signals at all: a CLI, script or test client)
  **       it passes, unless the guard is in strict mode, which then requires the
  **       anti-CSRF header.</li>
  ** </ol>
+ **
+ ** <p>A native mobile client sends its (allowlisted) {@code Origin} plus
+ ** {@code X-QQQ-CSRF: 1} and passes at rule 1 or 3.</p>
  **
  ** <p>A refused request is answered {@code 403} with the standard error body
  ** ({@link BasicErrorResponseV1}) and code {@value #CODE_CSRF_REJECTED}; no
@@ -87,9 +98,10 @@ public class QJavalinCsrfGuard
    private static final Set<String> STATE_CHANGING_METHODS = Set.of("POST", "PUT", "PATCH", "DELETE");
    private static final Pattern     BACK_CHANNEL_LOGOUT    = Pattern.compile("^/qqq/v[^/]+/oidc/backchannel-logout/?$");
 
-   private List<String> allowedOrigins = new ArrayList<>();
-   private boolean      strict         = false;
-   private List<String> exemptPaths    = new ArrayList<>();
+   private List<String>                  allowedOrigins        = new ArrayList<>();
+   private boolean                       strict                = false;
+   private List<String>                  exemptPaths           = new ArrayList<>();
+   private QJavalinForwardedHeaderPolicy forwardedHeaderPolicy = null;
 
 
 
@@ -140,33 +152,48 @@ public class QJavalinCsrfGuard
       }
 
       String secFetchSite = lower(context.header("Sec-Fetch-Site"));
+      String origin       = context.header("Origin");
+
+      //////////////////////////////////////////////////////////////////////////
+      // 1. cross-site: only an explicitly allowed (CORS) origin may proceed  //
+      //////////////////////////////////////////////////////////////////////////
+      if("cross-site".equals(secFetchSite))
+      {
+         return (origin != null && isAllowedOrigin(origin) ? null : "Sec-Fetch-Site is cross-site");
+      }
+
+      ////////////////////////////////////////////////
+      // 2. the browser's own same-origin assertion //
+      ////////////////////////////////////////////////
       if("same-origin".equals(secFetchSite))
       {
          return (null);
       }
 
-      String origin = context.header("Origin");
+      ///////////////////////////////////////////////////////////////////////////
+      // 3. an Origin must be trusted; no header can rescue an untrusted one   //
+      ///////////////////////////////////////////////////////////////////////////
       if(origin != null)
       {
          return (isTrustedOrigin(context, origin) ? null : "the Origin is not this server or an allowed origin");
       }
 
-      if("cross-site".equals(secFetchSite))
-      {
-         return ("Sec-Fetch-Site is cross-site");
-      }
-
-      if(hasAntiCsrfHeader(context))
-      {
-         return (null);
-      }
-
+      ///////////////////////////////////////////////////////////////////////////
+      // 4. without Origin, a Referer must be trusted; no header can rescue it //
+      ///////////////////////////////////////////////////////////////////////////
       String referer = context.header("Referer");
       if(StringUtils.hasContent(referer))
       {
          return (isTrustedOrigin(context, refererOrigin(referer)) ? null : "the Referer is not this server or an allowed origin");
       }
 
+      //////////////////////////////////////////////////////////////////////
+      // 5. the anti-CSRF header passes; 6. no signals pass unless strict //
+      //////////////////////////////////////////////////////////////////////
+      if(hasAntiCsrfHeader(context))
+      {
+         return (null);
+      }
       return (strict ? "the " + CSRF_HEADER + " header is required" : null);
    }
 
@@ -185,8 +212,10 @@ public class QJavalinCsrfGuard
 
 
    /*******************************************************************************
-    ** Whether the origin is this server's own (by Host, or X-Forwarded-Host set
-    ** by a proxy, which a browser page cannot set) or an allowed origin.
+    ** Whether the origin is this server's own or an allowed origin.  The
+    ** server's own origins come from {@link QJavalinForwardedHeaderPolicy}: the
+    ** request's scheme and Host, plus the forwarded origin only when proxy trust
+    ** is explicitly on, plus any configured public origin.
     *******************************************************************************/
    boolean isTrustedOrigin(Context context, String origin)
    {
@@ -195,7 +224,34 @@ public class QJavalinCsrfGuard
       {
          return (false);
       }
+      if(isAllowedOrigin(normalized))
+      {
+         return (true);
+      }
 
+      for(String serverOrigin : getEffectiveForwardedHeaderPolicy().serverOrigins(context))
+      {
+         if(normalized.equals(normalizeWithoutDefaultPort(serverOrigin)))
+         {
+            return (true);
+         }
+      }
+      return (false);
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether the origin is one of the explicitly configured allowed origins
+    ** (not merely this server's own).
+    *******************************************************************************/
+   boolean isAllowedOrigin(String origin)
+   {
+      String normalized = normalizeWithoutDefaultPort(origin);
+      if(normalized == null)
+      {
+         return (false);
+      }
       for(String allowed : allowedOrigins)
       {
          if(normalized.equals(normalizeWithoutDefaultPort(allowed)))
@@ -203,16 +259,17 @@ public class QJavalinCsrfGuard
             return (true);
          }
       }
-
-      String scheme = QJavalinImplementation.isSecureRequest(context) ? "https" : "http";
-      for(String hostHeader : new String[] { context.header("Host"), firstValue(context.header("X-Forwarded-Host")) })
-      {
-         if(StringUtils.hasContent(hostHeader) && normalized.equals(normalizeWithoutDefaultPort(scheme + "://" + hostHeader.trim())))
-         {
-            return (true);
-         }
-      }
       return (false);
+   }
+
+
+
+   /*******************************************************************************
+    ** The forwarded-header policy in effect: this guard's, else the JVM-wide one.
+    *******************************************************************************/
+   QJavalinForwardedHeaderPolicy getEffectiveForwardedHeaderPolicy()
+   {
+      return (forwardedHeaderPolicy != null ? forwardedHeaderPolicy : QJavalinForwardedHeaderPolicy.current());
    }
 
 
@@ -302,16 +359,6 @@ public class QJavalinCsrfGuard
 
 
    /*******************************************************************************
-    **
-    *******************************************************************************/
-   private static String firstValue(String value)
-   {
-      return (value == null ? null : value.split(",")[0].trim());
-   }
-
-
-
-   /*******************************************************************************
     ** Getter for allowedOrigins (origins trusted besides the server's own).
     *******************************************************************************/
    public List<String> getAllowedOrigins()
@@ -373,6 +420,28 @@ public class QJavalinCsrfGuard
    public QJavalinCsrfGuard withExemptPaths(Collection<String> exemptPaths)
    {
       this.exemptPaths = exemptPaths == null ? new ArrayList<>() : new ArrayList<>(exemptPaths);
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for forwardedHeaderPolicy (null: the JVM-wide policy applies).
+    *******************************************************************************/
+   public QJavalinForwardedHeaderPolicy getForwardedHeaderPolicy()
+   {
+      return (this.forwardedHeaderPolicy);
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for forwardedHeaderPolicy: how this server's own origin is
+    ** derived (whether X-Forwarded-Host / -Proto are trusted).
+    *******************************************************************************/
+   public QJavalinCsrfGuard withForwardedHeaderPolicy(QJavalinForwardedHeaderPolicy forwardedHeaderPolicy)
+   {
+      this.forwardedHeaderPolicy = forwardedHeaderPolicy;
       return (this);
    }
 }

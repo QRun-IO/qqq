@@ -546,6 +546,11 @@ public class Auth0AuthenticationModule implements QAuthenticationModuleInterface
    /*******************************************************************************
     ** Invalidate a session at logout: delete its userSession record and forget the
     ** cached access-token lookup, so the session UUID cannot be resumed.
+    **
+    ** Mirrors {@link OAuth2AuthenticationModule#logout}: a deletion that throws,
+    ** reports record-level errors, or leaves the row in place is propagated as an
+    ** {@link IllegalStateException} so the logout endpoint reports a failure rather
+    ** than LOGGED_OUT.  The cached credential is always forgotten.
     *******************************************************************************/
    @Override
    public void logout(QInstance qInstance, String sessionUUID)
@@ -561,20 +566,43 @@ public class Auth0AuthenticationModule implements QAuthenticationModuleInterface
          QContext.setQSession(new QSystemUserSession());
          if(qInstance.getTable(UserSession.TABLE_NAME) != null)
          {
-            new DeleteAction().execute(new DeleteInput(UserSession.TABLE_NAME)
-               .withQueryFilter(new QQueryFilter(new QFilterCriteria("uuid", QCriteriaOperator.EQUALS, sessionUUID))));
+            QQueryFilter sessionFilter = new QQueryFilter(new QFilterCriteria("uuid", QCriteriaOperator.EQUALS, sessionUUID));
+            var          deleted       = new DeleteAction().execute(new DeleteInput(UserSession.TABLE_NAME).withQueryFilter(sessionFilter));
+            if(CollectionUtils.nullSafeHasContents(deleted.getRecordsWithErrors())
+               || CollectionUtils.nullSafeHasContents(new QueryAction().execute(new QueryInput(UserSession.TABLE_NAME).withFilter(sessionFilter.clone())).getRecords()))
+            {
+               throw (new QException("Session invalidation failed"));
+            }
          }
-         getAccessTokenFromSessionUUIDMemoization.clearKey(sessionUUID);
          LOG.debug("Logged out session", logPair("sessionUUID", maskForLog(sessionUUID)));
       }
       catch(Exception e)
       {
-         LOG.warn("Error during logout", e, logPair("sessionUUID", maskForLog(sessionUUID)));
+         LOG.warn("Session invalidation failed during logout", logPair("sessionUUID", maskForLog(sessionUUID)), logPair("exceptionClass", e.getClass().getSimpleName()));
+         throw (new IllegalStateException("Session invalidation failed"));
       }
       finally
       {
-         QContext.setQSession(beforeSession);
+         try
+         {
+            getAccessTokenFromSessionUUIDMemoization.clearKey(sessionUUID);
+         }
+         finally
+         {
+            QContext.setQSession(beforeSession);
+         }
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** The session-to-access-token cache (package-private so tests can prove
+    ** logout always forgets the cached credential).
+    *******************************************************************************/
+   static Memoization<String, String> getAccessTokenFromSessionUUIDMemoization()
+   {
+      return (getAccessTokenFromSessionUUIDMemoization);
    }
 
 

@@ -1020,10 +1020,12 @@ class QApplicationJavalinServerTest
 
 
    /*******************************************************************************
-    ** Session cookies are HttpOnly unless the Material Dashboard (which reads
-    ** sessionUUID in the browser) is served; the explicit setting wins, then the
-    ** qqq.javalin.sessionCookieHttpOnly property; start() applies the choice to
-    ** the cookies QJavalinImplementation sets (QRun-IO/qqq#733).
+    ** Session cookies are HttpOnly by default - even when the Material Dashboard
+    ** (which reads sessionUUID in the browser) is served, which must turn it off
+    ** explicitly (Auth Review A-19, the same default as the standalone server);
+    ** the explicit setting wins, then the qqq.javalin.sessionCookieHttpOnly
+    ** property; start() applies the choice to the cookies QJavalinImplementation
+    ** sets (QRun-IO/qqq#733).
     *******************************************************************************/
    @Test
    void testSessionCookieHttpOnlySelection() throws QException
@@ -1032,10 +1034,13 @@ class QApplicationJavalinServerTest
       try
       {
          System.clearProperty("qqq.javalin.frontend");
-         assertFalse(new QApplicationJavalinServer(getQqqApplication()).getSessionCookieHttpOnly(), "Material is served (no Next jar on this classpath)");
+         assertTrue(new QApplicationJavalinServer(getQqqApplication()).getSessionCookieHttpOnly(), "Material is served (no Next jar on this classpath), still HttpOnly by default");
          assertTrue(new QApplicationJavalinServer(getQqqApplication()).withServeFrontendNext(true).getSessionCookieHttpOnly());
          assertTrue(new QApplicationJavalinServer(getQqqApplication()).withServeFrontendMaterialDashboard(false).getSessionCookieHttpOnly());
-         assertFalse(new QApplicationJavalinServer(getQqqApplication()).withServeFrontendNext(true).withServeFrontendMaterialDashboard(true).getSessionCookieHttpOnly());
+         assertTrue(new QApplicationJavalinServer(getQqqApplication()).withServeFrontendNext(true).withServeFrontendMaterialDashboard(true).getSessionCookieHttpOnly());
+         assertFalse(new QApplicationJavalinServer(getQqqApplication()).withServeFrontendMaterialDashboard(true).withSessionCookieHttpOnly(false).getSessionCookieHttpOnly(),
+            "legacy Material Dashboard compatibility is an explicit opt-out");
+         assertTrue(QJavalinStartupPolicy.fromSystemProperties().getSessionCookieHttpOnly(), "the standalone server resolves the same default");
 
          System.setProperty("qqq.javalin.frontend", "next");
          assertTrue(new QApplicationJavalinServer(getQqqApplication()).getSessionCookieHttpOnly());

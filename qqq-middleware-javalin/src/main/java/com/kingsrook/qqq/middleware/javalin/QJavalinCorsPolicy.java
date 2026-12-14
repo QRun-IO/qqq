@@ -39,7 +39,11 @@ import io.javalin.http.HandlerType;
  ** matches {@link #getAllowedOrigins()} (after scheme/host normalization).
  ** Never emits {@code Access-Control-Allow-Origin: *} alongside credentials and
  ** never reflects unapproved origins.  Preflight {@code OPTIONS} requests are
- ** answered with HTTP 204 No Content.</p>
+ ** answered with HTTP 204 No Content.  {@link #validate()} (called by
+ ** {@link QApplicationJavalinServer} at start) refuses wildcard or otherwise
+ ** non-explicit origins, and plain-http non-loopback origins with credentials.
+ ** The allowed origins are also trusted by {@link QJavalinCsrfGuard} and
+ ** {@link QJavalinPostLogoutRedirectPolicy}.</p>
  *******************************************************************************/
 public class QJavalinCorsPolicy
 {
@@ -49,9 +53,13 @@ public class QJavalinCorsPolicy
       "Content-Type",
       "Accept",
       "If-None-Match",
+      "Last-Event-ID",
       "X-Requested-With",
       "x-api-key",
+      "X-QQQ-Association-Format",
       "X-QQQ-Client",
+      "X-QQQ-CSRF",
+      "X-QQQ-Terminal-Approve",
       "X-QQQ-UserTimezone",
       "X-QQQ-UserTimezoneOffsetMinutes",
       "X-QQQ-User-Activity-Age",
@@ -169,6 +177,52 @@ public class QJavalinCorsPolicy
          }
       }
       return (false);
+   }
+
+
+
+   /*******************************************************************************
+    ** Reject an unsafe configuration at server start, rather than serve one:
+    ** every allowed origin must be an explicit origin (scheme, host and optional
+    ** port), so a wildcard ({@code *}), {@code null}, a pattern, or a URL with a
+    ** path can never be combined with {@code Access-Control-Allow-Credentials}
+    ** (or silently match nothing); and with credentials, an {@code http}
+    ** origin is only allowed on a loopback host (local development).
+    **
+    ** @throws IllegalStateException naming the first unsafe entry
+    *******************************************************************************/
+   public void validate()
+   {
+      for(String origin : allowedOrigins == null ? List.<String>of() : allowedOrigins)
+      {
+         String normalized = normalizeOrigin(origin);
+         if(normalized == null)
+         {
+            throw (new IllegalStateException("CORS allowed origin [" + origin + "] is not an explicit origin (scheme://host[:port]); wildcards, \"null\" and paths are not allowed"));
+         }
+         if(allowCredentials && normalized.startsWith("http://") && !isLoopbackOrigin(normalized))
+         {
+            throw (new IllegalStateException("CORS allowed origin [" + origin + "] uses plain http with credentials allowed; use https (http is only allowed on a loopback host)"));
+         }
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether a normalized origin's host is loopback (localhost, 127.0.0.1, ::1).
+    *******************************************************************************/
+   static boolean isLoopbackOrigin(String normalizedOrigin)
+   {
+      try
+      {
+         String host = URI.create(normalizedOrigin).getHost();
+         return ("localhost".equals(host) || "127.0.0.1".equals(host) || "[::1]".equals(host) || "::1".equals(host));
+      }
+      catch(IllegalArgumentException e)
+      {
+         return (false);
+      }
    }
 
 

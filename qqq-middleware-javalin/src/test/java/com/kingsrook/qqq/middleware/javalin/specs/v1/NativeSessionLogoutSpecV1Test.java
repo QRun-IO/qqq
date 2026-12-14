@@ -67,6 +67,11 @@ class NativeSessionLogoutSpecV1Test extends SpecTestBase
 {
    private static final String CALLBACK = "com.example.handheld:/oauth2/callback";
    private static final String TOKEN = "synthetic-native-id-token-private-canary";
+   ///////////////////////////////////////////////////////////////////////////
+   // since 1.14.0 every successful logout answers status LOGGED_OUT; no     //
+   // hint (nativeLogoutData) and nothing else, exactly as before.           //
+   ///////////////////////////////////////////////////////////////////////////
+   private static final String LOGGED_OUT_BODY = "{\"status\":\"LOGGED_OUT\"}";
 
 
 
@@ -139,7 +144,8 @@ class NativeSessionLogoutSpecV1Test extends SpecTestBase
       assertEquals(200, response.getStatus());
       assertEquals("no-store", response.getHeaders().getFirst("Cache-Control"));
       JSONObject body = new JSONObject(response.getBody());
-      assertEquals(Set.of("nativeLogoutData"), body.keySet());
+      assertEquals(Set.of("nativeLogoutData", "status"), body.keySet());
+      assertEquals("LOGGED_OUT", body.getString("status"));
       JSONObject data = body.getJSONObject("nativeLogoutData");
       assertEquals(Set.of("issuer", "endSessionEndpoint", "postLogoutRedirectUri", "idTokenHint"), data.keySet());
       assertEquals(TOKEN, data.getString("idTokenHint"));
@@ -148,7 +154,7 @@ class NativeSessionLogoutSpecV1Test extends SpecTestBase
       assertEquals("https://login.example.test/logout", data.getString("endSessionEndpoint"));
       assertEquals(401, Unirest.post(getBaseUrlAndPath() + "/manageSession").header("Cookie", "sessionUUID=" + uuid)
          .header("Content-Type", "application/json").body("{}").asString().getStatus());
-      assertEquals("{}", logout(uuid, request(CALLBACK), null).getBody());
+      assertEquals(LOGGED_OUT_BODY, logout(uuid, request(CALLBACK), null).getBody());
    }
 
 
@@ -165,10 +171,10 @@ class NativeSessionLogoutSpecV1Test extends SpecTestBase
          String uuid = seed();
          HttpResponse<String> response = logout(uuid, body, null);
          assertEquals(200, response.getStatus());
-         assertEquals("{}", response.getBody());
+         assertEquals(LOGGED_OUT_BODY, response.getBody());
       }
-      assertEquals("{}", logout(null, request(CALLBACK), null).getBody());
-      assertEquals("{}", logout("not-a-session", request(CALLBACK), null).getBody());
+      assertEquals(LOGGED_OUT_BODY, logout(null, request(CALLBACK), null).getBody());
+      assertEquals(LOGGED_OUT_BODY, logout("not-a-session", request(CALLBACK), null).getBody());
 
       ///////////////////////////////////////////////////////////////////////////////
       // a bearer credential combined with a session cookie is refused at the      //
@@ -184,7 +190,7 @@ class NativeSessionLogoutSpecV1Test extends SpecTestBase
 
       HttpResponse<String> bearerOnly = logout(null, request(CALLBACK), "Bearer synthetic-invalid");
       assertFalse(bearerOnly.getBody().contains(TOKEN));
-      assertEquals("{}", logout(seed(-60), request(CALLBACK), null).getBody());
+      assertEquals(LOGGED_OUT_BODY, logout(seed(-60), request(CALLBACK), null).getBody());
    }
 
 
@@ -208,7 +214,7 @@ class NativeSessionLogoutSpecV1Test extends SpecTestBase
                .header("Cookie", "sessionUUID=" + uuid).header(UiApiInProcessSessions.HEADER, token)
                .header("Content-Type", "application/json").body(request(CALLBACK)).asString();
             assertEquals(200, response.getStatus());
-            assertEquals("{}", response.getBody());
+            assertEquals(LOGGED_OUT_BODY, response.getBody());
             assertEquals(401, Unirest.post(getBaseUrlAndPath() + "/manageSession").header("Cookie", "sessionUUID=" + uuid)
                .header("Content-Type", "application/json").body("{}").asString().getStatus());
          }
@@ -232,14 +238,14 @@ class NativeSessionLogoutSpecV1Test extends SpecTestBase
          .header("Cookie", "sessionUUID=" + uuid).header("x-api-key", "synthetic-api-key")
          .header("Content-Type", "application/json").body(request(CALLBACK)).asString();
       assertEquals(200, apiKey.getStatus());
-      assertEquals("{}", apiKey.getBody());
+      assertEquals(LOGGED_OUT_BODY, apiKey.getBody());
       for(String query : List.of("?code=synthetic", "?state=synthetic", "?code=synthetic&state=synthetic"))
       {
          HttpResponse<String> response = Unirest.post(getBaseUrlAndPath() + "/logout" + query)
             .header("Cookie", "sessionUUID=" + seed()).header("Content-Type", "application/json")
             .body(request(CALLBACK)).asString();
          assertEquals(200, response.getStatus());
-         assertEquals("{}", response.getBody());
+         assertEquals(LOGGED_OUT_BODY, response.getBody());
       }
    }
 
@@ -290,7 +296,7 @@ class NativeSessionLogoutSpecV1Test extends SpecTestBase
       Provider.discoveryFailure = true;
       HttpResponse<String> response = logout(uuid, request(CALLBACK), null);
       assertEquals(200, response.getStatus());
-      assertEquals("{}", response.getBody());
+      assertEquals(LOGGED_OUT_BODY, response.getBody());
       assertEquals(401, Unirest.post(getBaseUrlAndPath() + "/manageSession").header("Cookie", "sessionUUID=" + uuid)
          .header("Content-Type", "application/json").body("{}").asString().getStatus());
    }

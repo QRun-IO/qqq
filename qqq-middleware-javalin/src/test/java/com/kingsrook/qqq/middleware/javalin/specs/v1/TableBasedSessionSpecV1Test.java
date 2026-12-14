@@ -24,6 +24,8 @@ package com.kingsrook.qqq.middleware.javalin.specs.v1;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
+import com.kingsrook.qqq.backend.core.actions.customizers.AbstractPreDeleteCustomizer;
+import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizers;
 import com.kingsrook.qqq.backend.core.actions.tables.CountAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
@@ -32,8 +34,10 @@ import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.authentication.AuthScope;
 import com.kingsrook.qqq.backend.core.model.metadata.authentication.TableBasedAuthenticationMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.model.session.QSystemUserSession;
+import com.kingsrook.qqq.backend.core.model.statusmessages.BadInputStatusMessage;
 import com.kingsrook.qqq.backend.core.modules.authentication.implementations.TableBasedAuthenticationModule;
 import com.kingsrook.qqq.backend.core.utils.JsonUtils;
 import com.kingsrook.qqq.middleware.javalin.QJavalinImplementation;
@@ -218,6 +222,78 @@ class TableBasedSessionSpecV1Test extends SpecTestBase
             .header("Cookie", cookie)
             .asString();
          assertEquals(401, replay.getStatus());
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** A logout whose session deletion fails (record-level error or thrown
+    ** exception) answers an error status, never 200 LOGGED_OUT, and leaks no
+    ** internal detail; the session survives so a retry can end it.
+    *******************************************************************************/
+   @Test
+   void testFailedSessionDeletionIsNeverLoggedOut() throws QException
+   {
+      for(Class<?> customizer : List.of(RejectSessionDelete.class, ThrowingSessionDelete.class))
+      {
+         HttpResponse<String> signIn = signIn(basic(USERNAME, PASSWORD));
+         assertEquals(200, signIn.getStatus());
+         String uuid = JsonUtils.toJSONObject(signIn.getBody()).getString("uuid");
+
+         QContext.getQInstance().getTable("session").withCustomizer(TableCustomizers.PRE_DELETE_RECORD, new QCodeReference(customizer));
+         try
+         {
+            HttpResponse<String> logout = Unirest.post(getBaseUrlAndPath() + "/logout").header("Cookie", "sessionUUID=" + uuid).asString();
+            assertEquals(500, logout.getStatus(), logout.getBody());
+            assertFalse(logout.getBody().contains("LOGGED_OUT"));
+            assertFalse(logout.getBody().contains("Synthetic"));
+            assertEquals(1, sessionCount());
+         }
+         finally
+         {
+            QContext.getQInstance().getTable("session").getCustomizers().remove(TableCustomizers.PRE_DELETE_RECORD.getRole());
+         }
+
+         HttpResponse<String> retry = Unirest.post(getBaseUrlAndPath() + "/logout").header("Cookie", "sessionUUID=" + uuid).asString();
+         assertEquals(200, retry.getStatus());
+         assertThat(retry.getBody()).contains("LOGGED_OUT");
+         assertEquals(0, sessionCount());
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Keeps the session and reports an ordinary record-level deletion error.
+    *******************************************************************************/
+   public static class RejectSessionDelete extends AbstractPreDeleteCustomizer
+   {
+      /*******************************************************************************
+       **
+       *******************************************************************************/
+      @Override
+      public List<QRecord> apply(List<QRecord> records)
+      {
+         records.forEach(record -> record.addError(new BadInputStatusMessage("Synthetic deletion failure")));
+         return (records);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Fails a session deletion with an internal storage exception.
+    *******************************************************************************/
+   public static class ThrowingSessionDelete extends AbstractPreDeleteCustomizer
+   {
+      /*******************************************************************************
+       **
+       *******************************************************************************/
+      @Override
+      public List<QRecord> apply(List<QRecord> records) throws QException
+      {
+         throw (new QException("Synthetic internal storage failure"));
       }
    }
 

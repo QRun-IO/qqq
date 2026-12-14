@@ -1,4 +1,67 @@
 # UI API changelog (`/qqq/v1`)
+## 1.14.0 — two-tier logout, central CSRF protection, secure cookie defaults
+
+`POST /logout` answers two new optional properties (null ones are omitted; `nativeLogoutData` is unchanged):
+
+- `status`: `LOGGED_OUT`, only after the server session is invalidated. A failed invalidation is a 5xx error,
+  never a 200.
+- `endSessionUrl`: the identity provider's browser logout URL (OIDC RP-Initiated Logout `end_session_endpoint`
+  with `client_id`, or Auth0 `/v2/logout`), absent when the provider has none or its discovery is unavailable.
+  An app sign-out ignores it; a company / switch-user sign-out sends the browser to it after the response.
+
+An optional `postLogoutRedirectUri` (query parameter, or top-level JSON body property) is added to
+`endSessionUrl` (OIDC `post_logout_redirect_uri`, Auth0 `returnTo`). It must be an `https` URL (`http` only on a
+loopback host), without user-info or fragment, on the server's own origin, a CORS allowed origin, or one of
+`QApplicationJavalinServer.withAllowedPostLogoutRedirectUris(...)`; anything else is refused with 400
+(`fieldErrors` names `postLogoutRedirectUri`) and nothing is invalidated, so the endpoint is never an open
+redirect.
+
+Every cookie-authenticated `POST`, `PUT`, `PATCH` and `DELETE` (a request carrying `sessionUUID` or `sessionId`,
+without `Authorization: Bearer`) now passes a central CSRF guard. A refused request gets 403 with code
+`CSRF_REJECTED`. The OIDC back-channel logout is exempt. The guard applies one precedence matrix: the first
+rule that matches decides, and a weaker signal never overrides a stronger one.
+
+| # | Request signals | Decision |
+|---|-----------------|----------|
+| 1 | `Sec-Fetch-Site: cross-site` | Passes only when `Origin` is an explicitly configured CORS allowed origin; otherwise refused, whatever else it sends (not the server's own origin, not an anti-CSRF header, not a trusted `Referer`). |
+| 2 | `Sec-Fetch-Site: same-origin` | Passes (the browser sets it; a page cannot forge it). |
+| 3 | `Origin` present | Passes only when it is the server's own origin or a CORS allowed origin; otherwise refused. An anti-CSRF header does not rescue an untrusted `Origin`. |
+| 4 | No `Origin`, `Referer` present | Passes only when the referer's origin is trusted as in rule 3; otherwise refused. An anti-CSRF header does not rescue an untrusted `Referer`. |
+| 5 | Anti-CSRF header: `X-QQQ-CSRF: 1`, `X-QQQ-Terminal-Approve: 1` or any `X-Requested-With` | Passes. |
+| 6 | No browser signal at all (CLI, script) | Passes, unless the server is in strict mode (`QApplicationJavalinServer.withCsrfStrict(true)` or `-Dqqq.javalin.csrfStrict=true`), which then requires the anti-CSRF header. |
+
+Browser clients should send `X-QQQ-CSRF: 1` on every mutation. A native mobile client sends its `Origin`
+(which must be a CORS allowed origin, e.g. `capacitor://localhost`) plus `X-QQQ-CSRF: 1`, and passes at rule 1
+or 3. `X-QQQ-CSRF`, `X-QQQ-Association-Format` and `Last-Event-ID` are in the default CORS allowed headers.
+
+The server's own origin is the request's scheme and `Host` header. `X-Forwarded-Host` and `X-Forwarded-Proto`
+are ignored unless proxy trust is turned on (`QApplicationJavalinServer.withTrustForwardedHeaders(true)` or
+`-Dqqq.javalin.trustForwardedHeaders=true`), which only a deployment behind a reverse proxy that overwrites
+client-supplied forwarded headers should do. A deployment can instead name its canonical public origin with
+`QApplicationJavalinServer.withPublicOrigin("https://app.example.com")` or `-Dqqq.javalin.publicOrigin=...`.
+The same rule applies to post-logout redirects and to the terminal-login `verificationUrl`.
+
+On the legacy unversioned API (Material Dashboard), the routes that start, run or cancel a process
+(`/processes/{name}/init`, `/processes/{name}/run`, `/processes/{name}/{uuid}/cancel`) are now `POST` only, so
+the CSRF guard sees them. A `GET` to them is answered 405 with `Allow: POST`.
+
+Session cookies (`sessionUUID`, `sessionId`) stay `SameSite=Lax` and are now `Secure` on every request except
+plain HTTP to a loopback host, unless configured (`QApplicationJavalinServer.withSessionCookieSecure(...)` or
+`-Dqqq.javalin.sessionCookieSecure=true|false|auto`); before, they were `Secure` only on HTTPS requests. A
+`QJavalinCorsPolicy` with a wildcard or otherwise non-explicit origin, or a plain-`http` non-loopback origin
+with credentials, now fails at server start. An authentication failure is 401 and a permission failure 403
+wherever it sits in the cause chain (wrapped ones were 500), including on report and export downloads and in
+legacy process results (which used to be a 200 with an error). A 401 or 403 body carries only a safe public
+message; internal exception detail stays in the server log. A report or export download finishes its
+authorization before it sends any download header, so a failure there is an ordinary JSON error. A failure
+after streaming has started only truncates the file; the server never writes an exception message into it.
+
+Session cookies are now `HttpOnly` by default on both `QApplicationJavalinServer` and the standalone
+`QJavalinImplementation` server, including when the Material Dashboard is served. The Material Dashboard reads
+`sessionUUID` in the browser, so a deployment that still serves it must opt out explicitly with
+`withSessionCookieHttpOnly(false)` or `-Dqqq.javalin.sessionCookieHttpOnly=false`. The server logs a warning when
+the Material Dashboard is served with `HttpOnly` cookies.
+
 ## 1.13.0 — server-mediated terminal login
 
 New feature `terminalLogin` (advertised by `GET /version` unless the server turned it off with

@@ -30,7 +30,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Pattern;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QAuthenticationException;
 import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
@@ -45,6 +44,7 @@ import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModu
 import com.kingsrook.qqq.backend.core.modules.authentication.implementations.Auth0AuthenticationModule;
 import com.kingsrook.qqq.backend.core.modules.authentication.implementations.OAuth2AuthenticationModule;
 import com.kingsrook.qqq.backend.core.utils.JsonUtils;
+import com.kingsrook.qqq.middleware.javalin.QJavalinForwardedHeaderPolicy;
 import com.kingsrook.qqq.middleware.javalin.executors.AbstractMiddlewareExecutor;
 import com.kingsrook.qqq.middleware.javalin.executors.ExecutorSessionUtils;
 import com.kingsrook.qqq.middleware.javalin.executors.io.AbstractMiddlewareInput;
@@ -96,8 +96,6 @@ public final class TerminalLoginSpecsV1
    private static final String STATUS_RESPONSE  = "TerminalLoginStatusResponseV1";
    private static final String USER             = "TerminalLoginUserV1";
    private static final String ERROR            = BasicErrorResponseV1.class.getSimpleName();
-
-   private static final Pattern HOST_PATTERN = Pattern.compile("[A-Za-z0-9.\\-]{1,253}(:[0-9]{1,5})?|\\[[0-9A-Fa-f:.]{2,45}](:[0-9]{1,5})?");
 
    private static final List<String> USER_KEYS = List.of("name", "email", "username", "displayName");
 
@@ -1279,26 +1277,14 @@ public final class TerminalLoginSpecsV1
 
 
    /*******************************************************************************
-    ** The request's origin (scheme://host), from X-Forwarded-Proto and
-    ** X-Forwarded-Host behind a proxy.
+    ** The server's public origin (scheme://host) for the verification URL: the
+    ** configured public origin, else X-Forwarded-Proto / X-Forwarded-Host only
+    ** when proxy trust is explicitly on, else the request's own scheme and Host
+    ** (QJavalinForwardedHeaderPolicy; Auth Review A-4).
     *******************************************************************************/
    static String origin(Context context)
    {
-      String proto = firstHeaderValue(context, "X-Forwarded-Proto");
-      if(!"http".equalsIgnoreCase(proto) && !"https".equalsIgnoreCase(proto))
-      {
-         proto = context.scheme();
-      }
-      String host = firstHeaderValue(context, "X-Forwarded-Host");
-      if(host == null || !HOST_PATTERN.matcher(host).matches())
-      {
-         host = context.host();
-      }
-      if(host == null || !HOST_PATTERN.matcher(host).matches())
-      {
-         host = "localhost";
-      }
-      return (proto.toLowerCase() + "://" + host);
+      return (QJavalinForwardedHeaderPolicy.current().publicOrigin(context));
    }
 
 

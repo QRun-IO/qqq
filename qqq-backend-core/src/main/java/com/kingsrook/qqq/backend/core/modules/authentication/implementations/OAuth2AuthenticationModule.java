@@ -65,6 +65,7 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.authentication.OAuth2AuthenticationMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.authentication.QAuthenticationMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.authentication.SessionSecurityKeyProvidersMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
@@ -1333,6 +1334,52 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
             }
             SessionSecurityKeyProvidersMetaData.applyAll(qInstance, qSession);
          });
+      }
+   }
+
+
+
+   /***************************************************************************
+    ** OIDC RP-Initiated Logout URL: the provider's discovered
+    ** {@code end_session_endpoint} with {@code client_id} and (when given) the
+    ** caller-validated {@code post_logout_redirect_uri}.  Null when the
+    ** metadata is not OAuth2, discovery is unavailable, or the provider does not
+    ** publish an end_session_endpoint.  Never includes the client secret or an
+    ** id_token_hint.
+    ***************************************************************************/
+   @Override
+   public String getEndSessionUrl(QInstance qInstance, QAuthenticationMetaData authenticationMetaData, String postLogoutRedirectUri)
+   {
+      if(!(authenticationMetaData instanceof OAuth2AuthenticationMetaData oauth2MetaData) || !StringUtils.hasContent(oauth2MetaData.getBaseUrl()))
+      {
+         return (null);
+      }
+
+      try
+      {
+         URI endSessionEndpoint = getOIDCProviderMetadata(oauth2MetaData).getEndSessionEndpointURI();
+         if(endSessionEndpoint == null)
+         {
+            return (null);
+         }
+
+         StringBuilder url       = new StringBuilder(endSessionEndpoint.toString());
+         char          separator = endSessionEndpoint.getRawQuery() == null ? '?' : '&';
+         if(StringUtils.hasContent(oauth2MetaData.getClientId()))
+         {
+            url.append(separator).append("client_id=").append(URLEncoder.encode(oauth2MetaData.getClientId(), StandardCharsets.UTF_8));
+            separator = '&';
+         }
+         if(StringUtils.hasContent(postLogoutRedirectUri))
+         {
+            url.append(separator).append("post_logout_redirect_uri=").append(URLEncoder.encode(postLogoutRedirectUri, StandardCharsets.UTF_8));
+         }
+         return (url.toString());
+      }
+      catch(Exception e)
+      {
+         LOG.info("OIDC end_session_endpoint is unavailable", logPair("authName", oauth2MetaData.getName()), logPair("exceptionClass", e.getClass().getSimpleName()));
+         return (null);
       }
    }
 

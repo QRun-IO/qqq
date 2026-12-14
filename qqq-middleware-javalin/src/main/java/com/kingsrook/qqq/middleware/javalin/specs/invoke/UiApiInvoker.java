@@ -43,6 +43,7 @@ import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.utils.JsonUtils;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import com.kingsrook.qqq.middleware.javalin.QApplicationJavalinServer;
+import com.kingsrook.qqq.middleware.javalin.QJavalinCsrfGuard;
 import com.kingsrook.qqq.middleware.javalin.specs.AbstractEndpointSpec;
 import com.kingsrook.qqq.middleware.javalin.specs.AbstractMiddlewareVersion;
 import com.kingsrook.qqq.middleware.javalin.specs.CompleteOperation;
@@ -358,6 +359,12 @@ public class UiApiInvoker
          if(!cookies.isEmpty())
          {
             builder.header("Cookie", String.join("; ", cookies));
+
+            ////////////////////////////////////////////////////////////////////
+            // a server-side call is never cross-site: pass the CSRF guard    //
+            // (QJavalinCsrfGuard) even when it runs in strict mode           //
+            ////////////////////////////////////////////////////////////////////
+            builder.setHeader(QJavalinCsrfGuard.CSRF_HEADER, QJavalinCsrfGuard.CSRF_HEADER_VALUE);
          }
          if(StringUtils.hasContent(credentials.authorization()))
          {

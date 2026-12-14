@@ -1,0 +1,69 @@
+# KofTwentyTwo gitleaks configuration (K22-CI-20, K22-REPO-04).
+# Extends gitleaks default ruleset with narrowly scoped, verified allowlists only.
+
+title = "qqq gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Deliberately fake credentials used as standard test fixtures"
+paths = [
+  '''(^|/)(test|tests|__tests__|testdata|fixtures)/.*\.(json|ya?ml|txt|env\.example)$''',
+  '''^qqq\-backend\-core/src/test/java/com/kingsrook/qqq/backend/core/actions/ai/AiKernelTestSupport\.java$''',
+  '''^qqq\-backend\-core/src/test/java/com/kingsrook/qqq/backend/core/actions/ai/output/AiOutputTest\.java$''',
+  '''^qqq\-backend\-core/src/test/java/com/kingsrook/qqq/backend/core/actions/permissions/ClassifiedValueTokensTest\.java$''',
+  '''^qqq\-backend\-core/src/test/java/com/kingsrook/qqq/backend/core/model/actions/tables/query/expressions/ThisOrLastPeriodTest\.java$''',
+  '''^qqq\-backend\-core/src/test/java/com/kingsrook/qqq/backend/core/model/secrets/OneTimeSecretTest\.java$''',
+  '''^qqq\-backend\-core/src/test/java/com/kingsrook/qqq/backend/core/modules/authentication/Auth0AuthenticationModuleTest\.java$''',
+  '''^qqq\-backend\-module\-api/src/test/java/com/kingsrook/qqq/backend/module/api/actions/BaseAPIActionUtilTest\.java$''',
+  '''^qqq\-backend\-module\-filesystem/src/test/resources/test\-only\-key$''',
+  '''^qqq\-backend\-module\-rdbms/src/test/java/com/kingsrook/qqq/backend/module/rdbms/strategy/MySQLAggregateCapabilityTest\.java$''',
+  '''^qqq\-sample\-project/src/test/java/com/kingsrook/sampleapp/SampleApiAuthenticationAcceptanceTest\.java$''',
+  '''^src/test/java/com/kingsrook/qqq/backend/core/modules/authentication/Auth0AuthenticationModuleTest\.java$''',
+]
+
+[[allowlists]]
+description = "Historical Apr 2022 test-site GitHub PAT removed and reset in commit 49403dd6b (absent from HEAD; confirmed test-only by maintainer 2026-12-12)"
+condition = "AND"
+commits = [
+  "310541232d59611d03652fc837a628dd1f9cafbb",
+  "b648ecc98afc7187bb7c18fb452fa4e5913d360b",
+]
+paths = [
+  '''^\.github/workflows/maven\.yml$''',
+]
+
+[[allowlists]]
+description = "Verified false positive: cipher algorithm constant KEY_TEMPLATE = AES256_GCM_HKDF_1MB"
+condition = "AND"
+commits = [
+  "1dc5acd64a3d677f7cd3d6f006d0eb7db3049429",
+  "5cfb544190383e830d18f84c4021194acfb42b7a",
+  "7de09a239694e0900a29f37596b9b5c7b235a1b2",
+]
+paths = [
+  '''^qqq\-backend\-core/src/main/java/com/kingsrook/qqq/backend/core/crypto/StreamingArtifactCipher\.java$''',
+]
+
+[[allowlists]]
+description = "Historical Jan 2023 test-site Slack bot token removed in commit ca1b4079a / #349 (absent from HEAD; confirmed test-only by maintainer 2026-12-12)"
+condition = "AND"
+commits = [
+  "a556bf97647ac4ab59457ffa382cffe3dde3715b",
+]
+paths = [
+  '''^qqq\-middleware\-slack/src/main/java/com/kingsrook/qqq/slack/QSlackImplementation\.java$''',
+]
+
+[[allowlists]]
+description = "Verified false positive: prose text describing PASSWORD field authorization behavior"
+condition = "AND"
+commits = [
+  "09548dacc0841d1a7f556b1c2c06c7530f909835",
+  "4b45d8eb894faf7f6b0a15fe04d472cdc6dda26b",
+  "912a5c53820020dd2ea233d10be6fe858b6d6c89",
+]
+paths = [
+  '''^qqq\-sample\-project/feature\-coverage\.json$''',
+]

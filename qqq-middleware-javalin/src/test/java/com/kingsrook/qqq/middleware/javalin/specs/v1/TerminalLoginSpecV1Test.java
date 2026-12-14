@@ -64,6 +64,7 @@ import com.kingsrook.qqq.backend.core.modules.authentication.implementations.Ter
 import com.kingsrook.qqq.backend.core.modules.authentication.implementations.metadata.RedirectStateMetaDataProducer;
 import com.kingsrook.qqq.backend.core.modules.authentication.implementations.metadata.UserSessionMetaDataProducer;
 import com.kingsrook.qqq.backend.core.modules.authentication.implementations.model.UserSession;
+import com.kingsrook.qqq.middleware.javalin.QJavalinForwardedHeaderPolicy;
 import com.kingsrook.qqq.middleware.javalin.TestUtils;
 import com.kingsrook.qqq.middleware.javalin.specs.AbstractEndpointSpec;
 import com.kingsrook.qqq.middleware.javalin.specs.SpecTestBase;
@@ -192,6 +193,7 @@ class TerminalLoginSpecV1Test extends SpecTestBase
       TerminalLoginStore.setInstance(new TerminalLoginStore());
       TerminalLoginStore.setEnabled(true);
       TerminalLoginStore.setServeFrontendNext(false);
+      QJavalinForwardedHeaderPolicy.reset();
    }
 
 
@@ -202,6 +204,15 @@ class TerminalLoginSpecV1Test extends SpecTestBase
    @Test
    void startReturnsChallenge()
    {
+      ///////////////////////////////////////////////////////////////////////
+      // the verification URL uses X-Forwarded-* only behind a trusted     //
+      // proxy (Auth Review A-4); a direct request's spoofed host is not   //
+      // reflected into it                                                 //
+      ///////////////////////////////////////////////////////////////////////
+      JSONObject untrusted = new JSONObject(post("/terminalLogin", startBody(), Map.of("X-Forwarded-Proto", "https", "X-Forwarded-Host", "attacker.example")).getBody());
+      assertTrue(untrusted.getString("verificationUrl").startsWith("http://localhost:"), untrusted.getString("verificationUrl"));
+      QJavalinForwardedHeaderPolicy.configure(new QJavalinForwardedHeaderPolicy(true, null));
+
       HttpResponse<String> response = post("/terminalLogin", startBody().put("clientName", "qctl\u0007 \n  cli").put("clientHost", "h".repeat(100)), Map.of("X-Forwarded-Proto", "https", "X-Forwarded-Host", "apps.example.test"));
       assertEquals(200, response.getStatus());
       assertEquals("no-store", response.getHeaders().getFirst("Cache-Control"));

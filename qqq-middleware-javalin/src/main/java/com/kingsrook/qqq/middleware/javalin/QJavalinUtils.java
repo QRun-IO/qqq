@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import com.kingsrook.qqq.backend.core.exceptions.QAuthenticationException;
 import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
 import com.kingsrook.qqq.backend.core.exceptions.QNotFoundException;
@@ -54,6 +55,12 @@ public class QJavalinUtils
 
    public static final String TRACE_ID_HEADER    = "X-QQQ-Trace-Id";
    public static final String TRACE_ID_ATTRIBUTE = "qqq.traceId";
+
+   public static final String AUTHENTICATION_REQUIRED_MESSAGE = "Authentication is required.";
+   public static final String PERMISSION_DENIED_MESSAGE       = "Permission denied.";
+
+   private static final int     MAX_PUBLIC_AUTH_MESSAGE_LENGTH = 300;
+   private static final Pattern INTERNAL_DETAIL_PATTERN        = Pattern.compile("[A-Za-z]+(Exception|Error)\\b|\\bjava\\.|\\bjavax\\.|\\bjdbc:|\\bSQL\\b|\\bat [a-z]+\\.[a-z]");
 
 
 
@@ -204,10 +211,19 @@ public class QJavalinUtils
 
 
    /*******************************************************************************
-    **
+    ** Respond with the error for an exception.  An authentication failure
+    ** (missing, invalid or expired session or token) is always 401, and a
+    ** permission failure always 403, wherever it sits in the cause chain and
+    ** whatever status the caller suggests; then user-facing exceptions map to
+    ** their status, and anything else is 500.
     *******************************************************************************/
    public static void handleException(HttpStatus.Code statusCode, Context context, Exception e)
    {
+      if(respondIfAuthenticationOrPermissionFailure(context, e))
+      {
+         return;
+      }
+
       QUserFacingException userFacingException = ExceptionUtils.findClassInRootChain(e, QUserFacingException.class);
       if(userFacingException != null)
       {
@@ -242,24 +258,97 @@ public class QJavalinUtils
       }
       else
       {
-         if(e instanceof QAuthenticationException)
-         {
-            respondWithError(context, HttpStatus.Code.UNAUTHORIZED, e.getMessage()); // 401
-            return;
-         }
-
-         if(e instanceof QPermissionDeniedException)
-         {
-            respondWithError(context, HttpStatus.Code.FORBIDDEN, e.getMessage()); // 403
-            return;
-         }
-
          ////////////////////////////////
          // default exception handling //
          ////////////////////////////////
          LOG.warn("Exception in javalin request", e, logPair("traceId", getTraceId(context)));
          respondWithError(context, HttpStatus.Code.INTERNAL_SERVER_ERROR, e.getClass().getSimpleName() + " (" + e.getMessage() + ")"); // 500
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** The status for an authentication (401) or permission (403) failure anywhere
+    ** in the exception's cause chain, or null when it is neither.
+    *******************************************************************************/
+   public static HttpStatus.Code authenticationOrPermissionStatus(Throwable e)
+   {
+      if(ExceptionUtils.findClassInRootChain(e, QAuthenticationException.class) != null)
+      {
+         return (HttpStatus.Code.UNAUTHORIZED);
+      }
+      if(ExceptionUtils.findClassInRootChain(e, QPermissionDeniedException.class) != null)
+      {
+         return (HttpStatus.Code.FORBIDDEN);
+      }
+      return (null);
+   }
+
+
+
+   /*******************************************************************************
+    ** Respond 401 for an authentication failure or 403 for a permission failure
+    ** anywhere in the exception's cause chain, with a safe public message (see
+    ** publicAuthenticationOrPermissionMessage); the full exception chain goes
+    ** only to the server log.
+    **
+    ** @return whether it responded
+    *******************************************************************************/
+   private static boolean respondIfAuthenticationOrPermissionFailure(Context context, Exception e)
+   {
+      HttpStatus.Code status = authenticationOrPermissionStatus(e);
+      if(status == null)
+      {
+         return (false);
+      }
+      Throwable cause = status == HttpStatus.Code.UNAUTHORIZED
+         ? ExceptionUtils.findClassInRootChain(e, QAuthenticationException.class)
+         : ExceptionUtils.findClassInRootChain(e, QPermissionDeniedException.class);
+      String publicMessage = publicAuthenticationOrPermissionMessage(status, cause);
+      if(cause != e || !Objects.equals(publicMessage, cause.getMessage()))
+      {
+         LOG.info("Authentication or permission failure", e, logPair("status", status.getCode()), logPair("traceId", getTraceId(context)));
+      }
+      respondWithError(context, status, publicMessage);
+      return (true);
+   }
+
+
+
+   /*******************************************************************************
+    ** The message a client may see for a 401 / 403: the authentication or
+    ** permission exception's own message when it is an approved public message
+    ** (non-blank, one short line, not built from a nested cause, and free of
+    ** internal detail such as exception class names, Java packages or SQL),
+    ** else the generic {@value #AUTHENTICATION_REQUIRED_MESSAGE} /
+    ** {@value #PERMISSION_DENIED_MESSAGE}.
+    *******************************************************************************/
+   static String publicAuthenticationOrPermissionMessage(HttpStatus.Code status, Throwable authOrPermissionException)
+   {
+      String generic = status == HttpStatus.Code.UNAUTHORIZED ? AUTHENTICATION_REQUIRED_MESSAGE : PERMISSION_DENIED_MESSAGE;
+      if(authOrPermissionException == null)
+      {
+         return (generic);
+      }
+
+      String message = authOrPermissionException.getMessage();
+      if(!StringUtils.hasContent(message) || message.length() > MAX_PUBLIC_AUTH_MESSAGE_LENGTH || message.indexOf('\n') >= 0 || message.indexOf('\r') >= 0)
+      {
+         return (generic);
+      }
+
+      Throwable nested = authOrPermissionException.getCause();
+      if(nested != null && (message.equals(nested.toString()) || (StringUtils.hasContent(nested.getMessage()) && message.contains(nested.getMessage()))))
+      {
+         return (generic);
+      }
+
+      if(INTERNAL_DETAIL_PATTERN.matcher(message).find())
+      {
+         return (generic);
+      }
+      return (message);
    }
 
 

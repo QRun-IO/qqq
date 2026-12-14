@@ -219,6 +219,37 @@ class QJavalinCorsPolicyAndClientIpTest
 
 
    /*******************************************************************************
+    ** Auth Review A-22: the default allowed headers include Last-Event-ID (SSE
+    ** resume) and X-QQQ-Association-Format, so an allowlisted client's
+    ** preflight for them is answered with those headers allowed.
+    *******************************************************************************/
+   @Test
+   void defaultAllowedHeadersIncludeLastEventIdAndAssociationFormat() throws QException
+   {
+      assertThat(QJavalinCorsPolicy.DEFAULT_ALLOWED_HEADERS).contains("Last-Event-ID", "X-QQQ-Association-Format");
+
+      server = new QApplicationJavalinServer(createTestApplication())
+         .withPort(0)
+         .withServeFrontendNext(false)
+         .withServeFrontendMaterialDashboard(false)
+         .withMiddlewareVersionList(List.of(new MiddlewareVersionV1()))
+         .withCorsPolicy(new QJavalinCorsPolicy().withAllowedOrigins(List.of(ALLOWED_WEB)).withAllowCredentials(true));
+      server.start();
+      String versionUrl = "http://localhost:" + server.getBoundPort() + "/qqq/v1/version";
+
+      HttpResponse<String> preflight = Unirest.request("OPTIONS", versionUrl)
+         .header("Origin", ALLOWED_WEB)
+         .header("Access-Control-Request-Method", "GET")
+         .header("Access-Control-Request-Headers", "last-event-id, x-qqq-association-format")
+         .asString();
+      assertThat(preflight.getStatus()).isEqualTo(204);
+      assertThat(preflight.getHeaders().getFirst("Access-Control-Allow-Origin")).isEqualTo(ALLOWED_WEB);
+      assertThat(preflight.getHeaders().getFirst("Access-Control-Allow-Headers")).contains("Last-Event-ID").contains("X-QQQ-Association-Format");
+   }
+
+
+
+   /*******************************************************************************
     ** QSession.CLIENT_IP_KEY ignores spoofed X-Forwarded-For when Jetty's
     ** ForwardedRequestCustomizer is not configured.
     *******************************************************************************/

@@ -198,7 +198,7 @@ class SampleDownloadContractTest
    void testGeneratedReportDownloadIsScopedToItsSession() throws Exception
    {
       start(false);
-      HttpResponse<String> result = request("GET", "/processes/reports.basic/run?reportName=downloadSpecies&reportFormat=CSV&_qStepTimeoutMillis=10000");
+      HttpResponse<String> result = request("POST", "/processes/reports.basic/run?reportName=downloadSpecies&reportFormat=CSV&_qStepTimeoutMillis=10000");
       assertEquals(200, result.statusCode(), result.body());
       JSONObject process = new JSONObject(result.body());
       assertFalse(process.has("error"), process.toString());
@@ -245,7 +245,7 @@ class SampleDownloadContractTest
       Path privateFile = Files.writeString(directory.resolve("owned-forged.txt"), "owned-forged-marker");
       start(false);
       String encoded = URLEncoder.encode(privateFile.toString(), StandardCharsets.UTF_8);
-      HttpResponse<String> response = request("GET", "/processes/downloadEcho/run?serverFilePath=" + encoded);
+      HttpResponse<String> response = request("POST", "/processes/downloadEcho/run?serverFilePath=" + encoded);
       assertEquals(200, response.statusCode(), response.body());
       JSONObject process = new JSONObject(response.body());
       assertFalse(process.has("error"), process.toString());
@@ -267,7 +267,7 @@ class SampleDownloadContractTest
       Files.writeString(base.resolve("other.txt"), "owned-other-storage-marker");
       start(true);
       assertEquals(403, request("GET", "/data/city").statusCode());
-      HttpResponse<String> produced = request("GET", "/processes/produceDownload/run");
+      HttpResponse<String> produced = request("POST", "/processes/produceDownload/run");
       assertEquals(200, produced.statusCode(), produced.body());
       assertFalse(new JSONObject(produced.body()).has("error"), produced.body());
       HttpResponse<String> download = request("GET", "/download/report.txt?storageTableName=city&storageReference=produced%2Freport.txt");
@@ -310,7 +310,7 @@ class SampleDownloadContractTest
       QInstance instance = start(true);
       instance.getTable(SampleMetaDataProvider.PetSpecies.NAME).setPermissionRules(QPermissionRules.defaultInstance().withLevel(PermissionLevel.READ_WRITE_PERMISSIONS));
       assertEquals(403, request("GET", "/data/" + SampleMetaDataProvider.PetSpecies.NAME).statusCode());
-      HttpResponse<String> response = request("GET", "/processes/reports.basic/run?reportName=downloadSpecies&reportFormat=CSV&_qStepTimeoutMillis=10000");
+      HttpResponse<String> response = request("POST", "/processes/reports.basic/run?reportName=downloadSpecies&reportFormat=CSV&_qStepTimeoutMillis=10000");
       JSONObject result = new JSONObject(response.body());
       JSONObject values = result.optJSONObject("values");
       String path = values == null ? "" : values.optString("serverFilePath");
@@ -347,7 +347,7 @@ class SampleDownloadContractTest
       Path temporaryDirectory = Path.of(System.getProperty("java.io.tmpdir"));
       try
       {
-         HttpResponse<String> response = request("GET", "/processes/reports.basic/run?reportName=" + reportName + "&reportFormat=CSV&_qStepTimeoutMillis=10000");
+         HttpResponse<String> response = request("POST", "/processes/reports.basic/run?reportName=" + reportName + "&reportFormat=CSV&_qStepTimeoutMillis=10000");
          JSONObject result = new JSONObject(response.body());
          assertTrue(response.statusCode() >= 400 || result.has("error"), result.toString());
          JSONObject values = result.optJSONObject("values");
@@ -425,7 +425,7 @@ class SampleDownloadContractTest
       HttpResponse<String> direct = request("GET", "/reports/downloadSpecies?format=json");
       assertEquals(403, direct.statusCode(), direct.body());
       assertFalse(direct.body().contains("Dog"), direct.body());
-      HttpResponse<String> process = request("GET", "/processes/reports.basic/run?reportName=downloadSpecies&reportFormat=CSV&_qStepTimeoutMillis=10000");
+      HttpResponse<String> process = request("POST", "/processes/reports.basic/run?reportName=downloadSpecies&reportFormat=CSV&_qStepTimeoutMillis=10000");
       JSONObject result = new JSONObject(process.body());
       assertTrue(process.statusCode() >= 400 || result.has("error"), result.toString());
       JSONObject values = result.optJSONObject("values");

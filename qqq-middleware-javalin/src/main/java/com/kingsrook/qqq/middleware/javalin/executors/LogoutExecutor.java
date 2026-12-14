@@ -120,6 +120,33 @@ public class LogoutExecutor extends AbstractMiddlewareExecutor<LogoutInput, Logo
          throw (new QException("Session invalidation failed"));
       }
       output.setNativeLogoutData(nativeData);
+      output.setStatus(LogoutOutputInterface.STATUS_LOGGED_OUT);
+      output.setEndSessionUrl(getEndSessionUrl(qInstance, qAuthenticationModuleDispatcher, input.getPostLogoutRedirectUri()));
+   }
+
+
+
+   /*******************************************************************************
+    ** The instance authentication provider's browser logout URL, or null when it
+    ** has none or it cannot be determined (never fails the logout, which has
+    ** already invalidated the session by now).
+    *******************************************************************************/
+   static String getEndSessionUrl(QInstance qInstance, QAuthenticationModuleDispatcher dispatcher, String postLogoutRedirectUri)
+   {
+      QAuthenticationMetaData authMetaData = qInstance.getAuthentication();
+      if(authMetaData == null)
+      {
+         return (null);
+      }
+      try
+      {
+         return (dispatcher.getQModule(authMetaData).getEndSessionUrl(qInstance, authMetaData, postLogoutRedirectUri));
+      }
+      catch(Exception e)
+      {
+         LOG.info("Provider end-session URL is unavailable", logPair("authName", authMetaData.getName()), logPair("exceptionClass", e.getClass().getSimpleName()));
+         return (null);
+      }
    }
 
 }

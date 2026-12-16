@@ -135,7 +135,7 @@ public class ApiImplementation
    ///////////////////////////////////////////////////////////////////
    // key:  Pair<apiName, apiVersion>, value: Map<name => metaData> //
    ///////////////////////////////////////////////////////////////////
-   private static final Map<Pair<String, String>, Map<String, QTableMetaData>> tableApiNameMap = new ConcurrentHashMap<>();
+   private static final ApiGraphCache<Map<Pair<String, String>, Map<String, QTableMetaData>>> tableApiNameMap = new ApiGraphCache<>(ConcurrentHashMap::new);
 
 
 
@@ -1677,7 +1677,7 @@ public class ApiImplementation
       // the second level is keyed by tableApiNames.                                             //
       /////////////////////////////////////////////////////////////////////////////////////////////
       Pair<String, String> key = new Pair<>(apiName, version);
-      Map<String, QTableMetaData> tables = tableApiNameMap.computeIfAbsent(key, ignored ->
+      Map<String, QTableMetaData> tables = tableApiNameMap.current().computeIfAbsent(key, ignored ->
       {
          Map<String, QTableMetaData> map = new HashMap<>();
 

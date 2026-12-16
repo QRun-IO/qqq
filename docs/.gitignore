@@ -1,4 +1,5 @@
 *.html
+!specs/qbit-dashboards/dispatch.html
 
 # Claude session state (stored in ClaudeCode repo)
 SESSION*.md

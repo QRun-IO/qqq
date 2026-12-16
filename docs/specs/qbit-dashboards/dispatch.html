@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My Dashboards · Dispatch study</title>
+<style>
+* { box-sizing: border-box }
+:root {
+  color-scheme: light dark;
+  --ink: var(--foreground, light-dark(#192638,#ecf3fa));
+  --line: var(--border, light-dark(#d9e1eb,#404956));
+  --soft: var(--muted, light-dark(#f1f5f9,#222d3a));
+  --dim: var(--muted-foreground, light-dark(#566475,#b2c0d3));
+  --blue: light-dark(#2356b6,#90b6ff);
+  --green: light-dark(#097465,#58dcc9);
+  --amber: light-dark(#9d4a07,#ffb36b);
+  --round: var(--radius,12px);
+}
+body { margin: 0; font: 14px/1.45 var(--font-sans,system-ui,sans-serif); color: var(--ink) }
+main { max-width: 920px; margin: auto; padding-block: 6px }
+header, .row, .actions, .tools, .tabs, .tagline { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+header, .row { justify-content:space-between }
+header { padding-bottom:12px; border-bottom:1px solid var(--line) }
+small, .minor, footer { font-size:12px; color:var(--dim) }
+.tagline { color:var(--dim); font-weight:550; font-size:12px; margin-top:17px }
+h1 { letter-spacing:-.04em; font-size:clamp(21px,4vw,27px); line-height:1.2; margin:5px 0; font-weight:680 }
+h2, h3, p { margin:0 }
+h2 { font-size:15px }
+h3 { font-size:13px; font-weight:600; overflow-wrap:anywhere }
+button, select, input { font:inherit; color:inherit; background:var(--card, Canvas); padding:7px 11px; border:1px solid var(--line); border-radius:8px; max-width:100%; min-height:33px; font-size:13px }
+button, select { cursor:pointer }
+option { background: Canvas; color:CanvasText }
+button:hover:not(:disabled), select:hover { border-color:var(--blue); color:var(--blue) }
+button:focus-visible,select:focus-visible,input:focus-visible { outline: 2px solid var(--blue); outline-offset:2px }
+button:disabled { opacity:.4; cursor:default }
+button.primary, button.primary:hover:not(:disabled) { background:var(--ink); color:var(--background,Canvas); border-color:var(--ink); font-weight:600 }
+.tabs { background:var(--soft); padding:3px; border-radius:10px; gap:2px }
+.tabs button { background:transparent; border:1px solid transparent; padding:5px 10px; color:var(--dim); font-size:12px; font-weight:600; min-height:29px }
+.tabs [aria-pressed=true] { background:var(--card, Canvas); border-color:var(--line); color:var(--ink); box-shadow:0 1px 2px #0001 }
+.tools { margin:12px 0; justify-content:space-between }
+label { font-size:12px; font-weight:550; display:flex; align-items:center; gap:6px }
+.chip { background:color-mix(in srgb,var(--green) 10%, transparent); color:var(--green); padding:3px 8px; border-radius:30px; font-size:11px; font-weight:600 }
+.link { padding:2px 0; min-height:24px; border:0; background:transparent; color:var(--blue); font-size:12px; text-align:left }
+.grid { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:10px }
+.tile, .panel { background:var(--card, Canvas); border:1px solid var(--line); border-radius:var(--round); padding:16px; min-width:0 }
+.tile { grid-column: span var(--span); display:flex; flex-direction:column; gap:6px; overflow-wrap:anywhere }
+.panel { margin-bottom:12px; display:grid; gap:12px; border-color:color-mix(in srgb,var(--blue) 45%,var(--line)) }
+.panel ul { margin:0; padding-left:20px; font-size:13px }
+.panel, h1 { overflow-wrap:anywhere }
+.metric { font-weight:650; font-size:30px; letter-spacing:-.04em; font-variant-numeric:tabular-nums; line-height:1.1; margin:3px 0 }
+.source { margin-top:auto; padding-top:4px; font-size:11.5px; color:var(--dim) }
+.tone0 { --tone: var(--blue) }
+.tone1 { --tone: var(--green) }
+.tone2 { --tone: var(--amber) }
+.bar { width:100%; display:grid; grid-template-columns:54px 1fr 25px; text-align:left; align-items:center; gap:8px; padding:5px 0; border:none; font-size:12px; font-variant-numeric:tabular-nums; background:transparent }
+.track { height:10px; border-radius:3px; background:var(--soft); overflow:hidden }
+.fill { height:100%; background:var(--tone); border-radius:3px }
+.bar b { text-align:right }
+.bar:hover .fill { opacity:.75 }
+.grid table { table-layout:auto }
+.tile:not(.kpi) { grid-column:span max(6,var(--span)) }
+table { width:100%; border-collapse:collapse; font-size:12px; font-variant-numeric:tabular-nums }
+th,td { text-align:right; padding:7px 2px; border-bottom:1px solid var(--line) }
+th:first-child,td:first-child { text-align:left }
+th { font-weight:550; color:var(--dim) }
+tfoot td { border:0; font-weight:650 }
+td button.link { min-height:24px; padding:0; font-weight:550 }
+.settings { border-top:1px solid var(--line); padding-top:10px; margin-top:4px; display:flex; gap:5px; flex-wrap:wrap }
+.settings button, .settings select { padding:4px 7px; font-size:12px; min-height:29px }
+.gallery { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr)); gap:8px }
+.gallery button { text-align:left; display:grid; gap:3px; padding:10px }
+.notice { color:var(--blue); font-size:13px; margin:8px 0 }
+footer { display:flex; justify-content:space-between; align-items:center; margin:14px 0 4px; gap:10px }
+.term, code { font:12px/1.6 var(--font-mono,monospace); white-space:pre-wrap; overflow-wrap:anywhere }
+.term { margin:0; padding:16px; border-radius:var(--round); background:var(--code-background,var(--soft)) }
+.term b, code { color:var(--blue) }
+.phone { max-width:375px; margin:auto }
+.phone .tile, .editing .tile { grid-column:1/-1 }
+.phone .actions button { min-height:40px }
+.phone h1 { font-size:24px }
+.phone .actions { margin-top:4px }
+@media(max-width:600px) {
+ .grid { gap:8px }
+ .tile, .tile:not(.kpi) { grid-column: span 12 }
+ .tile.kpi { grid-column: span 4; padding:11px 8px }
+ .kpi h3 { font-size:12px }
+ .metric { font-size:25px }
+ .tile.kpi .source { font-size:11px }
+ .editing .tile.kpi,.phone .tile.kpi { grid-column: span 12; padding:16px }
+ .tabs button { padding:5px 9px }
+ header label { margin-left:auto }
+ .source { overflow-wrap:normal }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="tabs" id="clients" aria-label="Client preview"></div>
+  <label>View as <select id="actor"><option value="owner">Owner</option><option value="dispatch">Dispatch role</option><option value="taylor">Taylor</option></select></label>
+</header>
+<div id="workspace"></div>
+<p class="notice" id="notice" role="status"></p>
+<footer><span>Design study · Sample data · Changes stay in this preview</span><button class="link" data-action="reset">Reset demo</button></footer>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const clients = ['Next UI','CLI','TUI','iOS'];
+const sites = [
+  {id:7, name:'Joliet', counts:[18,38,28], risk:11, slots:4},
+  {id:9, name:'Dallas', counts:[14,26,18], risk:7, slots:3}
+];
+const stages = ['New','Picking','Ready'];
+const sources = {
+  open: ['Open orders','Saved view · Orders','Number'],
+  risk: ['At risk','Report · Dispatch SLA','Number'],
+  slots: ['Pickup slots','API · Availability','Number'],
+  stages: ['Orders by stage','Table · Orders','Bars'],
+  pivot: ['Site by stage','Analysis · Orders','Pivot'],
+  ready: ['Ready to ship','Widget · Fulfillment','Number']
+};
+const people = {owner:'Owner',dispatch:'Dispatch role',taylor:'Taylor'};
+const accessLabels = {owner:'Owner',edit:'Editor',view:'Viewer',none:'No access'};
+const sum = xs => xs.reduce((a,b)=>a+b,0);
+const escapeText = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const clone = value => JSON.parse(JSON.stringify(value));
+const widget = (key,span) => ({key,span,display:sources[key][2],bound:true});
+let original, pending, review, copies, actor, client, site, ownCopy, draft, panel, drill;
+function reset() {
+  original = {name:'Dispatch today', grants:{dispatch:'view',taylor:'edit'}, rev:4,
+    widgets:[widget('open',4),widget('risk',4),widget('slots',4),widget('stages',6),widget('pivot',6)]};
+  pending=null; review=false; copies={}; actor='owner'; client='Next UI'; site=0; ownCopy=false; closeTools();
+}
+function closeTools() { draft=null; panel=''; drill=null }
+const record = () => ownCopy ? copies[actor] : review && pending && editable() ? pending : original;
+const access = () => ownCopy || actor==='owner' ? 'owner' : original.grants[actor];
+const editable = () => ['owner','edit'].includes(access());
+const allowedSites = () => actor==='dispatch' ? sites.slice(0,1) : sites;
+const activeSites = w => allowedSites().filter(s => !w.bound || !site || s.id===site);
+const available = key => actor!=='dispatch' || key!=='slots';
+const btn = (action,text,value='',cls='',disabled=false) =>
+  '<button class="'+cls+'" data-action="'+action+'" data-value="'+value+'"'+(disabled?' disabled':'')+'>'+text+'</button>';
+const opt = (val,label,selected) => '<option value="'+val+'"'+(selected?' selected':'')+'>'+label+'</option>';
+function summarize(w) {
+  const rows=activeSites(w);
+  const counts=stages.map((_,i)=>sum(rows.map(s=>s.counts[i])));
+  return {rows,counts,open:sum(counts),risk:sum(rows.map(s=>s.risk)),slots:sum(rows.map(s=>s.slots)),ready:counts[2]};
+}
+function chart(w,index) {
+  const {counts,rows,open}=summarize(w);
+  if (w.display==='Bars') return '<div>'+stages.map((s,i)=>
+    '<button class="bar tone'+i+'" data-action="drill" data-value="'+index+',0,'+i+'" aria-label="Open '+counts[i]+' '+s+' orders"><span>'+s+'</span><span class="track"><span class="fill" style="display:block;width:'+100*counts[i]/Math.max(...counts)+'%"></span></span><b>'+counts[i]+'</b></button>').join('')+'</div>';
+  if (w.display==='Table') return '<table><thead><tr><th>Stage</th><th>Orders</th></tr></thead><tbody>'+
+    stages.map((s,i)=>'<tr><td>'+s+'</td><td>'+btn('drill',counts[i],index+',0,'+i,'link')+'</td></tr>').join('')+'</tbody></table>';
+  return '<table><thead><tr><th>Site</th>'+stages.map(s=>'<th>'+s+'</th>').join('')+'<th>Total</th></tr></thead><tbody>'+
+    rows.map(s=>'<tr><td>'+s.name+'</td>'+s.counts.map((v,i)=>'<td>'+btn('drill',v,index+','+s.id+','+i,'link')+'</td>').join('')+'<td>'+sum(s.counts)+'</td></tr>').join('')+
+    '</tbody><tfoot><tr><td>Total</td>'+counts.map(v=>'<td>'+v+'</td>').join('')+'<td>'+open+'</td></tr></tfoot></table>';
+}
+function editControls(w,i,n) {
+  const canChange=w.key==='stages'||w.key==='pivot';
+  return '<div class="settings">'+btn('up','Move up',i,'',i===0)+btn('down','Move down',i,'',i===n-1)+
+    (canChange?'<select aria-label="Display" data-field="display" data-i="'+i+'">'+['Bars','Table','Pivot'].map(d=>opt(d,d,w.display===d)).join('')+'</select>':'')+
+    '<select aria-label="Width" data-field="span" data-i="'+i+'">'+(canChange?[6,8,12]:[3,4,6,8,12]).map(n=>opt(n,n+'/12',n===w.span)).join('')+'</select>'+
+    '<select aria-label="Filter binding" data-field="bound" data-i="'+i+'">'+opt(1,'Follow warehouse',w.bound)+opt(0,'All accessible sites',!w.bound)+'</select>'+btn('remove','Remove',i)+'</div>';
+}
+function tile(w,i,all) {
+  if (!available(w.key)) return '<section class="tile kpi" style="--span:'+w.span+'"><h3>Unavailable</h3><div class="metric">—</div><div class="source">Access required</div></section>';
+  const [label,origin]=sources[w.key];
+  const kpi=w.display==='Number';
+  const data=summarize(w);
+  const caption=w.display==='Pivot'?'Site by stage':kpi?label:'Orders by stage';
+  const header='<div class="row"><h3>'+caption+'</h3>'+(!draft&&(tables.has(i)||w.display==='Bars')?btn('table',tables.has(i)?'Restore':'Table',i,'link'):'')+'</div>';
+  const body=kpi?'<div class="metric" style="color:'+(w.key==='risk'?'var(--amber)':'var(--ink)')+'">'+data[w.key]+'</div>':chart(w,i);
+  return '<section class="tile'+(kpi?' kpi':'')+'" style="--span:'+w.span+'">'+header+body+
+    '<div class="source">'+origin+(w.bound?'':' · All accessible sites')+'</div>'+(draft?editControls(w,i,all.length):'')+'</section>';
+}
+
+function terminal(d) {
+  const tui=client==='TUI';
+  const id=ownCopy?43:42;
+  const command=(ownCopy||review)?'preview '+id+' --draft':'show '+id;
+  let lines=[tui?'MY DASHBOARDS  /  '+escapeText(d.name):'$ qqq dashboard '+command+(site?' --set site='+site:'')];
+  const pad=(v,n)=>String(v).padStart(n);
+  d.widgets.forEach((w,i)=>{
+    if (!available(w.key)) { lines.push('Unavailable · Access required'); return }
+    const data=summarize(w);
+    const name=sources[w.key][0]+(w.bound?'':' (all accessible sites)');
+    if(w.display==='Number') lines.push(name.padEnd(18)+pad(data[w.key],4));
+    else {
+      lines.push('\n<b>'+name+'</b>');
+      if(w.display==='Pivot') {
+        lines.push('Site      New  Pick Ready Total');
+        [...data.rows,{name:'Total',counts:data.counts}].forEach(s=>
+          lines.push(s.name.padEnd(8)+s.counts.map(n=>pad(n,5)).join('')+pad(sum(s.counts),6)));
+      } else {
+        stages.forEach((s,j)=>lines.push(s.padEnd(9)+pad(data.counts[j],3)+'  '+
+          (tui&&w.display==='Bars'?'█'.repeat(Math.round(15*data.counts[j]/Math.max(...data.counts))):'')));
+      }
+    }
+  });
+  const idx=d.widgets.findIndex(w=>w.key==='stages'||w.key==='pivot');
+  return '<pre class="term">'+lines.join('\n')+'</pre>'+(idx>=0?'<div class="actions">'+stages.map((s,i)=>btn('drill','Open '+s,idx+',0,'+i,'link')).join('')+'</div>':'');
+}
+function reviewChanges(d) {
+  const changes=[];
+  if(original.name!==d.name)changes.push('Changed the dashboard name');
+  const detail=w=>!w?'Empty':!available(w.key)?'Unavailable':
+    sources[w.key][0]+' · '+w.display+' · '+w.span+'/12'+(w.bound?'':' · All accessible sites');
+  const count=Math.max(original.widgets.length,d.widgets.length);
+  for(let i=0;i<count;i++){
+    const before=detail(original.widgets[i]),after=detail(d.widgets[i]);
+    if(before!==after)changes.push('Position '+(i+1)+' · '+before+' → '+after);
+  }
+  return changes.length?'<ul>'+changes.map(text=>'<li>'+escapeText(text)+'</li>').join('')+'</ul>':'<small>No design changes.</small>';
+}
+function sheet(d) {
+  let body='';
+  if(panel==='publish'){
+    const audience=['dispatch','taylor'].filter(p=>original.grants[p]!=='none').map(p=>people[p]);
+    const scope=audience.length?'Shared with '+audience.join(' and '):'Only you have access';
+    const describe=page=>escapeText(page.name)+' · '+page.widgets.length+' widgets';
+    body='<h2>Publish draft '+d.rev+'?</h2><div><small>Current</small><p>'+describe(original)+'</p></div>'+
+      '<div><small>After publication</small><p>'+describe(d)+'</p></div>'+reviewChanges(d)+'<p>'+scope+'. Access stays the same.</p>'+
+      '<div>'+btn('confirm','Publish revision '+d.rev,d.rev,'primary')+'</div>';
+  } else if (panel==='copy') {
+    body='<h2>Make a private copy?</h2><p>The unavailable widget will be left out. Only you can see this copy.</p><div>'+btn('switch','Create copy','','primary')+'</div>';
+  } else if (panel==='share') {
+    body='<h2>Share with users and roles</h2>'+['dispatch','taylor'].map(p=>
+      '<label class="row">'+people[p]+(p==='taylor'?' · User':'')+'<select data-grant="'+p+'">'+
+      Object.entries(accessLabels).slice(1).map(([k,v])=>opt(k,v,original.grants[p]===k)).join('')+'</select></label>').join('')+
+      '<small>Try “View as” above. Dispatch sees only Joliet and cannot read pickup slots. Taylor can see both sites.</small>';
+  } else if(panel==='gallery'){
+    body='<h2>Widget gallery</h2><small>Built-in displays and widgets provided by this app</small><div class="gallery">'+Object.entries(sources).filter(([key])=>available(key)).map(([key,[label,origin,display]])=>
+      btn('add','<strong>+ '+label+'</strong><small>'+origin+' · '+display+'</small>',key)).join('')+'</div>';
+  } else if(panel==='drill'){
+    const [index,siteId,step]=drill;
+    const rows=activeSites(d.widgets[index]).filter(s=>!siteId||s.id===siteId);
+    const total=sum(rows.map(s=>s.counts[step]));
+    const list=rows.flatMap(s=>Array.from({length:s.counts[step]},(_,i)=>[s.name,'SO-'+(10000*s.id+100*step+i+1)]));
+    body='<h2>'+stages[step]+' · '+total+' orders</h2><table><thead><tr><th>Order</th><th>Warehouse</th><th>Stage</th></tr></thead><tbody>'+
+      list.slice(0,4).map(([name,id])=>'<tr><td>'+id+'</td><td>'+name+'</td><td>'+stages[step]+'</td></tr>').join('')+
+      '</tbody></table><small>First 4 matching sample orders</small>';
+  }
+  return body?'<section class="panel">'+body+'<div>'+btn('close',['copy','publish'].includes(panel)?'Cancel':'Done')+'</div></section>':'';
+}
+let tables = new Set();
+function render(message='') {
+  el('actor').value=actor;
+  el('notice').textContent=message;
+  el('clients').innerHTML=clients.map(c=>'<button data-action="client" data-value="'+c+'" aria-pressed="'+(c===client)+'">'+c+'</button>').join('');
+  const shell=el('workspace');
+  shell.className=client==='iOS'?'phone':'';
+  if (access()==='none') {
+    shell.innerHTML='<p class="tagline">My Dashboards</p><h1>Dashboard unavailable</h1><p>Access to this dashboard has been removed.</p>'+
+      (copies[actor]?btn('switch','Open private copy'):'');
+    return;
+  }
+  const d=draft||record();
+  const canReview=pending&&!ownCopy&&editable();
+  const version=(ownCopy||review?'Draft ':'Published ')+d.rev;
+  const reviewBar=canReview&&!draft?'<div class="row panel">'+(review?
+    '<div class="actions"><span>Viewers still see version '+original.rev+'.</span>'+btn('review','View published')+btn('publish','Publish','','primary')+'</div>':
+    '<div class="actions"><span>Draft '+pending.rev+' is ready for review.</span>'+btn('review','Review draft')+'</div>')+'</div>':'';
+  const actions=draft?btn('gallery','+ Widget')+btn('cancel','Cancel')+btn('save','Save draft','','primary'):
+    (ownCopy?btn('switch','Original'):btn('switch',copies[actor]?'Open my copy':'Make a copy'))+
+    (access()==='owner'&&!ownCopy?btn('share','Share'):'')+(editable()?btn('edit',canReview?'Edit draft':'Edit','','primary'):'');
+  const title=draft?'<input aria-label="Dashboard name" id="name" maxlength="48" value="'+escapeText(d.name)+'">':'<h1>'+escapeText(d.name)+'</h1>';
+  const scope='<label>Warehouse <select id="site">'+(allowedSites().length>1?opt(0,'All sites',!site):'')+
+    allowedSites().map(s=>opt(s.id,s.name,site===s.id)).join('')+'</select></label>';
+  const view=d.widgets.map((w,i)=>!draft&&tables.has(i)?{...w,display:'Table'}:w);
+  const textClient=client==='CLI'||client==='TUI';
+  const command=client==='CLI'&&draft?'<p><code>$ qqq dashboard edit '+(ownCopy?43:42)+' --interactive</code></p>':'';
+  const content=textClient&&!draft?terminal(d):'<div class="grid'+(draft?' editing':'')+'">'+view.map(tile).join('')+'</div>';
+  shell.innerHTML='<div class="tagline">My Dashboards <span> / </span> '+(ownCopy?'Private copy':actor==='owner'?'Mine':'Shared with me')+
+    ' <span class="chip">'+(draft?'Editing':accessLabels[access()])+'</span>'+
+    (!draft&&!copies[actor]?btn('new','+ New dashboard','','link'):'')+'</div>'+
+    '<div class="row">'+title+'<div class="actions">'+actions+'</div></div>'+
+    '<div class="tools">'+scope+'<small>'+(draft?'Editing draft':version)+' · Updated 08:40</small></div>'+
+    (draft&&!ownCopy?'<p class="minor">Viewers see changes only after Publish.</p>':'')+
+    command+(panel==='publish'?'':reviewBar)+sheet(d)+
+    (d.widgets.length?content:'<p class="minor">No widgets yet.</p>');
+}
+document.addEventListener('input',event=>{
+  if(event.target.id==='name'&&draft) draft.name=event.target.value;
+});
+document.addEventListener('change',event=>{
+  const t=event.target, {grant,field,i}=t.dataset;
+  if(t.id==='actor'){
+    actor=t.value; ownCopy=false; review=false; site=actor==='dispatch'?7:0; closeTools(); tables.clear();
+  } else if(t.id==='site'){
+    site=Number(t.value); panel='';
+  } else if(grant&&access()==='owner'&&!ownCopy){
+    original.grants[grant]=t.value;
+    return render('Sample access updated for '+people[grant]+'.');
+  } else if(field&&draft){
+    draft.widgets[i][field]=field==='span'?Number(t.value):field==='bound'?t.value==='1':t.value;
+  } else return;
+  render();
+});
+document.addEventListener('click',event=>{
+  const b=event.target.closest('button[data-action]');
+  if(!b||b.disabled)return;
+  const {action:a,value:v}=b.dataset, i=Number(v);
+  let message='';
+  if(a==='reset'){ reset();tables.clear() }
+  else if(a==='client')client=v;
+  else if(a==='review'&&pending&&editable()){
+    review=!review; closeTools(); tables.clear();
+  } else if(a==='publish'&&pending&&review&&editable()){
+    if(!pending.widgets.length)return render('Add a widget before publishing.');
+    panel='publish';
+  } else if(a==='confirm'&&panel==='publish'&&review&&pending&&pending.rev===i&&editable()){
+    original={...pending,grants:original.grants};
+    pending=null; review=false; closeTools(); tables.clear();
+    message='Published revision '+original.rev+'. Switch to Dispatch role to see the update.';
+  }
+  else if(a==='close')panel='';
+  else if(a==='table'){
+    if(tables.has(i))tables.delete(i);else tables.add(i);
+  } else if(a==='drill'){
+    drill=v.split(',').map(Number); panel='drill';
+  } else if(a==='new'&&!copies[actor]){
+    ownCopy=true; review=false;
+    draft={name:'New dashboard',grants:{},widgets:[],rev:0};
+    panel='gallery'; tables.clear();
+  } else if(a==='switch'){
+    if(!ownCopy&&!copies[actor]&&access()!=='none'){
+      const source=record();
+      if(panel!=='copy'&&source.widgets.some(w=>!available(w.key))){
+        panel='copy';return render();
+      }
+      const copy=clone(source);
+      copy.widgets=copy.widgets.filter(w=>available(w.key));
+      const skipped=copy.widgets.length!==source.widgets.length;
+      copy.name+=' · My copy'; copy.rev=1; copy.grants={}; copies[actor]=copy;
+      message='Created your private copy.'+(skipped?' An unavailable widget was left out.':'');
+    }
+    ownCopy=!ownCopy; review=false; closeTools(); tables.clear();
+  } else if(a==='share'&&access()==='owner')panel=panel==='share'?'':'share';
+  else if(a==='edit'&&editable()){
+    review=Boolean(pending&&!ownCopy);
+    draft=clone(record()); panel=''; tables.clear();
+  } else if(a==='cancel'){
+    if(ownCopy&&!copies[actor])ownCopy=false;
+    closeTools();
+  }
+  else if(draft&&editable()){
+    if(a==='gallery')panel=panel==='gallery'?'':'gallery';
+    if(a==='add'&&available(v)){
+      draft.widgets.push(widget(v,sources[v][2]==='Number'?4:6)); panel='';
+      message=sources[v][0]+' added to the end of the draft.';
+    }
+    if(a==='remove')draft.widgets.splice(i,1);
+    if(a==='up'||a==='down'){
+      const destination=i+(a==='up'?-1:1);
+      draft.widgets.splice(destination,0,draft.widgets.splice(i,1)[0]);
+    }
+    if(a==='save'){
+      if(!draft.name.trim())return render('Enter a dashboard name.');
+      draft.rev++;
+      if(ownCopy)copies[actor]=draft;
+      else { pending=draft; review=true }
+      message='Saved draft '+draft.rev+'.'; closeTools();
+    }
+    panel=panel==='drill'?'':panel;
+  }
+  render(message);
+});
+reset();
+render();
+</script>
+</body>
+</html>

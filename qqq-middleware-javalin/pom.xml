@@ -147,7 +147,7 @@
             <configuration>
                <additionalClasspathElements>
                   <additionalClasspathElement>
-                     ${project.basedir}/src/test/resources/static-site.jar
+                     ${project.build.directory}/${project.build.finalName}-static-site.jar
                   </additionalClasspathElement>
                </additionalClasspathElements>
             </configuration>
@@ -196,6 +196,19 @@
             <artifactId>maven-jar-plugin</artifactId>
             <version>3.5.0</version>
             <executions>
+               <!-- Keep the fixture off the loose resource path so the router must read the JAR. -->
+               <execution>
+                  <id>static-site-fixture</id>
+                  <phase>process-test-classes</phase>
+                  <goals>
+                     <goal>test-jar</goal>
+                  </goals>
+                  <configuration>
+                     <testClassesDirectory>${project.basedir}/src/test/fixtures</testClassesDirectory>
+                     <classifier>static-site</classifier>
+                     <attach>false</attach>
+                  </configuration>
+               </execution>
                <execution>
                   <goals>
                      <goal>test-jar</goal>

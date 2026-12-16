@@ -1,9 +1,20 @@
 name: build
 on:
   push:
+permissions:
+  contents: read
+
 jobs:
+  pr:
+    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/pr-gates.yaml@6d0b70f5102647adc6d12045aab49001985e37f4
+  security:
+    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/security.yaml@6d0b70f5102647adc6d12045aab49001985e37f4
   maven:
-    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/maven.yaml@v1
+    needs: [pr, security]
+    permissions:
+      contents: write
+      packages: write
+    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/maven.yaml@6d0b70f5102647adc6d12045aab49001985e37f4
     secrets: inherit
     with:
       browsers: true

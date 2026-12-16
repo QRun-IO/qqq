@@ -82,3 +82,7 @@ QQQ is built by **[Kingsrook](https://qrun.io)** - making engineers more product
 
 **Ready to contribute?** [Start with our Developer Onboarding Guide](https://github.com/QRun-IO/qqq/wiki/Developer-Onboarding)!
 
+## Commit certification
+
+Use [Conventional Commits](https://www.conventionalcommits.org/) and sign each commit cryptographically. Use `git commit -S -s` to include a `Signed-off-by` trailer after you personally certify the [Developer Certificate of Origin](https://developercertificate.org/). Credit AI assistance in a separate co-author trailer. Never sign on another person's behalf.
+

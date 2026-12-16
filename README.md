@@ -185,3 +185,11 @@ Start with the [sample application](qqq-sample-project/README.md), [4.0 migratio
 ## License
 
 See [LICENSE](LICENSE), [NOTICE](NOTICE), and the license headers in individual source files.
+
+## Install and build from source
+
+Use the Maven wrapper and the JDK specified in the root POM. Run `./mvnw clean verify` to build and test, then `./mvnw install` to install the modules in your local Maven repository. On Windows use `mvnw.cmd`. Use a consistent QQQ BOM version across the host, backend modules, middleware and QBits.
+
+The optional My Dashboards extension is installed by the host application. It keeps role and application homes intact. Configure sources, explicit joins and sharing directories with the [Dashboard QBit](https://git.kof22.com/QRun-IO/qbit-dashboards). Clients discover the feature through `GET /qqq/v1/version`.
+
+**Target tier** Product · [KofTwentyTwo standards 1.2.1](https://git.kof22.com/KofTwentyTwo/standards) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)

@@ -1,0 +1,50 @@
+name: codeql
+on:
+  pull_request:
+  schedule:
+    - cron: '21 6 * * 1'
+permissions:
+  contents: read
+jobs:
+  analyze:
+    name: CodeQL security-extended
+    runs-on: container-build
+    timeout-minutes: 60
+    container:
+      image: node:22.23.4-bookworm@sha256:7702d8aa4d5910871692af4480eb3ba86f23047a6417a44d857d06c95d060d3f
+      volumes:
+        - /var/lib/gitea-job-workspace:${{ github.workspace }}
+    steps:
+      - uses: builtin:checkout
+        with:
+          persist-credentials: false
+      - name: Analyze source and block high or critical results
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          curl --fail --location --silent --show-error --retry 3 --output "$work/bundle.tar.gz" \
+            https://github.com/github/codeql-action/releases/download/codeql-bundle-v2.27.7/codeql-bundle-linux64.tar.gz
+          echo "3305b7323394d5a0e31b1804bdb6869ecb79417d14b8a7d1ae66e5fdc347ff60  $work/bundle.tar.gz" | sha256sum -c -
+          tar -xzf "$work/bundle.tar.gz" -C "$work"
+          export PATH="$work/codeql:$PATH"
+          codeql database create "$work/db" --language=java --build-mode=none
+          codeql database analyze "$work/db" codeql/java-queries:codeql-suites/java-security-extended.qls \
+            --format=sarif-latest --output="$work/analysis.sarif"
+          node - "$work/analysis.sarif" <<'NODE'
+          const report = JSON.parse(require('node:fs').readFileSync(process.argv[2], 'utf8'))
+          if (!report.runs?.length) throw Error('No CodeQL run')
+          for (const run of report.runs) {
+            const rules = [run.tool.driver, ...(run.tool.extensions ?? [])].flatMap(t => t.rules ?? [])
+            if (!rules.length || !Array.isArray(run.results)) throw Error('Incomplete analysis')
+            const byId = new Map(rules.map(r => [r.id, r.properties?.['security-severity']]))
+            for (const result of run.results) {
+              const score = Number(byId.get(result.ruleId))
+              if (score >= 7 || (!Number.isFinite(score) && result.level === 'error')) {
+                console.error('Blocking CodeQL result', result.ruleId)
+                process.exitCode = 1
+              }
+            }
+          }
+          NODE

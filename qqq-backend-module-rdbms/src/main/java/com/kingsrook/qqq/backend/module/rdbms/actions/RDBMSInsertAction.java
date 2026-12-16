@@ -38,6 +38,7 @@ import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.JsonPathStorage;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
+import com.kingsrook.qqq.backend.core.model.statusmessages.BadInputStatusMessage;
 import com.kingsrook.qqq.backend.core.utils.CollectionUtils;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import com.kingsrook.qqq.backend.core.utils.ValueUtils;
@@ -193,7 +194,19 @@ public class RDBMSInsertAction extends AbstractRDBMSAction implements InsertInte
             }
             else
             {
+               String clause = "";
+               if(!suppliedKeys && insertInput.getRecords().size() == 1 && !insertInput.expectedConflictFields().isEmpty())
+               {
+                  List<String> columnsForClaim = insertInput.expectedConflictFields().stream()
+                     .map(name -> escapeIdentifier(getColumnName(table.getField(name)))).toList();
+                  clause = getActionStrategy().singleInsertConflictClause(columnsForClaim);
+                  sql.append(clause);
+               }
                idList = getActionStrategy().executeInsertForGeneratedIds(connection, sql.toString(), params, table.getField(table.getPrimaryKeyField()));
+               if(!clause.isEmpty() && idList.isEmpty())
+               {
+                  page.getFirst().addError(new BadInputStatusMessage("Unique key already claimed"));
+               }
             }
             if(zeroKey && (idList.size() > 1 || (idList.size() == 1 && idList.get(0) == null)))
             {

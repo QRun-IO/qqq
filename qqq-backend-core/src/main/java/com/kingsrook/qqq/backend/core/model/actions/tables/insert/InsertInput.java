@@ -69,6 +69,17 @@ public class InsertInput extends AbstractTableActionInput
 
 
    /*******************************************************************************
+    ** Server-side single-row claims may identify one unique key whose collision
+    ** is an expected record error. Ordinary inserts retain strict semantics.
+    *******************************************************************************/
+   public List<String> expectedConflictFields()
+   {
+      return (List.of());
+   }
+
+
+
+   /*******************************************************************************
     **
     *******************************************************************************/
    public InsertInput()

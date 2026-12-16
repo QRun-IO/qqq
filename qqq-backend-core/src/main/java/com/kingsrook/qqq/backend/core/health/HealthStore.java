@@ -97,7 +97,19 @@ final class HealthStore
     *******************************************************************************/
    static QRecord insert(String table, QRecord record) throws QException
    {
-      List<QRecord> records = new InsertAction().execute(new InsertInput().withTableName(table).withRecord(record).withQuietRecordErrors(true)).getRecords();
+      InsertInput input = new InsertInput();
+      if(HealthMetaDataProvider.RESULT_TABLE.equals(table) && "SCHEDULE".equals(record.getValueString("triggeredBy")))
+      {
+         input = new InsertInput()
+         {
+            @Override
+            public List<String> expectedConflictFields()
+            {
+               return (List.of("healthCheckId", "slot", "onDemandRequestId"));
+            }
+         };
+      }
+      List<QRecord> records = new InsertAction().execute(input.withTableName(table).withRecord(record).withQuietRecordErrors(true)).getRecords();
       if(records.isEmpty())
       {
          throw new QException("Health insert returned no record");

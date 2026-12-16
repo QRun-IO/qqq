@@ -164,6 +164,17 @@ public interface RDBMSActionStrategyInterface
    }
 
 
+
+   /*******************************************************************************
+    ** Optional dialect support for a single generated-key insert. Identifiers
+    ** have already been resolved from metadata and quoted by the backend.
+    *******************************************************************************/
+   default String singleInsertConflictClause(List<String> columns)
+   {
+      return ("");
+   }
+
+
    /*******************************************************************************
     ** Start a transaction on the (autocommit-off) connection, such that every
     ** read through it sees one snapshot - or, for a database with no better way,

@@ -126,6 +126,18 @@ public class PostgreSQLRDBMSActionStrategy extends BaseRDBMSActionStrategy
 
 
 
+   /*******************************************************************************
+    ** The winner receives a generated id through RETURNING. The losing writer
+    ** gets no id and leaves the original row and unrelated constraints alone.
+    *******************************************************************************/
+   @Override
+   public String singleInsertConflictClause(List<String> columns)
+   {
+      return (" ON CONFLICT (" + String.join(", ", columns) + ") DO NOTHING");
+   }
+
+
+
    /***************************************************************************
     ** PostgreSQL uses RETURNING clause for getting generated IDs.
     ** This is more efficient than the default JDBC approach.

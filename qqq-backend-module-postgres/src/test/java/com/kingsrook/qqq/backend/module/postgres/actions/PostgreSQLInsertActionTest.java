@@ -25,12 +25,16 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertOutput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
+import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.module.postgres.BaseTest;
 import com.kingsrook.qqq.backend.module.postgres.TestUtils;
 import com.kingsrook.qqq.backend.module.rdbms.strategy.BaseRDBMSActionStrategy;
@@ -52,6 +56,83 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *******************************************************************************/
 public class PostgreSQLInsertActionTest extends BaseTest
 {
+   /*******************************************************************************
+    ** A losing insert returns a row error and no key. The original row remains.
+    *******************************************************************************/
+   @Test
+   public void testSingleRowClaim() throws Exception
+   {
+      try(var connection = java.sql.DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+         var statement = connection.createStatement())
+      {
+         statement.execute("CREATE UNIQUE INDEX person_claim_test ON person (email)");
+         try
+         {
+            var instance = QContext.getQInstance();
+            var barrier = new CyclicBarrier(2);
+            java.util.concurrent.Callable<Boolean> attempt = () ->
+            {
+               QContext.init(instance, new QSession());
+               try
+               {
+                  barrier.await(10, TimeUnit.SECONDS);
+                  return (claimPerson());
+               }
+               finally
+               {
+                  QContext.clear();
+               }
+            };
+            try(var executor = Executors.newFixedThreadPool(2))
+            {
+               var first = executor.submit(attempt);
+               var second = executor.submit(attempt);
+               assertTrue(first.get(20, TimeUnit.SECONDS) ^ second.get(20, TimeUnit.SECONDS));
+            }
+            assertTrue(!claimPerson(), "A subsequent retry cannot acquire the same slot");
+            try(var result = statement.executeQuery("SELECT count(*) FROM person WHERE email = 'slot@example.invalid'"))
+            {
+               assertTrue(result.next());
+               assertEquals(1, result.getInt(1));
+            }
+         }
+         finally
+         {
+            statement.execute("DROP INDEX person_claim_test");
+         }
+      }
+   }
+
+
+
+
+
+   /*******************************************************************************
+    ** Claim one test key through the full action path.
+    *******************************************************************************/
+   private boolean claimPerson() throws QException
+   {
+      InsertInput input = new InsertInput()
+      {
+         @Override
+         public List<String> expectedConflictFields()
+         {
+            return (List.of("email"));
+         }
+      };
+      QRecord row = new QRecord().withTableName("person").withValue("email", "slot@example.invalid")
+         .withValue("firstName", "Claim").withValue("lastName", "Test").withValue("birthDate", "2000-01-01");
+      input.withTableName(TestUtils.TABLE_NAME_PERSON).withRecord(row).withQuietRecordErrors(true).withSkipUniqueKeyCheck(true);
+      QRecord result = new InsertAction().execute(input).getRecords().getFirst();
+      if(result.getValue("id") != null)
+      {
+         return (true);
+      }
+      assertTrue(result.getErrors() != null && !result.getErrors().isEmpty());
+      assertEquals("Unique key already claimed", result.getErrors().getFirst().getMessage());
+      return (false);
+   }
+
 
 
    /*******************************************************************************

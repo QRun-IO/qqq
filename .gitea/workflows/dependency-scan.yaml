@@ -7,3 +7,5 @@ permissions:
 jobs:
   security:
     uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/security.yaml@6d0b70f5102647adc6d12045aab49001985e37f4
+    with:
+      runner-labels: container-build

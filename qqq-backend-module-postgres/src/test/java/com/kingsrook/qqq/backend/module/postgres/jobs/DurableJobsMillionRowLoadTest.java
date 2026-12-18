@@ -202,7 +202,7 @@ class DurableJobsMillionRowLoadTest extends BaseTest
    {
       Path tmp = Files.createTempDirectory("qqq-jobs-load-tmp-" + podId + "-");
       directories.add(tmp);
-      String java = System.getProperty("java.home") + File.separator + "bin" + File.separator + "java";
+      String java = ProcessHandle.current().info().command().orElseThrow();
       ProcessBuilder builder = new ProcessBuilder(java, "-Xmx" + HEAP_MB + "m", "-Duser.timezone=UTC", "-Djava.io.tmpdir=" + tmp, "-Dlog4j2.level=WARN",
          "-cp", System.getProperty("java.class.path"), DurableJobsTestNode.class.getName(),
          postgres.getHost(), String.valueOf(postgres.getFirstMappedPort()), postgres.getDatabaseName(), postgres.getUsername(), postgres.getPassword(), podId, storageDir.toString());

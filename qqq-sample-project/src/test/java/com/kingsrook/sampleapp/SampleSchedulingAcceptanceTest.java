@@ -25,7 +25,6 @@ import java.io.InputStreamReader;
 import java.io.Serializable;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -888,7 +887,8 @@ class SampleSchedulingAcceptanceTest
       AtomicInteger receives = new AtomicInteger();
       BlockingQueue<String> deletes = new LinkedBlockingQueue<>();
       String body = "Queued";
-      String digest = HexFormat.of().formatHex(MessageDigest.getInstance("MD5").digest(body.getBytes(StandardCharsets.UTF_8)));
+      // Match the SQS wire checksum through the AWS SDK. This value is only a mock response field.
+      String digest = HexFormat.of().formatHex(com.amazonaws.util.Md5Utils.computeMD5Hash(body.getBytes(StandardCharsets.UTF_8)));
       HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
       server.createContext("/owned", exchange ->
       {

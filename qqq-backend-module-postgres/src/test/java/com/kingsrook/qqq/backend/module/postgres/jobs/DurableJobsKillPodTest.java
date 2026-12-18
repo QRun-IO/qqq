@@ -23,7 +23,6 @@ package com.kingsrook.qqq.backend.module.postgres.jobs;
 
 
 import java.io.BufferedReader;
-import java.io.File;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -221,7 +220,7 @@ class DurableJobsKillPodTest extends BaseTest
     *******************************************************************************/
    private Process startPod(String podId) throws Exception
    {
-      String java = System.getProperty("java.home") + File.separator + "bin" + File.separator + "java";
+      String java = ProcessHandle.current().info().command().orElseThrow();
       ProcessBuilder builder = new ProcessBuilder(java, "-Duser.timezone=UTC", "-cp", System.getProperty("java.class.path"), DurableJobsTestNode.class.getName(),
          postgres.getHost(), String.valueOf(postgres.getFirstMappedPort()), postgres.getDatabaseName(), postgres.getUsername(), postgres.getPassword(), podId);
       builder.redirectErrorStream(true);

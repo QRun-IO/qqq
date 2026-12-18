@@ -1,9 +1,14 @@
-# qqq
+# QQQ
 
-> **QBit integration branch (2026-11-04).** Implementation resumed at the user's request. See [verification status](docs/QBIT-RELEASE-STATUS.md), [upgrade requirements](docs/QBIT-INTEGRATION-UPGRADE.md), and [remaining limitations](docs/QBIT-KNOWN-ISSUES.md). A local snapshot is not a published release.
+QQQ is a metadata-driven Java framework for business applications. Define tables, processes, permissions and navigation in a QQQ instance. The same instance serves the versioned UI API used by web, terminal and native clients.
 
+This repository is in the Product tier. Adoption of [KofTwentyTwo standards](https://git.kof22.com/KofTwentyTwo/standards/src/commit/9816209d92bb63da8b9916d691374a47e02d5d4f) at revision `9816209d` is in progress. See the [contribution guide](CONTRIBUTING.md) and [security policy](SECURITY.md).
 
-Metadata-driven application framework for building business software in Java.
+Review the [security assessment](docs/security/best-practices.md) and [query permission tests](docs/security/fuzzing.md). The Gitea build checks review branches before publication.
+
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/QRun-IO/qqq/badge)](https://scorecard.dev/viewer/?uri=github.com/QRun-IO/qqq)
+
+For QBit integration work, read the [verification status](docs/QBIT-RELEASE-STATUS.md), [upgrade requirements](docs/QBIT-INTEGRATION-UPGRADE.md) and [known limitations](docs/QBIT-KNOWN-ISSUES.md) before choosing a compatible release.
 
 **For:** Engineers building internal tools, admin panels, data management apps, or CRUD-heavy systems
 **QQQ 4.0.0** is the first release under the semver contract. See the [changelog](CHANGELOG.md) for breaking changes, fixes and explicitly deferred issues.
@@ -25,7 +30,7 @@ Write Java for custom behavior while sharing metadata across the configured back
 - **Multiple interfaces** - REST API, CLI, Lambda handlers from same codebase
 - **Extensible** - Custom actions, widgets, and integrations when needed
 
-## Quick Start — 4.1 RC
+## Install QQQ and run the 4.1 RC quick start
 
 The newest 4.1 candidate on Maven Central is QQQ **4.1.0-RC.21** with Next **1.0.0-RC.14** ([`qqq-bom-pom` 4.1.0-RC.21](https://repo1.maven.org/maven2/com/kingsrook/qqq/qqq-bom-pom/4.1.0-RC.21/)). The quickstart below still uses the RC.1 sample ref, `quickstart-4.1.0-RC.1`, which compiles against 4.1.0-RC.1; no newer quickstart ref has been cut. This is a prerelease with [known Next limitations](https://github.com/QRun-IO/qqq-frontend-next/releases/tag/v1.0.0-RC.14), including browser and feature parity gaps. For the stable release, use the [4.0.0 instructions](https://github.com/QRun-IO/qqq/blob/v4.0.0/README.md).
 
@@ -133,15 +138,19 @@ The [Material Dashboard](https://github.com/QRun-IO/qqq-frontend-material-dashbo
 
 QQQ 4.0 establishes the semver contract. Major-version migration includes package renames and API removals; consult the [migration guide](docs/migration/4.0.adoc) and [release notes](CHANGELOG.md). QQQ 4.1 makes the [Next dashboard](https://github.com/QRun-IO/qqq-frontend-next) the default; the Material Dashboard (0.42.0-RC.2) remains supported as an explicit option. Comprehensive sample coverage and other deferred work are tracked in [#534](https://github.com/QRun-IO/qqq/issues/534).
 
-## Contributing
+## Build from source
+
+Use JDK 21 and the repository Maven wrapper. Choose a tag or the branch that matches your host. Run the full reactor from the checkout root to install the modules in your local Maven repository.
 
 ```bash
-git clone --branch main https://github.com/QRun-IO/qqq.git
+git clone https://git.kof22.com/QRun-IO/qqq.git
 cd qqq
-mvn clean install
+./mvnw clean install
 ```
 
-See [Developer Onboarding](https://github.com/QRun-IO/qqq/wiki/Developer-Onboarding) and [Contribution Guidelines](https://github.com/QRun-IO/qqq/wiki/Contribution-Guidelines).
+On Windows use `.\mvnw.cmd`. For a focused build of the core and its prerequisites, run `./mvnw -pl qqq-backend-core -am verify`. The Javalin test build generates the static site fixture from the HTML under `qqq-middleware-javalin/src/test/jar`. Keep generated JARs in the build output.
+
+Follow the [contribution guide](CONTRIBUTING.md) when preparing a change.
 
 ### Verify packaged notices
 

@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "badge": {
+    "applicability": "required",
+    "reason": "QQQ is a Product framework with a public GitHub distribution.",
+    "projectUrl": null,
+    "evidence": "docs/security/best-practices.md"
+  },
+  "fuzzing": {
+    "applicability": "required",
+    "reason": "Client JSON filters select records and counts on behalf of the current QQQ session.",
+    "targets": [
+      "qqq-backend-core/src/test/java/com/kingsrook/qqq/backend/core/actions/tables/QueryFilterScopeFuzzTest.java"
+    ],
+    "command": "mvn -B -ntp -pl qqq-backend-core -am -Dtest=QueryFilterScopeFuzzTest#generatedFiltersRespectReadLocks -Dsurefire.failIfNoSpecifiedTests=false -Dqqq.filterFuzzIterations=16384 -Dqqq.filterFuzzSeed=20261218 test",
+    "workflow": ".gitea/workflows/build.yaml",
+    "evidence": "docs/security/fuzzing.md"
+  }
+}

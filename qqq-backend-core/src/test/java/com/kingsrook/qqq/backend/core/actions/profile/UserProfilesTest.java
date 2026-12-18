@@ -272,7 +272,8 @@ class UserProfilesTest extends BaseTest
       action.patchSection(UserProfilesMetaData.SECTION_NAME, Map.of("values", Map.of("displayName", "  Alice A.  ", "useGravatar", true)));
       QRecord row = UserProfiles.find(ALICE);
       assertThat(row.getValueString("displayName")).isEqualTo("Alice A.");
-      assertThat(row.getValueString("gravatarHash")).isEqualTo(UserProfiles.gravatarHash(ALICE)).hasSize(32);
+      assertThat(UserProfiles.gravatarHash(" MyEmailAddress@example.com ")).isEqualTo("84059b07d4be67b806386c0aad8070a23f18836bbaae342275dc0a83414c32ee");
+      assertThat(row.getValueString("gravatarHash")).isEqualTo(UserProfiles.gravatarHash(ALICE)).hasSize(64);
       Map<String, Serializable> values = UserProfiles.frontendUserValues(QContext.getQInstance(), QContext.getQSession());
       assertThat(values).containsEntry("displayName", "Alice A.");
       assertThat((String) values.get("avatarUrl")).matches("/qqq/v1/avatars/[0-9a-f]{32}\\?v=g\\d+").doesNotContain(row.getValueString("gravatarHash"));

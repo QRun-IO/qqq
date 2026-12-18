@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 import com.kingsrook.qqq.api.model.APIVersion;
 import com.kingsrook.qqq.api.model.metadata.tables.ApiTableMetaData;
 import com.kingsrook.qqq.api.model.metadata.tables.ApiTableMetaDataContainer;
@@ -70,6 +71,11 @@ public class ApiInstanceMetaData implements ApiOperation.EnabledOperationsProvid
    // public-internet behaviour: cache headers, validators, CORS (null = none). //
    //////////////////////////////////////////////////////////////////////////////
    private ApiHttpPolicy httpPolicy;
+
+   private transient Supplier<QInstance> requestInstanceSupplier;
+   private boolean filterTableDiscoveryByRead;
+
+
 
    //////////////////////////////////////////////////////////////////////////////
    // the API also answers callers without credentials (its authentication     //
@@ -810,5 +816,49 @@ public class ApiInstanceMetaData implements ApiOperation.EnabledOperationsProvid
          return (version);
       }
       return (semanticVersions.get(version));
+   }
+
+
+
+   /*******************************************************************************
+    ** Require a session for specification requests and hide tables the caller
+    ** cannot read. Off by default for hosts publishing a public specification.
+    *******************************************************************************/
+   public ApiInstanceMetaData withFilterTableDiscoveryByRead(boolean enabled)
+   {
+      filterTableDiscoveryByRead = enabled;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether the specification varies by the authenticated caller.
+    *******************************************************************************/
+   public boolean isTableDiscoveryFilteredByRead()
+   {
+      return (filterTableDiscoveryByRead);
+   }
+
+
+
+   /*******************************************************************************
+    ** Resolve the table graph once at the start of a request. Routes and API
+    ** definitions must remain stable for the lifetime of the server.
+    *******************************************************************************/
+   public QInstance resolveRequestInstance(QInstance fallback)
+   {
+      return (requestInstanceSupplier == null ? fallback : Objects.requireNonNull(requestInstanceSupplier.get()));
+   }
+
+
+
+   /*******************************************************************************
+    ** Optionally bind a live metadata provider without mutating server state.
+    *******************************************************************************/
+   public ApiInstanceMetaData withRequestInstanceSupplier(Supplier<QInstance> supplier)
+   {
+      requestInstanceSupplier = supplier;
+      return (this);
    }
 }

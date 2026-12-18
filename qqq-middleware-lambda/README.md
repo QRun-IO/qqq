@@ -21,6 +21,25 @@ These local checks do not verify live AWS, deployment/event mapping, browser beh
 
 QQQ 4.0 requires Java 21. See the [release and build instructions](../README.md) and [4.0 migration guide](../docs/migration/4.0.adoc).
 
+## Local container example
+
+Build the Java 21 example from the repository root. The image runs as UID and GID 65532.
+Use the shaded application jar for your build version and omit any backup, test or sources jars.
+
+```sh
+./mvnw -pl qqq-bom,qqq-middleware-lambda -am -PbuildShadedJar package
+version=$(./mvnw -q -N help:evaluate -Dexpression=project.version -DforceStdout)
+docker build --build-arg "JAR_FILE=qqq-middleware-lambda-${version}.jar" -t qqq-lambda-example qqq-middleware-lambda
+docker run --rm -p 127.0.0.1:9000:8080 qqq-lambda-example
+```
+
+From another terminal, invoke the example with a local request ID. Check the returned ID and inspect the body for errors.
+
+```sh
+curl -fsS -H 'Content-Type: application/json' -d '{"rawPath":"/","headers":{"content-type":"application/json"},"requestContext":{"requestId":"example-1"},"body":"{}"}' \
+  http://127.0.0.1:9000/2015-03-31/functions/function/invocations
+```
+
 ## Source and examples
 
 - [QAbstractLambdaHandler](src/main/java/com/kingsrook/qqq/lambda/QAbstractLambdaHandler.java)

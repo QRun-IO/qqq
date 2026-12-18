@@ -26,6 +26,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Serializable;
+import java.nio.charset.StandardCharsets;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.processes.implementations.bulk.insert.model.BulkLoadFileRow;
 import org.apache.commons.csv.CSVFormat;
@@ -49,7 +50,7 @@ public class CsvFileToRows extends AbstractIteratorBasedFileToRows<CSVRecord> im
    {
       CsvFileToRows csvFileToRows = new CsvFileToRows();
 
-      ByteArrayInputStream byteArrayInputStream = new ByteArrayInputStream(csv.getBytes());
+      ByteArrayInputStream byteArrayInputStream = new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8));
       csvFileToRows.init(byteArrayInputStream);
 
       return (csvFileToRows);
@@ -65,7 +66,7 @@ public class CsvFileToRows extends AbstractIteratorBasedFileToRows<CSVRecord> im
    {
       try
       {
-         csvParser = new CSVParser(new InputStreamReader(inputStream), CSVFormat.DEFAULT
+         csvParser = new CSVParser(new InputStreamReader(inputStream, StandardCharsets.UTF_8), CSVFormat.DEFAULT
             .withIgnoreSurroundingSpaces()
          );
          setIterator(csvParser.iterator());

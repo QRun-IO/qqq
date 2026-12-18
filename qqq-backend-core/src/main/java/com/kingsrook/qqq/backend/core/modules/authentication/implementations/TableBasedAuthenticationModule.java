@@ -827,6 +827,7 @@ public class TableBasedAuthenticationModule implements QAuthenticationModuleInte
       private static final String PBKDF2_ALGORITHM_SHA256 = "PBKDF2WithHmacSHA256";
       private static final String ALGORITHM_PREFIX_SHA256 = "sha256";
 
+      private static final SecureRandom SALT_RANDOM = new SecureRandom();
       private static final int SALT_BYTE_SIZE        = 32;
       private static final int HASH_BYTE_SIZE        = 32;
       private static final int PBKDF2_ITERATIONS     = 100000; // OWASP recommended minimum for SHA256
@@ -860,9 +861,8 @@ public class TableBasedAuthenticationModule implements QAuthenticationModuleInte
          ////////////////////////////
          // Generate a random salt //
          ////////////////////////////
-         SecureRandom random = new SecureRandom();
-         byte[]       salt   = new byte[SALT_BYTE_SIZE];
-         random.nextBytes(salt);
+         byte[] salt = new byte[SALT_BYTE_SIZE];
+         SALT_RANDOM.nextBytes(salt);
 
          ///////////////////////
          // Hash the password //

@@ -206,8 +206,8 @@ public class QPicoCliImplementation
          CommandSpec topCommandSpec = new QCommandBuilder(qInstance).buildCommandSpec(name);
 
          CommandLine commandLine = new CommandLine(topCommandSpec);
-         commandLine.setOut(new PrintWriter(out, true));
-         commandLine.setErr(new PrintWriter(err, true));
+         commandLine.setOut(new PrintWriter(out, true, out.charset()));
+         commandLine.setErr(new PrintWriter(err, true, err.charset()));
 
          try
          {

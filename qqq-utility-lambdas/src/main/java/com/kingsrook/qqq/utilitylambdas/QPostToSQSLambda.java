@@ -24,8 +24,6 @@ package com.kingsrook.qqq.utilitylambdas;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.PrintWriter;
-import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import com.amazonaws.services.lambda.runtime.Context;
 import com.amazonaws.services.lambda.runtime.RequestStreamHandler;
@@ -75,7 +73,6 @@ public class QPostToSQSLambda implements RequestStreamHandler
       {
          log(e);
          throw (new IOException(e));
-         // writeResponse(outputStream, requestId, 500, "Uncaught error handing request: " + e.getMessage());
       }
    }
 
@@ -97,7 +94,7 @@ public class QPostToSQSLambda implements RequestStreamHandler
 
 
    /*******************************************************************************
-    **
+    ** Log only the failure type. Service messages can contain request data.
     *******************************************************************************/
    protected void log(Throwable t)
    {
@@ -106,10 +103,7 @@ public class QPostToSQSLambda implements RequestStreamHandler
          return;
       }
 
-      StringWriter sw = new StringWriter();
-      PrintWriter  pw = new PrintWriter(sw);
-      t.printStackTrace(pw);
-      log(sw + "\n");
+      log("SQS request failed (" + t.getClass().getSimpleName() + ")");
    }
 
 

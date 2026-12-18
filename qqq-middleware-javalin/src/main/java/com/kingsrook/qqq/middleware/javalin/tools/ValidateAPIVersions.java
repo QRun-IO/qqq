@@ -24,6 +24,7 @@ package com.kingsrook.qqq.middleware.javalin.tools;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -123,14 +124,14 @@ public class ValidateAPIVersions implements Callable<Integer>
 
             String newFileName       = "/tmp/" + version + "-new." + fileFormat;
             String publishedFileName = "/tmp/" + version + "-published." + fileFormat;
-            Files.write(Path.of(newFileName), yaml.getBytes());
-            Files.write(Path.of(publishedFileName), publishedAPI.getBytes());
+            Files.writeString(Path.of(newFileName), yaml, StandardCharsets.UTF_8);
+            Files.writeString(Path.of(publishedFileName), publishedAPI, StandardCharsets.UTF_8);
 
             Runtime  rt       = Runtime.getRuntime();
             String[] commands = { "diff", "-w", publishedFileName, newFileName };
             Process  proc     = rt.exec(commands);
 
-            BufferedReader stdInput = new BufferedReader(new InputStreamReader(proc.getInputStream()));
+            BufferedReader stdInput = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8));
 
             StringBuilder diffOutput = new StringBuilder();
             String        s;
@@ -175,13 +176,13 @@ public class ValidateAPIVersions implements Callable<Integer>
                   String newFileName       = "/tmp/" + version + "-new." + fileFormat;
                   String publishedFileName = "/tmp/" + version + "-published." + fileFormat;
                   Files.write(Path.of(newFileName), newFileToDiff.getBytes());
-                  Files.write(Path.of(publishedFileName), publishedAPI.getBytes());
+                  Files.writeString(Path.of(publishedFileName), publishedAPI, StandardCharsets.UTF_8);
 
                   Runtime  rt       = Runtime.getRuntime();
                   String[] commands = { "diff", "-w", publishedFileName, newFileName };
                   Process  proc     = rt.exec(commands);
 
-                  BufferedReader stdInput = new BufferedReader(new InputStreamReader(proc.getInputStream()));
+                  BufferedReader stdInput = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8));
 
                   StringBuilder diffOutput = new StringBuilder();
                   String        s;

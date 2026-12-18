@@ -110,7 +110,6 @@ public class BulkLoadMappingSuggester
     ***************************************************************************/
    private void processTable(BulkLoadTableStructure tableStructure, ArrayList<BulkLoadProfileField> fieldList, List<String> headerRow)
    {
-      Map<String, Integer> rs = new HashMap<>();
       for(QFieldMetaData field : tableStructure.getFields())
       {
          String fieldName           = massageHeader(field.getName(), false);

@@ -24,6 +24,7 @@ package com.kingsrook.qqq.backend.module.filesystem.processes.implementations.fi
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.Serializable;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -222,7 +223,7 @@ public class FilesystemImporterStep implements BackendStep
                //////////////////////////////////////
                // build child importRecord records //
                //////////////////////////////////////
-               String content = new String(bytes);
+               String content = new String(bytes, StandardCharsets.UTF_8);
                importFileRecord.withAssociatedRecords("importRecords", parseFileIntoRecords(runBackendStepInput, content));
 
                ///////////////////////////////////////////////////////////////////

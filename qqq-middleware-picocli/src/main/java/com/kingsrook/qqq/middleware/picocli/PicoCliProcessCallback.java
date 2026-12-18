@@ -22,6 +22,7 @@ package com.kingsrook.qqq.middleware.picocli;
 
 
 import java.io.Serializable;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -69,7 +70,7 @@ public class PicoCliProcessCallback implements QProcessCallback
    public Map<String, Serializable> getFieldValues(List<QFieldMetaData> fields)
    {
       Map<String, Serializable> rs      = new HashMap<>();
-      final Scanner             scanner = new Scanner(System.in);
+      final Scanner             scanner = new Scanner(System.in, System.console() == null ? StandardCharsets.UTF_8 : System.console().charset());
 
       ///////////////////////////////////
       // todo - only if "interactive?" //

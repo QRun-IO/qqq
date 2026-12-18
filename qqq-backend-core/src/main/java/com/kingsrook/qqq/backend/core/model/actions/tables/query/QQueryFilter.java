@@ -715,7 +715,7 @@ public class QQueryFilter implements Serializable, Cloneable, QMetaDataObject
     ** Note:  in the original build of this, it felt like we *might* want to be
     ** able to specify these behaviors at the individual criteria level, where
     ** the implementation would be to add to QFilterCriteria:
-    ** - Map<FilterUseCase, CriteriaMissingInputValueBehavior> missingInputValueBehaviors;
+    ** - {@code Map<FilterUseCase, CriteriaMissingInputValueBehavior> missingInputValueBehaviors;}
     ** - CriteriaMissingInputValueBehavior getMissingInputValueBehaviorForUseCase(FilterUseCase useCase) {}
     *
     ** (and maybe do that in a sub-class of QFilterCriteria, so it isn't always

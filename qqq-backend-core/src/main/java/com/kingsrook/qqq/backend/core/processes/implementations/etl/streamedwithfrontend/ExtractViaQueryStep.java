@@ -223,7 +223,7 @@ public class ExtractViaQueryStep extends AbstractExtractStep
       // in case the filter we're running has a limit, but the count found more than that limit, //
       // well then, just return that limit - as the process won't run on more rows than that.    //
       /////////////////////////////////////////////////////////////////////////////////////////////
-      if(count != null & queryFilter.getLimit() != null && count > queryFilter.getLimit())
+      if(count != null && queryFilter.getLimit() != null && count > queryFilter.getLimit())
       {
          count = queryFilter.getLimit();
       }

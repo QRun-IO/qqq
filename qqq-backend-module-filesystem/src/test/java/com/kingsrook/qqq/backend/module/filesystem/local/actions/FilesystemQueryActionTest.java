@@ -52,6 +52,31 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public class FilesystemQueryActionTest extends FilesystemActionTest
 {
    /*******************************************************************************
+    ** A nested file key is literal, even with native separators and glob characters.
+    *******************************************************************************/
+   @Test
+   void testNestedFileKey(@TempDir Path directory) throws Exception
+   {
+      QTableMetaData table = QContext.getQInstance().getTable(TestUtils.TABLE_NAME_BLOB_LOCAL_FS);
+      FilesystemBackendMetaData backend = (FilesystemBackendMetaData) QContext.getQInstance().getBackend(table.getBackendName());
+      backend.setBasePath(directory.toString());
+      Path folder = Path.of(new AbstractFilesystemAction().getFullBasePath(table, backend));
+      Files.createDirectories(folder.resolve("stage"));
+      for(String name : new String[] { "record.csv", "record[1].csv" })
+      {
+         Path key = Path.of("stage", name);
+         Files.writeString(folder.resolve(key), "staged");
+         QueryInput query = new QueryInput(table.getName());
+         query.setFilter(new QQueryFilter(new QFilterCriteria("fileName", QCriteriaOperator.EQUALS, key.toString())));
+         QueryOutput output = new FilesystemQueryAction().execute(query);
+         assertEquals(1, output.getRecords().size(), key.toString());
+         assertEquals(key.toString(), output.getRecords().get(0).getValueString("fileName"));
+      }
+   }
+
+
+
+   /*******************************************************************************
     ** Native paths and regex metacharacters remain literal through real queries.
     *******************************************************************************/
    @Test

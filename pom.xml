@@ -77,7 +77,7 @@
   </modules>
 
   <properties>
-    <revision>4.3.0-SNAPSHOT</revision>
+    <revision>4.3.0-RC.1</revision>
 
     <!-- Keep Javalin and its Jetty modules on a consistent version. -->
     <jetty.version>12.1.13</jetty.version>
@@ -458,7 +458,7 @@
           <dependency>
             <groupId>com.puppycrawl.tools</groupId>
             <artifactId>checkstyle</artifactId>
-            <version>13.0.0</version>
+            <version>14.3.0</version>
           </dependency>
           <!-- Security: Exclude vulnerable org.iq80.snappy from transitive dependencies -->
           <dependency>
@@ -481,7 +481,7 @@
               <configLocation>checkstyle/config.xml</configLocation>
               <headerLocation>checkstyle/license.txt</headerLocation>
               <!-- <suppressionsLocation>checkstyle-suppressions.xml</suppressionsLocation> -->
-              <encoding>UTF-8</encoding>
+              <inputEncoding>UTF-8</inputEncoding>
               <consoleOutput>true</consoleOutput>
               <failsOnError>false</failsOnError>
               <failOnViolation>true</failOnViolation>

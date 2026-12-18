@@ -201,6 +201,10 @@ class QuartzSchedulerTest extends BaseTest
       ////////////////////////////
       QProcessMetaData test1 = SchedulerTestUtils.buildTestProcess("test1", QuartzTestUtils.QUARTZ_SCHEDULER_NAME);
       QProcessMetaData test2 = SchedulerTestUtils.buildTestProcess("test2", QuartzTestUtils.QUARTZ_SCHEDULER_NAME);
+      // This test reconciles registrations on a running scheduler. Keep the
+      // two-millisecond triggers from dispatching jobs during teardown.
+      test1.getSchedule().withInitialDelaySeconds(3600);
+      test2.getSchedule().withInitialDelaySeconds(3600);
       qInstance.addProcess(test1);
       qInstance.addProcess(test2);
 
@@ -210,7 +214,7 @@ class QuartzSchedulerTest extends BaseTest
       quartzScheduler.start();
 
       quartzScheduler.setupSchedulable(new BasicSchedulableIdentity("process:test1", null), schedulableType, Collections.emptyMap(), test1.getSchedule(), false);
-      quartzScheduler.setupSchedulable(new BasicSchedulableIdentity("process:test2", null), schedulableType, Collections.emptyMap(), test1.getSchedule(), false);
+      quartzScheduler.setupSchedulable(new BasicSchedulableIdentity("process:test2", null), schedulableType, Collections.emptyMap(), test2.getSchedule(), false);
 
       quartzScheduler.startOfSetupSchedules();
       quartzScheduler.setupSchedulable(new BasicSchedulableIdentity("process:test1", null), schedulableType, Collections.emptyMap(), test1.getSchedule(), false);

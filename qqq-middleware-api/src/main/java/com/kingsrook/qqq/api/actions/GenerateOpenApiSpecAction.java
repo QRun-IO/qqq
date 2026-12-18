@@ -422,7 +422,7 @@ public class GenerateOpenApiSpecAction extends AbstractQActionFunction<GenerateO
                   LOG.warn("Security scheme type mismatch",
                      logPair("apiName", apiInstanceMetaData.getName()),
                      logPair("schemeName", entry.getKey()),
-                     logPair("expectedType", expectedType != null ? expectedType.getType() : "null"),
+                     logPair("expectedType", expectedType.getType()),
                      logPair("actualType", actualType.getType()),
                      logPair("authProviderType", authMetaData.getType() != null ? authMetaData.getType().getName() : "null"));
                }

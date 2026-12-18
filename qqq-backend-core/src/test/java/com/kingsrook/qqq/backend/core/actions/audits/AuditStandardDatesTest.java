@@ -22,6 +22,7 @@ package com.kingsrook.qqq.backend.core.actions.audits;
 
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -87,12 +88,14 @@ class AuditStandardDatesTest extends BaseTest
    void testAuditRowsAreWrittenOnceWithEqualDates() throws QException
    {
       Instant    eventTime  = Instant.parse("2020-02-02T02:02:02Z");
-      Instant    before     = Instant.now();
+      // Match the microsecond precision of ValueBehaviorApplier on both bounds.
+      Instant    before     = Instant.now().truncatedTo(ChronoUnit.MICROS);
       AuditInput auditInput = new AuditInput();
       AuditAction.appendToInput(auditInput, TestUtils.TABLE_NAME_PERSON_MEMORY, RECORD_ID, Map.of(), "Test Audit",
          List.of(new QRecord().withValue("message", "Detail1"), new QRecord().withValue("message", "Detail2")));
       auditInput.getAuditSingleInputList().get(0).setTimestamp(eventTime);
       new AuditAction().execute(auditInput);
+      Instant after = Instant.now().truncatedTo(ChronoUnit.MICROS);
 
       for(String tableName : List.of(AuditsMetaDataProvider.TABLE_NAME_AUDIT, AuditsMetaDataProvider.TABLE_NAME_AUDIT_DETAIL, AuditsMetaDataProvider.TABLE_NAME_AUDIT_TABLE, AuditsMetaDataProvider.TABLE_NAME_AUDIT_USER))
       {
@@ -100,7 +103,7 @@ class AuditStandardDatesTest extends BaseTest
          assertThat(rows).as(tableName).isNotEmpty();
          for(QRecord row : rows)
          {
-            assertThat(row.getValueInstant("createDate")).as(tableName + ".createDate").isAfterOrEqualTo(before);
+            assertThat(row.getValueInstant("createDate")).as(tableName + ".createDate").isBetween(before, after);
             assertEquals(row.getValueInstant("createDate"), row.getValueInstant("modifyDate"), tableName + ": an audit row is written once, so modifyDate equals createDate");
          }
       }

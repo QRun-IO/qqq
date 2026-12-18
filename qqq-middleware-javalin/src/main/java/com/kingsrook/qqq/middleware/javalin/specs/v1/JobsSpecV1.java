@@ -194,7 +194,7 @@ public class JobsSpecV1 extends AbstractEndpointSpec<JobsInput, JobsOutput, Jobs
          input.withScope(context.queryParam("scope") == null ? "mine" : context.queryParam("scope"))
             .withState(context.queryParam("state") == null ? "active" : context.queryParam("state"))
             .withLimit(integer(context, "limit", 50)).withLogLimit(integer(context, "logLimit", 100))
-            .withAfterLogId(context.queryParam("afterLogId") == null ? 0L : Long.valueOf(context.queryParam("afterLogId")))
+            .withAfterLogId(context.queryParam("afterLogId") == null ? 0L : Long.parseLong(context.queryParam("afterLogId")))
             .withProcessName(context.queryParam("processName"));
          if(!List.of("mine", "all").contains(input.getScope()) || !List.of("active", "recent", "all").contains(input.getState()) || input.getAfterLogId() < 0)
          {

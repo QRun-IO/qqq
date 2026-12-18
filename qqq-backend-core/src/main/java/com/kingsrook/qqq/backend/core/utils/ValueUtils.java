@@ -80,7 +80,7 @@ public class ValueUtils
       }
       else if(value instanceof byte[] ba)
       {
-         return (new String(ba));
+         return (new String(ba, StandardCharsets.UTF_8));
       }
       else if(value instanceof PossibleValueEnum<?> pve)
       {

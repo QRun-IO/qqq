@@ -250,6 +250,7 @@ class SampleSqsUtilityAcceptanceTest
       JsonNode rejected = invoke(marker, queueUrl, true);
       assertTrue(rejected.has("error"));
       assertFalse(rejected.path("logs").asText().contains(marker));
+      assertFalse(rejected.path("logs").asText().contains("Owned service refusal"));
    }
 
 

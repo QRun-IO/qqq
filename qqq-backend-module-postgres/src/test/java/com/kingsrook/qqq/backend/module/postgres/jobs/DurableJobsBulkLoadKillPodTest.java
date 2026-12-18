@@ -179,9 +179,12 @@ class DurableJobsBulkLoadKillPodTest extends BaseTest
       while(killedChunk == null && System.currentTimeMillis() < deadline)
       {
          QRecord running = runningChunkOf(store, jobId, "pod-A");
-         if(running != null && running.getValue("startedAt") != null)
+         // SlowInsert flushes this progress record before it starts inserting a page.
+         // Wait for the actual work instead of guessing its timing on a busy runner.
+         if(running != null && running.getValue("startedAt") != null
+            && store.query(DurableJobsTables.TABLE_LOG, new QQueryFilter(new QFilterCriteria("chunkId", QCriteriaOperator.EQUALS, running.getValueInteger("id"))))
+               .stream().anyMatch(line -> Integer.valueOf(1).equals(line.getValueInteger("attempt")) && line.getValueString("message").startsWith("Loading page:")))
          {
-            SleepUtils.sleep(400, TimeUnit.MILLISECONDS); // let it get into the chunk's inserts
             QRecord still = store.getChunk(running.getValueInteger("id"));
             if(ChunkStatus.RUNNING.name().equals(still.getValueString("status")) && "pod-A".equals(still.getValueString("leaseOwner")))
             {

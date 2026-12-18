@@ -50,24 +50,22 @@ public class AlphaNumericComparator implements Comparator<String>
     *******************************************************************************/
    public int compare(String a, String b)
    {
+      if(a == null && b == null)
+      {
+         return (TIE);
+      }
+      else if(a == null)
+      {
+         return (A_FIRST);
+      }
+      else if(b == null)
+      {
+         return (B_FIRST);
+      }
+
       try
       {
-         //////////////////////////////////////
-         // eliminate degenerate cases first //
-         //////////////////////////////////////
-         if(a == null && b == null)
-         {
-            return (TIE);
-         }
-         else if(a == null)
-         {
-            return (A_FIRST);
-         }
-         else if(b == null)
-         {
-            return (B_FIRST);
-         }
-         else if(a.equals(b))
+         if(a.equals(b))
          {
             return (TIE);
          } // also covers a == "" and b == ""
@@ -170,28 +168,10 @@ public class AlphaNumericComparator implements Comparator<String>
          /////////////////////////////////////////////////
          return (a.compareTo(b));
       }
-      catch(Exception e)
+      catch(NumberFormatException e)
       {
-         //////////////////////////////////////////////////////////
-         // on exception, don't allow caller to catch -- rather, //
-         // always return something sensible (and null-safe)     //
-         //////////////////////////////////////////////////////////
-         if(a == null && b == null)
-         {
-            return (TIE);
-         }
-         else if(a == null)
-         {
-            return (A_FIRST);
-         }
-         else if(b == null)
-         {
-            return (B_FIRST);
-         }
-         else
-         {
-            return (a.compareTo(b));
-         }
+         // Numeric components outside the integer range fall back to lexical order.
+         return (a.compareTo(b));
       }
    }
 

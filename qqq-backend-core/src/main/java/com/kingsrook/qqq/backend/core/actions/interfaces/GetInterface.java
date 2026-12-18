@@ -46,7 +46,7 @@ public interface GetInterface
     *******************************************************************************/
    default void validateInput(GetInput getInput) throws QException
    {
-      if(getInput.getPrimaryKey() != null & getInput.getUniqueKey() != null)
+      if(getInput.getPrimaryKey() != null && getInput.getUniqueKey() != null)
       {
          throw new QException("A GetInput may not contain both a primary key [" + getInput.getPrimaryKey() + "] and unique key [" + getInput.getUniqueKey() + "]");
       }

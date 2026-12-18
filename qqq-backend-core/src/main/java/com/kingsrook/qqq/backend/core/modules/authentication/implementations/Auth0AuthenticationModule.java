@@ -775,7 +775,7 @@ public class Auth0AuthenticationModule implements QAuthenticationModuleInterface
       ////////////////////////////////////
       DecodedJWT     jwt           = JWT.decode(accessToken);
       Base64.Decoder decoder       = Base64.getUrlDecoder();
-      String         payloadString = new String(decoder.decode(jwt.getPayload()));
+      String         payloadString = new String(decoder.decode(jwt.getPayload()), StandardCharsets.UTF_8);
       JSONObject     payload       = new JSONObject(payloadString);
 
       ///////////////////////////////////////////////////////////////////////////////////////////////////////////

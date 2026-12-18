@@ -28,6 +28,7 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.Serializable;
 import java.io.Writer;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -457,7 +458,7 @@ public class ExcelPoiBasedStreamingExportStreamer implements ExportStreamerInter
          // - and with a SpreadsheetWriter       //
          //////////////////////////////////////////
          zipOutputStream.putNextEntry(new ZipEntry(sheetReferenceByViewName.get(view.getName())));
-         activeSheetWriter = new OutputStreamWriter(zipOutputStream);
+         activeSheetWriter = new OutputStreamWriter(zipOutputStream, StandardCharsets.UTF_8);
          sheetWriter = new StreamedSheetWriter(activeSheetWriter);
 
          if(ReportType.PIVOT.equals(view.getType()))
@@ -809,7 +810,7 @@ public class ExcelPoiBasedStreamingExportStreamer implements ExportStreamerInter
          /////////////////////////////////////////////////////////////////////////////////////
          // write the xml file that is the pivot cache definition (structure only, no data) //
          /////////////////////////////////////////////////////////////////////////////////////
-         activeSheetWriter = new OutputStreamWriter(zipOutputStream);
+         activeSheetWriter = new OutputStreamWriter(zipOutputStream, StandardCharsets.UTF_8);
          activeSheetWriter.write(String.format("""
                <?xml version="1.0" encoding="UTF-8"?>
                <pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" createdVersion="3" minRefreshableVersion="3" refreshedVersion="3" refreshedBy="Apache POI" refreshedDate="1.711395767702E12" refreshOnLoad="true" r:id="rId1">

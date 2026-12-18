@@ -815,7 +815,7 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
    {
       DecodedJWT     jwt           = JWT.decode(accessToken);
       Base64.Decoder decoder       = Base64.getUrlDecoder();
-      String         payloadString = new String(decoder.decode(jwt.getPayload()));
+      String         payloadString = new String(decoder.decode(jwt.getPayload()), StandardCharsets.UTF_8);
       JSONObject     payload       = new JSONObject(payloadString);
       return (createSessionFromPayload(payload, accessTokenValue, idTokenPayload));
    }
@@ -1228,7 +1228,7 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
                // prefer sub (OIDC standard, guaranteed unique) over email      //
                ///////////////////////////////////////////////////////////////////
                Base64.Decoder decoder       = Base64.getUrlDecoder();
-               String         payloadString = new String(decoder.decode(jwt.getPayload()));
+               String         payloadString = new String(decoder.decode(jwt.getPayload()), StandardCharsets.UTF_8);
                JSONObject     payload       = new JSONObject(payloadString);
                String         tokenIdentity = Objects.requireNonNullElseGet(payload.optString("sub", null), () -> payload.optString("email", null));
 

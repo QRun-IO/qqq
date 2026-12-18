@@ -141,10 +141,10 @@ public final class FieldAccessHelper
       {
          return (FieldAccessDecision.FULL);
       }
-      FieldAccessTier lockTier = primaryKey ? FieldAccessTier.FULL : getLockTier(field);
+      FieldAccessTier lockTier = getLockTier(field);
       FieldAccessResolverInterface resolver = resolver();
       FieldAccessDecision decision = FieldAccessDecision.FULL;
-      if(resolver != null && table != null && !primaryKey)
+      if(resolver != null && table != null)
       {
          String fingerprint = resolver.getAccessFingerprint();
          DecisionCache cache = QContext.getObject(CACHE_KEY, DecisionCache.class).orElse(null);

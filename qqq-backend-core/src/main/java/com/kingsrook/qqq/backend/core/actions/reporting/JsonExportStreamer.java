@@ -190,7 +190,7 @@ public class JsonExportStreamer implements ExportStreamerInterface
    {
       indent = new byte[indent.length + 3];
       Arrays.fill(indent, (byte) ' ');
-      indentString = new String(indent);
+      indentString = new String(indent, StandardCharsets.US_ASCII);
    }
 
 
@@ -202,7 +202,7 @@ public class JsonExportStreamer implements ExportStreamerInterface
    {
       indent = new byte[Math.max(0, indent.length - 3)];
       Arrays.fill(indent, (byte) ' ');
-      indentString = new String(indent);
+      indentString = new String(indent, StandardCharsets.US_ASCII);
    }
 
 

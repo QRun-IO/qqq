@@ -1051,7 +1051,7 @@ public class BaseAPIActionUtil
     *******************************************************************************/
    protected String getBasicAuthenticationHeader(String apiKey)
    {
-      return "Basic " + Base64.getEncoder().encodeToString(apiKey.getBytes());
+      return "Basic " + Base64.getEncoder().encodeToString(apiKey.getBytes(StandardCharsets.UTF_8));
    }
 
 
@@ -1073,7 +1073,7 @@ public class BaseAPIActionUtil
     *******************************************************************************/
    public String getBasicAuthenticationHeader(String username, String password)
    {
-      return "Basic " + Base64.getEncoder().encodeToString((username + ":" + password).getBytes());
+      return "Basic " + Base64.getEncoder().encodeToString((username + ":" + password).getBytes(StandardCharsets.UTF_8));
    }
 
 

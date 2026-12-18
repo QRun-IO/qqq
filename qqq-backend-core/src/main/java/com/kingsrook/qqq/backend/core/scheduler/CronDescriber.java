@@ -658,7 +658,7 @@ public class CronDescriber
                }
                default -> throw e instanceof ParseException pe ? pe :
                   e instanceof NumberFormatException ? new ParseException("Invalid number: [" + input + "]", 0) :
-                     new ParseException("Error parsing [" + input + "]: " + e, 0);
+                        new ParseException("Error parsing [" + input + "]: " + e, 0);
             };
          }
       }

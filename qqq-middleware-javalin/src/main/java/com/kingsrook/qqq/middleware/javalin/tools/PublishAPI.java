@@ -23,6 +23,7 @@ package com.kingsrook.qqq.middleware.javalin.tools;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -149,7 +150,7 @@ public class PublishAPI implements Callable<Integer>
    {
       String yamlFileName = directory.getAbsolutePath() + "/" + fileBaseName;
       Path   yamlPath     = Paths.get(yamlFileName);
-      Files.write(yamlPath, yaml.getBytes());
+      Files.writeString(yamlPath, yaml, StandardCharsets.UTF_8);
       System.out.println("Wrote [" + yamlPath + "]");
    }
 

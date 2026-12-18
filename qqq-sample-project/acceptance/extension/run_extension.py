@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 PACKAGE = "com.qrunio.acceptance.extension"
 GROUP = "com.qrunio.acceptance"
 ARTIFACT = "orderdesk-extension"
-VERSION = "0.1.0-SNAPSHOT"
+VERSION = "0.0.0-acceptance"
 
 
 def resolve_candidate_version(source, override):
@@ -31,6 +31,7 @@ def resolve_candidate_version(source, override):
 def rewrite_template_coordinates(value, candidate_version):
     for old, new in (("<groupId>com.kingsrook.qbits</groupId>", f"<groupId>{GROUP}</groupId>"),
                      ("<artifactId>qbit-example-extension</artifactId>", f"<artifactId>{ARTIFACT}</artifactId>"),
+                     ("<version>0.1.0-SNAPSHOT</version>", f"<version>{VERSION}</version>"),
                      ("<qqq.version>4.0.0</qqq.version>",
                       f"<qqq.version>{candidate_version}</qqq.version>")):
         value = replace_exact(value, old, new)
@@ -135,8 +136,9 @@ def stage_template(source, destination, candidate_version):
 def stage_host(destination, candidate_version):
     destination.mkdir()
     pom = destination / "pom.xml"
-    pom.write_text(replace_exact((HERE / "pom.xml").read_text(),
-                                 "@QQQ_VERSION@", candidate_version))
+    value = replace_exact((HERE / "pom.xml").read_text(), "@QQQ_VERSION@", candidate_version)
+    value = replace_exact(value, "@HOST_VERSION@", VERSION)
+    pom.write_text(replace_exact(value, "@EXTENSION_VERSION@", VERSION))
     test = destination / "src/test/java/com/qrunio/acceptance/extension/ExtensionHostAcceptanceTest.java"
     test.parent.mkdir(parents=True)
     shutil.copyfile(HERE / "ExtensionHostAcceptanceTest.java", test)
@@ -161,9 +163,10 @@ def main():
     print("candidate version:", candidate_version, flush=True)
     print("template:", git_output(template, "rev-parse", "HEAD").decode().strip(), flush=True)
     # Public template/plugin versions differ from QQQ's own plugins.  Allow
-    # release downloads, but never refresh the locally installed snapshot
-    # artifacts built from this exact QQQ checkout and generated consumer.
-    base = ["mvn", "-B", "-nsu"]
+    # release downloads while keeping this checkout's locally built QQQ artifacts.
+    maven = shutil.which("mvn")
+    require(maven is not None, "Maven must be available on PATH")
+    base = [maven, "-B", "-nsu"]
     if args.maven_repo:
         base.append(f"-Dmaven.repo.local={args.maven_repo.resolve()}")
     if args.maven_settings:

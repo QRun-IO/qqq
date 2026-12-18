@@ -1,0 +1,55 @@
+{
+   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+   "description": "Renovate for a KofTwentyTwo repository on Gitea (git.kof22.com), the Gitea equivalent of dependabot.yml (K22-DEP-20, K22-DEP-21, K22-CI-11). Copy to renovate.json or .gitea/renovate.json. Weekly grouped minor and patch updates after a 7-day cooldown, majors one at a time after 14 days, security updates immediately, and workflow actions pinned to full commit SHAs with a version comment.",
+   "extends": [
+      "config:recommended",
+      ":semanticCommits",
+      "helpers:pinGitHubActionDigests"
+   ],
+   "timezone": "Etc/UTC",
+   "schedule": [
+      "before 6am on monday"
+   ],
+   "minimumReleaseAge": "7 days",
+   "internalChecksFilter": "strict",
+   "lockFileMaintenance": {
+      "enabled": true,
+      "schedule": [
+         "before 6am on monday"
+      ]
+   },
+   "vulnerabilityAlerts": {
+      "labels": [
+         "security"
+      ]
+   },
+   "osvVulnerabilityAlerts": true,
+   "packageRules": [
+      {
+         "description": "Minor and patch updates arrive together, once a week.",
+         "matchUpdateTypes": [
+            "minor",
+            "patch",
+            "pin",
+            "pinDigest",
+            "digest"
+         ],
+         "groupName": "minor and patch"
+      },
+      {
+         "description": "Major updates arrive one at a time and wait longer.",
+         "matchUpdateTypes": [
+            "major"
+         ],
+         "minimumReleaseAge": "14 days"
+      },
+      {
+         "description": "Workflow actions in .gitea/workflows and .github/workflows use the ci commit type.",
+         "matchManagers": [
+            "github-actions"
+         ],
+         "semanticCommitType": "ci",
+         "groupName": "workflow actions"
+      }
+   ]
+}

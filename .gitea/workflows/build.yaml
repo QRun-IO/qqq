@@ -1,9 +1,177 @@
 name: build
+
 on:
   push:
+  schedule:
+    - cron: "46 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  pr:
+    if: ${{ github.event_name == 'push' }}
+    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/pr-gates.yaml@6d0b70f5102647adc6d12045aab49001985e37f4 # K22 CI v1 lineage, PR 14
+    with:
+      assurance: true
+  security:
+    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/security.yaml@6d0b70f5102647adc6d12045aab49001985e37f4 # K22 CI v1 lineage, PR 14
+    with:
+      sbom: true
+      runner-labels: container-build
+  security-codeql:
+    runs-on: container-build
+    timeout-minutes: 60
+    container:
+      image: node:22.23.4-bookworm@sha256:7702d8aa4d5910871692af4480eb3ba86f23047a6417a44d857d06c95d060d3f
+      volumes:
+        - /var/lib/gitea-job-workspace:${{ github.workspace }}
+    steps:
+      - uses: builtin:checkout
+        with:
+          persist-credentials: false
+      - name: Analyze source and block high or critical results
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          curl --fail --location --silent --show-error --retry 3 --output "$work/bundle.tar.gz" \
+            https://github.com/github/codeql-action/releases/download/codeql-bundle-v2.27.7/codeql-bundle-linux64.tar.gz
+          echo "3305b7323394d5a0e31b1804bdb6869ecb79417d14b8a7d1ae66e5fdc347ff60  $work/bundle.tar.gz" | sha256sum -c -
+          tar -xzf "$work/bundle.tar.gz" -C "$work"
+          export PATH="$work/codeql:$PATH"
+          codeql database create "$work/db" --language=java --build-mode=none
+          codeql database analyze "$work/db" codeql/java-queries:codeql-suites/java-security-extended.qls \
+            --ram=4096 --threads=1 \
+            --format=sarif-latest --output="$work/analysis.sarif"
+          node - "$work/analysis.sarif" <<'NODE'
+          const report = JSON.parse(require('node:fs').readFileSync(process.argv[2], 'utf8'))
+          if (!report.runs?.length) throw Error('No CodeQL run')
+          for (const run of report.runs) {
+            if (run.invocations?.some(i => i.executionSuccessful === false)) throw Error('Failed CodeQL invocation')
+            const rules = [run.tool.driver, ...(run.tool.extensions ?? [])].flatMap(t => t.rules ?? [])
+            if (!rules.length || !Array.isArray(run.results)) throw Error('Incomplete analysis')
+            const byId = new Map(rules.map(r => [r.id, r.properties?.['security-severity']]))
+            for (const result of run.results) {
+              if (!byId.has(result.ruleId)) throw Error('Unknown CodeQL rule')
+              const score = Number.parseFloat(byId.get(result.ruleId))
+              if (score >= 7 || (!Number.isFinite(score) && result.level === 'error')) {
+                console.error('Blocking CodeQL result', result.ruleId)
+                process.exitCode = 1
+              }
+            }
+          }
+          NODE
+  extended-fuzz:
+    if: ${{ github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: container-build
+    permissions:
+      contents: read
+      packages: read
+    timeout-minutes: 45
+    container:
+      image: maven:3.9.11-eclipse-temurin-21@sha256:6fdc855a6ed81d288ca7ca37ac6ff5e9308b612485c0801d70b25a858c83d237
+      volumes:
+        - /var/lib/gitea-job-workspace:${{ github.workspace }}
+    env:
+      HOME: /tmp
+      MAVEN_CONFIG: /tmp/.m2
+      MAVEN_OPTS: -Duser.home=/tmp
+    steps:
+      - uses: builtin:checkout
+        with:
+          persist-credentials: false
+      - name: Verify query and count visibility with the extended filter sample
+        env:
+          PACKAGES_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          cat >/tmp/build-settings.xml <<'XML'
+          <settings>
+            <mirrors>
+              <mirror><id>k22</id><mirrorOf>central</mirrorOf><url>https://maven.kof22.com/maven2/</url></mirror>
+            </mirrors>
+            <servers>
+              <server><id>qrun-packages</id><username>${env.GITHUB_ACTOR}</username><password>${env.PACKAGES_TOKEN}</password></server>
+            </servers>
+            <profiles>
+              <profile>
+                <id>registry</id>
+                <repositories>
+                  <repository><id>qrun-packages</id><url>https://git.kof22.com/api/packages/QRun-IO/maven</url></repository>
+                </repositories>
+              </profile>
+            </profiles>
+            <activeProfiles><activeProfile>registry</activeProfile></activeProfiles>
+          </settings>
+          XML
+          mvn -B -ntp -pl qqq-backend-core -am -Dtest=QueryFilterScopeFuzzTest#generatedFiltersRespectReadLocks -Dsurefire.failIfNoSpecifiedTests=false -Dqqq.filterFuzzIterations=16384 -Dqqq.filterFuzzSeed=20261218 test -s /tmp/build-settings.xml
+          grep -Eq '<testsuite .*tests="[1-9][0-9]*"' qqq-backend-core/target/surefire-reports/TEST-com.kingsrook.qqq.backend.core.actions.tables.QueryFilterScopeFuzzTest.xml
+          grep -q 'skipped="0"' qqq-backend-core/target/surefire-reports/TEST-com.kingsrook.qqq.backend.core.actions.tables.QueryFilterScopeFuzzTest.xml
+
   maven:
-    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/maven.yaml@v1
-    secrets: inherit
+    if: ${{ github.event_name == 'push' }}
+    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/maven.yaml@6d0b70f5102647adc6d12045aab49001985e37f4
+    permissions:
+      contents: read
+      packages: read
+    with:
+      publish: false
+      browsers: true
+      maven-args: -Dqqq.filterFuzzIterations=4096 -Dqqq.filterFuzzSeed=20261218
+
+  publish-development:
+    if: >-
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/heads/release/') ||
+      startsWith(github.ref, 'refs/heads/hotfix/') || startsWith(github.ref, 'refs/tags/publish-'))
+    needs: [pr, security, security-codeql, maven]
+    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/maven.yaml@6d0b70f5102647adc6d12045aab49001985e37f4
+    permissions:
+      contents: write
+      packages: write
+    secrets:
+      PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
     with:
       browsers: true
+      maven-args: -Dqqq.filterFuzzIterations=4096 -Dqqq.filterFuzzSeed=20261218
+
+  release:
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    needs: [pr, security, security-codeql, maven, extended-fuzz]
+    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/release-maven.yaml@6d0b70f5102647adc6d12045aab49001985e37f4
+    permissions:
+      contents: write
+      packages: write
+    secrets:
+      PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+    with:
+      maven-args: -Dqqq.filterFuzzIterations=4096 -Dqqq.filterFuzzSeed=20261218
+      forbid-snapshots: true
+      verify-reproducible: true
+      # Require every reactor jar. Exclude tool downloads and the pre-shade backup.
+      release-files: |
+        qqq-backend-core/target/qqq-backend-core-*.jar
+        qqq-backend-module-api/target/qqq-backend-module-api-*.jar
+        qqq-backend-module-filesystem/target/qqq-backend-module-filesystem-*.jar
+        qqq-backend-module-rdbms/target/qqq-backend-module-rdbms-*.jar
+        qqq-backend-module-sqlite/target/qqq-backend-module-sqlite-*.jar
+        qqq-backend-module-postgres/target/qqq-backend-module-postgres-*.jar
+        qqq-backend-module-mongodb/target/qqq-backend-module-mongodb-*.jar
+        qqq-language-support-javascript/target/qqq-language-support-javascript-*.jar
+        qqq-openapi/target/qqq-openapi-*.jar
+        qqq-middleware-picocli/target/qqq-middleware-picocli-*.jar
+        qqq-middleware-javalin/target/qqq-middleware-javalin-*.jar
+        qqq-middleware-lambda/target/qqq-middleware-lambda-*.jar
+        qqq-middleware-slack/target/qqq-middleware-slack-*.jar
+        qqq-middleware-api/target/qqq-middleware-api-*.jar
+        qqq-middleware-health/target/qqq-middleware-health-*.jar
+        qqq-esb/target/qqq-esb-*.jar
+        qqq-utility-lambdas/target/qqq-utility-lambdas-*.jar
+      publish-packages: true
+      publish-release: true

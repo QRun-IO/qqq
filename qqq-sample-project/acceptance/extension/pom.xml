@@ -5,7 +5,7 @@
    <modelVersion>4.0.0</modelVersion>
    <groupId>com.qrunio.acceptance</groupId>
    <artifactId>orderdesk-extension-host</artifactId>
-   <version>0.1.0-SNAPSHOT</version>
+   <version>@HOST_VERSION@</version>
    <properties>
       <maven.compiler.release>21</maven.compiler.release>
       <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -19,7 +19,7 @@
       <dependency>
          <groupId>com.qrunio.acceptance</groupId>
          <artifactId>orderdesk-extension</artifactId>
-         <version>0.1.0-SNAPSHOT</version>
+         <version>@EXTENSION_VERSION@</version>
       </dependency>
       <dependency>
          <groupId>org.junit.jupiter</groupId>

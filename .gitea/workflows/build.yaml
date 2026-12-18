@@ -8,3 +8,28 @@ jobs:
     with:
       publish: false
       browsers: true
+
+  verify-cdn:
+    if: github.ref == 'refs/heads/feature/qqq-4.3.0-candidate'
+    needs: maven
+    permissions:
+      contents: read
+    runs-on: container-build
+    timeout-minutes: 60
+    container:
+      image: maven:3.9.11-eclipse-temurin-21@sha256:6fdc855a6ed81d288ca7ca37ac6ff5e9308b612485c0801d70b25a858c83d237
+    env:
+      HOME: /tmp
+      MAVEN_OPTS: -Duser.home=/tmp
+      MAVEN_CONFIG: /tmp/.m2
+    steps:
+      - uses: builtin:checkout
+        with:
+          persist-credentials: false
+      - name: Verify Core, the QBit parent, CDN and a clean consumer
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash .gitea/verify-qbit.sh

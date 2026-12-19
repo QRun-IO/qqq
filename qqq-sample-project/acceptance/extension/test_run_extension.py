@@ -30,15 +30,20 @@ class CandidateVersionTest(unittest.TestCase):
         version = "4.1.0-RC.2"
         template = ("<groupId>com.kingsrook.qbits</groupId>"
                     "<artifactId>qbit-example-extension</artifactId>"
+                    "<version>0.1.0-SNAPSHOT</version>"
                     "<qqq.version>4.0.0</qqq.version>")
         generated = run_extension.rewrite_template_coordinates(template, version)
         self.assertIn(f"<qqq.version>{version}</qqq.version>", generated)
+        self.assertIn(f"<version>{run_extension.VERSION}</version>", generated)
+        self.assertNotIn("-SNAPSHOT", generated)
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "host"
             run_extension.stage_host(destination, version)
             host_pom = (destination / "pom.xml").read_text()
             self.assertIn(f"<artifactId>qqq-backend-core</artifactId>\n         <version>{version}</version>", host_pom)
             self.assertNotIn("@QQQ_VERSION@", host_pom)
+            self.assertNotIn("-SNAPSHOT", host_pom)
+            self.assertEqual(2, host_pom.count(f"<version>{run_extension.VERSION}</version>"))
 
     def test_root_install_uses_candidate_revision(self):
         command = run_extension.framework_install_command(["mvn", "-B", "-nsu"], "4.1.0-RC.2")

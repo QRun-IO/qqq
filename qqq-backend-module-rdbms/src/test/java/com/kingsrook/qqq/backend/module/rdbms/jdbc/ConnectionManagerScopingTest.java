@@ -590,7 +590,11 @@ class ConnectionManagerScopingTest extends BaseTest
       try(Connection connection = ConnectionManager.getConnection(backend); Statement statement = connection.createStatement())
       {
          statement.execute("CREATE TABLE scoping_test (v VARCHAR(20))");
-         statement.execute("INSERT INTO scoping_test (v) VALUES ('" + value + "')");
+         try(var insert = connection.prepareStatement("INSERT INTO scoping_test (v) VALUES (?)"))
+         {
+            insert.setString(1, value);
+            insert.executeUpdate();
+         }
       }
    }
 

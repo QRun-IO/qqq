@@ -1,0 +1,15 @@
+# Trivy runs without the build's Maven settings. Its POM resolver needs the
+# QRun registry as a fallback for imported BOMs, even with a project repository.
+scan:
+  maven:
+    mirrors:
+      - source: https://repo.maven.apache.org/maven2/
+        targets:
+          - https://maven.kof22.com/maven2/
+          - https://git.kof22.com/api/packages/QRun-IO/maven/
+      - source: https://repo1.maven.org/maven2/
+        targets:
+          - https://maven.kof22.com/maven2/
+      - source: https://central.sonatype.com/repository/maven-snapshots/
+        targets:
+          - https://git.kof22.com/api/packages/QRun-IO/maven/

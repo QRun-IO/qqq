@@ -386,7 +386,8 @@ public class PostgreSQLRDBMSActionStrategy extends BaseRDBMSActionStrategy
                throw (new SQLException("Invalid snapshot id: " + snapshotId));
             }
 
-            statement.execute("SET TRANSACTION SNAPSHOT '" + snapshotId + "'");
+            // PostgreSQL requires a string literal here. Keep the format check and use JDBC quoting.
+            statement.execute("SET TRANSACTION SNAPSHOT " + statement.enquoteLiteral(snapshotId));
             return (new ConsistentReadStart(Optional.empty(), ConsistencyGuarantee.ONE_INSTANT));
          }
 

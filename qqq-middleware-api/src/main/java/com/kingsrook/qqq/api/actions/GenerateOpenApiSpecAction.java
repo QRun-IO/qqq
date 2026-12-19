@@ -793,6 +793,12 @@ public class GenerateOpenApiSpecAction extends AbstractQActionFunction<GenerateO
             continue;
          }
 
+         if(apiInstanceMetaData.isTableDiscoveryFilteredByRead() && (QContext.getQSession() == null
+            || !PermissionsHelper.hasTablePermission(input, tableName, TablePermissionSubType.READ)))
+         {
+            continue;
+         }
+
          APIVersionRange apiVersionRange = apiTableMetaData.getApiVersionRange();
          if(!apiVersionRange.includes(apiVersion))
          {

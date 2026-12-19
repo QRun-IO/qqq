@@ -61,8 +61,8 @@ public class GetTableApiFieldsAction extends AbstractQActionFunction<GetTableApi
 {
    private static final QLogger LOG = QLogger.getLogger(GetTableApiFieldsAction.class);
 
-   private static Memoization<MemoizationKey, List<QFieldMetaData>>        fieldListMemoization = ClusterCaches.nodeLocal(new Memoization<>(), "derived from the instance's meta data, the same on every node");
-   private static Memoization<MemoizationKey, Map<String, QFieldMetaData>> fieldMapMemoization  = ClusterCaches.nodeLocal(new Memoization<>(), "derived from the instance's meta data, the same on every node");
+   private static final ApiGraphCache<Memoization<MemoizationKey, List<QFieldMetaData>>>        FIELD_LIST_MEMOIZATION = ClusterCaches.nodeLocal(new ApiGraphCache<>(Memoization::new), "derived from the instance's meta data, the same on every node");
+   private static final ApiGraphCache<Memoization<MemoizationKey, Map<String, QFieldMetaData>>> FIELD_MAP_MEMOIZATION  = ClusterCaches.nodeLocal(new ApiGraphCache<>(Memoization::new), "derived from the instance's meta data, the same on every node");
 
 
 
@@ -71,8 +71,8 @@ public class GetTableApiFieldsAction extends AbstractQActionFunction<GetTableApi
     *******************************************************************************/
    public static void clearCaches()
    {
-      fieldListMemoization.clear();
-      fieldMapMemoization.clear();
+      FIELD_LIST_MEMOIZATION.clear();
+      FIELD_MAP_MEMOIZATION.clear();
    }
 
 
@@ -85,7 +85,7 @@ public class GetTableApiFieldsAction extends AbstractQActionFunction<GetTableApi
       String         userId = ObjectUtils.tryElse(() -> QContext.getQSession().getUser().getIdReference(), null);
       MemoizationKey key    = new MemoizationKey(input.getApiName(), input.getVersion(), input.getTableName(), userId, input.getInputSource(), input.getIncludeVirtualFields(), input.getForSpecification());
 
-      return fieldMapMemoization.getResultThrowing(key, k ->
+      return FIELD_MAP_MEMOIZATION.current().getResultThrowing(key, k ->
       {
          List<QFieldMetaData>        tableApiFieldList   = getTableApiFieldList(input);
          Map<String, QFieldMetaData> map                 = new LinkedHashMap<>();
@@ -122,7 +122,7 @@ public class GetTableApiFieldsAction extends AbstractQActionFunction<GetTableApi
       String         userId = ObjectUtils.tryElse(() -> QContext.getQSession().getUser().getIdReference(), null);
       MemoizationKey key    = new MemoizationKey(input.getApiName(), input.getVersion(), input.getTableName(), userId, input.getInputSource(), input.getIncludeVirtualFields(), input.getForSpecification());
 
-      return fieldListMemoization.getResultThrowing(key, k -> (new GetTableApiFieldsAction().execute(input).getFields())).orElse(null);
+      return FIELD_LIST_MEMOIZATION.current().getResultThrowing(key, k -> (new GetTableApiFieldsAction().execute(input).getFields())).orElse(null);
    }
 
 
@@ -151,6 +151,9 @@ public class GetTableApiFieldsAction extends AbstractQActionFunction<GetTableApi
          throw (new QNotFoundException("Unrecognized table name: " + input.getTableName()));
       }
 
+      // AbstractTableActionInput captures a table when its name is set. A
+      // reused input must not populate this graph's cache from a prior graph.
+      input.setTableMetaData(table);
       table = input.getForSpecification() ? TableMetaDataPersonalizerAction.execute(input, false) : TableMetaDataPersonalizerAction.execute(input);
 
       APIVersion version = new APIVersion(input.getVersion());

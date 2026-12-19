@@ -88,7 +88,6 @@ class AuditStandardDatesTest extends BaseTest
    void testAuditRowsAreWrittenOnceWithEqualDates() throws QException
    {
       Instant    eventTime  = Instant.parse("2020-02-02T02:02:02Z");
-      // Match the microsecond precision of ValueBehaviorApplier on both bounds.
       Instant    before     = Instant.now().truncatedTo(ChronoUnit.MICROS);
       AuditInput auditInput = new AuditInput();
       AuditAction.appendToInput(auditInput, TestUtils.TABLE_NAME_PERSON_MEMORY, RECORD_ID, Map.of(), "Test Audit",

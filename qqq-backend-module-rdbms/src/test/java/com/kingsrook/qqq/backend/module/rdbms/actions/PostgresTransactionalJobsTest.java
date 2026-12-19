@@ -124,7 +124,8 @@ class PostgresTransactionalJobsTest extends TransactionalJobsJdbcTest
          : "jdbc:postgresql://127.0.0.1:" + postgres.getMappedPort(5432) + "/";
       try(Connection connection = connect(server + "bootstrap" + OPTIONS, "postgres", ROOT_PASSWORD); Statement statement = connection.createStatement())
       {
-         statement.execute("CREATE ROLE " + APP_ROLE + " LOGIN PASSWORD '" + APP_PASSWORD + "' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS");
+         statement.execute("CREATE ROLE " + APP_ROLE + " LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS");
+         connection.unwrap(org.postgresql.PGConnection.class).alterUserPassword(APP_ROLE, APP_PASSWORD.toCharArray(), "scram-sha-256");
          statement.execute("ALTER ROLE " + APP_ROLE + " SET lock_timeout='5s'");
       }
       serverSetting("fsync", "on");
@@ -898,17 +899,29 @@ class PostgresTransactionalJobsTest extends TransactionalJobsJdbcTest
    {
       try(Connection root = connect(server + "bootstrap" + OPTIONS, "postgres", ROOT_PASSWORD); Statement statement = root.createStatement())
       {
-         statement.execute("ALTER SYSTEM SET " + name + "=" + value);
+         String change = switch(name + "=" + value)
+         {
+            case "fsync=on" -> "ALTER SYSTEM SET fsync=on";
+            case "fsync=off" -> "ALTER SYSTEM SET fsync=off";
+            case "full_page_writes=on" -> "ALTER SYSTEM SET full_page_writes=on";
+            case "full_page_writes=off" -> "ALTER SYSTEM SET full_page_writes=off";
+            default -> throw new IllegalArgumentException("Unknown test setting");
+         };
+         statement.execute(change);
          statement.execute("SELECT pg_reload_conf()");
       }
       for(int attempt = 0; attempt < 100; attempt++)
       {
-         try(Connection root = connect(server + "bootstrap" + OPTIONS, "postgres", ROOT_PASSWORD); Statement statement = root.createStatement();
-            ResultSet rows = statement.executeQuery("SELECT current_setting('" + name + "')"))
+         try(Connection root = connect(server + "bootstrap" + OPTIONS, "postgres", ROOT_PASSWORD);
+            var statement = root.prepareStatement("SELECT current_setting(?)"))
          {
-            if(rows.next() && value.equals(rows.getString(1)))
+            statement.setString(1, name);
+            try(ResultSet rows = statement.executeQuery())
             {
-               return;
+               if(rows.next() && value.equals(rows.getString(1)))
+               {
+                  return;
+               }
             }
          }
          Thread.sleep(100);

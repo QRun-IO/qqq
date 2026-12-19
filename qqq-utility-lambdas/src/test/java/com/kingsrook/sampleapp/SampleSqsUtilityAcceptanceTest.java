@@ -29,7 +29,6 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -93,7 +92,8 @@ class SampleSqsUtilityAcceptanceTest
             status = 200;
             try
             {
-               String md5 = HexFormat.of().formatHex(MessageDigest.getInstance("MD5").digest(body.path("MessageBody").asText().getBytes(StandardCharsets.UTF_8)));
+               // Match the SQS wire checksum through the AWS SDK. This value is only a mock response field.
+               String md5 = HexFormat.of().formatHex(com.amazonaws.util.Md5Utils.computeMD5Hash(body.path("MessageBody").asText().getBytes(StandardCharsets.UTF_8)));
                response = JSON.writeValueAsBytes(Map.of("MessageId", "owned-message", "MD5OfMessageBody", md5));
             }
             catch(Exception e)

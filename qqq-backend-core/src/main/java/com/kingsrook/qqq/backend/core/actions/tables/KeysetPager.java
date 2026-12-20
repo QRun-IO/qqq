@@ -31,6 +31,7 @@ import java.util.function.Consumer;
 import com.kingsrook.qqq.backend.core.actions.QBackendTransaction;
 import com.kingsrook.qqq.backend.core.actions.async.AsyncRecordPipeLoop;
 import com.kingsrook.qqq.backend.core.actions.reporting.RecordPipe;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.StoredRowsRead;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.exceptions.QRuntimeException;
@@ -97,6 +98,8 @@ public class KeysetPager
    private QBackendTransaction        transaction;
    private Serializable               lastKey;
    private Consumer<QueryInput>       queryInputCustomizer;
+   private RawReadReason              storedRowsReason;
+   private StoredRowsRead.Grant       storedRowsGrant;
    private long                       pagesRead = 0;
    private long                       recordsRead = 0;
 
@@ -196,6 +199,25 @@ public class KeysetPager
 
 
    /*******************************************************************************
+    ** Read every page as stored rows - see {@link StoredRowsRead}: no record lock,
+    ** no post-query customizer, every stored field as it is.  The reason's
+    ** permission check and the audit happen once, before the first page.  A query
+    ** input customizer has nothing to act on and can't be combined with this, and
+    ** the table's primary key must be of an orderable type.
+    *******************************************************************************/
+   public KeysetPager withStoredRows(RawReadReason rawReadReason)
+   {
+      if(rawReadReason == null)
+      {
+         throw (new IllegalArgumentException("A reason is required to page through stored rows"));
+      }
+      this.storedRowsReason = rawReadReason;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
     ** The primary key of the last record of the last page that was fully handled
     ** (that is, that {@link #forEachPage}'s consumer returned from, or that the
     ** iterator moved past) - or the {@link #startingAfter} key, if no page has been
@@ -244,6 +266,10 @@ public class KeysetPager
     *******************************************************************************/
    public void forEachPage(UnsafeConsumer<List<QRecord>, QException> consumer) throws QException
    {
+      if(!isPrimaryKeyOrderable() && storedRowsReason != null)
+      {
+         throw (new QException("Can't page through the stored rows of table [" + tableName + "], because its primary key is not of an orderable type."));
+      }
       if(!isPrimaryKeyOrderable())
       {
          if(lastKey != null)
@@ -423,8 +449,23 @@ public class KeysetPager
       pageFilter.setOrderBys(new ArrayList<>(List.of(new QFilterOrderBy(primaryKeyFieldName, true))));
       pageFilter.setLimit(pageSize);
 
-      QueryInput queryInput = buildQueryInput(pageFilter);
-      List<QRecord> records = new QueryAction().execute(queryInput).getRecords();
+      List<QRecord> records;
+      if(storedRowsReason != null)
+      {
+         if(queryInputCustomizer != null)
+         {
+            throw (new QException("A query input customizer can't be combined with a stored-row read of table [" + tableName + "]."));
+         }
+         if(storedRowsGrant == null)
+         {
+            storedRowsGrant = StoredRowsRead.authorize(tableName, storedRowsReason);
+         }
+         records = StoredRowsRead.read(storedRowsGrant, pageFilter, transaction);
+      }
+      else
+      {
+         records = new QueryAction().execute(buildQueryInput(pageFilter)).getRecords();
+      }
       if(records == null)
       {
          records = new ArrayList<>();

@@ -35,6 +35,7 @@ import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.exceptions.QInstanceValidationException;
 import com.kingsrook.qqq.backend.core.health.HealthMonitoringMetaData;
 import com.kingsrook.qqq.backend.core.instances.AbstractQQQApplication;
+import com.kingsrook.qqq.backend.core.instances.StandardDateColumnsCheck;
 import com.kingsrook.qqq.backend.core.jobs.runtime.DurableJobsRuntime;
 import com.kingsrook.qqq.backend.core.logging.LogUtils;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
@@ -63,6 +64,7 @@ import com.kingsrook.qqq.middleware.javalin.specs.AbstractMiddlewareVersion;
 import com.kingsrook.qqq.middleware.javalin.specs.UiApiRouteAuditor;
 import com.kingsrook.qqq.middleware.javalin.specs.v1.MiddlewareVersionV1;
 import com.kingsrook.qqq.middleware.javalin.specs.v1.RealtimeStreamSpecV1;
+import com.kingsrook.qqq.middleware.javalin.terminallogin.TerminalLoginStore;
 import io.javalin.Javalin;
 import io.javalin.apibuilder.EndpointGroup;
 import io.javalin.config.JavalinConfig;
@@ -105,7 +107,7 @@ public class QApplicationJavalinServer
    private Boolean                              serveFrontendMaterialDashboard      = null;
    private Boolean                              serveFrontendNext                   = null;
    private String                               frontendMaterialDashboardHostedPath = "/";
-   private boolean                              serveLegacyUnversionedMiddlewareAPI = true;
+   private boolean                              serveLegacyUnversionedMiddlewareAPI = false;
    private Boolean                              strictUiApiRoutes                   = null;
    private List<AbstractMiddlewareVersion>      middlewareVersionList               = List.of(new MiddlewareVersionV1());
    private List<QJavalinRouteProviderInterface> additionalRouteProviders            = null;
@@ -115,6 +117,14 @@ public class QApplicationJavalinServer
 
    private Consumer<NextDashboardSecurityHeaders> nextDashboardSecurityHeadersCustomizer = null;
    private Boolean                                sessionCookieHttpOnly                  = null;
+   private Boolean                                sessionCookieSecure                    = null;
+   private boolean                                terminalLoginEnabled                   = true;
+   private QJavalinCorsPolicy                     corsPolicy                             = null;
+   private Boolean                                csrfStrict                             = null;
+   private List<String>                           csrfExemptPaths                        = null;
+   private List<String>                           allowedPostLogoutRedirectUris          = null;
+   private Boolean                                trustForwardedHeaders                  = null;
+   private String                                 publicOrigin                           = null;
 
    private long                lastQInstanceHotSwapMillis;
    private long                millisBetweenHotSwaps = 2500;
@@ -147,6 +157,14 @@ public class QApplicationJavalinServer
       stopped = false;
       QInstance qInstance = application.defineValidatedQInstance();
       this.qInstance = qInstance;
+
+      ////////////////////////////////////////////////////////////////////////////////
+      // before anything listens or runs: a database that lacks a column this core //
+      // needs would lose data quietly (a dropped audit, an aborted transaction),  //
+      // so the application refuses to start and names what is missing            //
+      ////////////////////////////////////////////////////////////////////////////////
+      StandardDateColumnsCheck.verify(qInstance);
+
       if(qInstance.getSupplementalMetaData(HealthMonitoringMetaData.NAME) != null)
       {
          new HealthJavalinMetaDataProducer().produce(qInstance);
@@ -162,6 +180,17 @@ public class QApplicationJavalinServer
          addRouteProvidersFromMetaData(javalinMetaData);
       }
 
+      //////////////////////////////////////////////////////////////////////////
+      // the versioned (v1) middleware and route authenticators read qInstance //
+      // and javalin meta-data (e.g., SimpleRouteAuthenticator.setupSession,  //
+      // uploaded-file archive table for multipart process uploads, the       //
+      // access-log filter) from QJavalinImplementation's static state - set  //
+      // both here, whether or not the legacy unversioned API (whose          //
+      // constructor used to be the only thing that set them) is served       //
+      //////////////////////////////////////////////////////////////////////////
+      QJavalinImplementation.qInstance       = qInstance;
+      QJavalinImplementation.javalinMetaData = javalinMetaData;
+
       //////////////////////////////////////////////////////////////////////////////////////////////
       // Use IsolatedSpaRouteProvider for Material Dashboard to get proper deep linking support.  //
       // This ensures the <base href> tag is injected into index.html, fixing relative URL        //
@@ -172,6 +201,13 @@ public class QApplicationJavalinServer
       //////////////////////////////////////////////////////////////////////////////////////////////
       boolean serveMaterial = getServeFrontendMaterialDashboard();
       boolean serveNext     = getServeFrontendNext();
+
+      /////////////////////////////////////////////////////////////////////
+      // server-mediated terminal login (UI API terminalLogin): on unless //
+      // turned off; its verification page is the Next UI's when served  //
+      /////////////////////////////////////////////////////////////////////
+      TerminalLoginStore.setEnabled(terminalLoginEnabled);
+      TerminalLoginStore.setServeFrontendNext(serveNext);
       if(serveMaterial && serveNext && "/".equals(SpaPathUtils.normalizePath(frontendMaterialDashboardHostedPath)))
       {
          throw (new QException("The Next dashboard is served at \"/\"; host the Material Dashboard at another path (withFrontendMaterialDashboardHostedPath) to serve both."));
@@ -204,13 +240,49 @@ public class QApplicationJavalinServer
 
       LOG.info("Admin dashboard selection", LogUtils.logPair("next", serveNext), LogUtils.logPair("materialDashboard", serveMaterial));
 
+      ////////////////////////////////////////////////////////////////////////
+      // the Material Dashboard calls the legacy unversioned API, which is  //
+      // off by default (QRun-IO/qqq#1152): it must be turned on explicitly //
+      ////////////////////////////////////////////////////////////////////////
+      if(serveMaterial && !serveLegacyUnversionedMiddlewareAPI)
+      {
+         LOG.warn("The Material Dashboard is served, but the legacy unversioned middleware API it calls is not.  Call withServeLegacyUnversionedMiddlewareAPI(true) to serve it.");
+      }
+
+      ////////////////////////////////////////////////////////////////////////
+      // resolve the cookie, CSRF and forwarded-header policy in one place  //
+      // (QJavalinStartupPolicy, shared with the standalone server): cookies //
+      // are HttpOnly and Secure (except plain-HTTP loopback) and forwarded //
+      // headers untrusted unless explicitly configured otherwise           //
+      ////////////////////////////////////////////////////////////////////////
+      QJavalinStartupPolicy startupPolicy         = resolveStartupPolicy();
+      boolean               sessionCookieHttpOnly = startupPolicy.getSessionCookieHttpOnly();
+      Boolean               sessionCookieSecure   = startupPolicy.getSessionCookieSecure();
+      startupPolicy.applyJvmWide();
+      if(serveMaterial && sessionCookieHttpOnly)
+      {
+         LOG.warn("The Material Dashboard is served, but session cookies are HttpOnly, so it cannot read sessionUUID.  Call withSessionCookieHttpOnly(false) (or set qqq.javalin.sessionCookieHttpOnly=false) for legacy Material Dashboard compatibility.");
+      }
+      if(Boolean.FALSE.equals(sessionCookieSecure))
+      {
+         LOG.warn("Session cookies are explicitly not Secure: they will be sent over plain HTTP.  Only for deployments that serve browsers without TLS.");
+      }
+      LOG.info("Session cookies", LogUtils.logPair("httpOnly", sessionCookieHttpOnly), LogUtils.logPair("secure", sessionCookieSecure == null ? "auto" : sessionCookieSecure), LogUtils.logPair("sameSite", "Lax"));
+      LOG.info("Forwarded headers", LogUtils.logPair("trusted", startupPolicy.getForwardedHeaderPolicy().getTrustForwardedHeaders()),
+         LogUtils.logPair("publicOrigin", startupPolicy.getForwardedHeaderPolicy().getPublicOrigin()));
+
       ///////////////////////////////////////////////////////////////////////
-      // session cookies are HttpOnly unless the Material Dashboard, which //
-      // reads sessionUUID in the browser, is served (QRun-IO/qqq#733)     //
+      // refuse an unsafe CORS configuration rather than serve it; its      //
+      // origins are also trusted for CSRF and post-logout redirects        //
       ///////////////////////////////////////////////////////////////////////
-      boolean sessionCookieHttpOnly = getSessionCookieHttpOnly();
-      QJavalinImplementation.setSessionCookieHttpOnly(sessionCookieHttpOnly);
-      LOG.info("Session cookies", LogUtils.logPair("httpOnly", sessionCookieHttpOnly));
+      if(corsPolicy != null)
+      {
+         corsPolicy.validate();
+      }
+      List<String> trustedOrigins = corsPolicy == null ? List.of() : CollectionUtils.nonNullList(corsPolicy.getAllowedOrigins());
+      QJavalinPostLogoutRedirectPolicy.configure(trustedOrigins, allowedPostLogoutRedirectUris);
+      QJavalinCsrfGuard csrfGuard = startupPolicy.newCsrfGuard(trustedOrigins, csrfExemptPaths);
+      LOG.info("CSRF protection", LogUtils.logPair("strict", csrfGuard.getStrict()));
 
       service = Javalin.create(config ->
       {
@@ -225,6 +297,35 @@ public class QApplicationJavalinServer
          {
             config.staticFiles.add("/material-dashboard-overlay");
          }
+
+         //////////////////////////////////////////////////////////////////////
+         // optional strict allowlist CORS policy for UI API & legacy routes //
+         //////////////////////////////////////////////////////////////////////
+         if(corsPolicy != null)
+         {
+            config.routes.before("/qqq/*", corsPolicy::apply);
+            if(serveLegacyUnversionedMiddlewareAPI)
+            {
+               for(String legacyRoot : QJavalinImplementation.LEGACY_ROUTE_ROOTS)
+               {
+                  config.routes.before(legacyRoot, corsPolicy::apply);
+                  config.routes.before(legacyRoot + "/*", corsPolicy::apply);
+               }
+            }
+            for(String pattern : CollectionUtils.nonNullList(corsPolicy.getPathPatterns()))
+            {
+               if(StringUtils.hasContent(pattern))
+               {
+                  config.routes.before(pattern, corsPolicy::apply);
+               }
+            }
+         }
+
+         ///////////////////////////////////////////////////////////////////////
+         // central CSRF guard for cookie-authenticated mutations, after CORS //
+         // (so a refusal still carries CORS headers the client can read)     //
+         ///////////////////////////////////////////////////////////////////////
+         config.routes.before(csrfGuard::apply);
 
          ///////////////////////////////////////////
          // add qqq routes to the javalin service //
@@ -343,8 +444,10 @@ public class QApplicationJavalinServer
          }
 
          config.routes.before((Context context) -> context.header("Content-Type", "application/json"));
+         config.routes.before(RequestIdJavalinHandlers::before);
          config.routes.before(UnitOfWorkJavalinHandlers::before);
          config.routes.after(UnitOfWorkJavalinHandlers::after);
+         config.routes.after(RequestIdJavalinHandlers::after);
          config.routes.after(QJavalinImplementation::clearQContext);
 
          addNullResponseCharsetFixer(config);
@@ -715,6 +818,7 @@ public class QApplicationJavalinServer
          }
 
          this.qInstance = newQInstance;
+         QJavalinImplementation.qInstance = newQInstance;
          LOG.info("Swapped qInstance");
       }
       catch(QInstanceValidationException e)
@@ -897,6 +1001,38 @@ public class QApplicationJavalinServer
 
 
    /*******************************************************************************
+    ** Whether server-mediated terminal login (UI API feature terminalLogin: CLI
+    ** and TUI sign-in through the browser) is served.  On by default.
+    *******************************************************************************/
+   public boolean getTerminalLoginEnabled()
+   {
+      return (terminalLoginEnabled);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for terminalLoginEnabled
+    *******************************************************************************/
+   public void setTerminalLoginEnabled(boolean terminalLoginEnabled)
+   {
+      this.terminalLoginEnabled = terminalLoginEnabled;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for terminalLoginEnabled
+    *******************************************************************************/
+   public QApplicationJavalinServer withTerminalLoginEnabled(boolean terminalLoginEnabled)
+   {
+      this.terminalLoginEnabled = terminalLoginEnabled;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
     ** Getter for nextDashboardSecurityHeadersCustomizer
     *******************************************************************************/
    public Consumer<NextDashboardSecurityHeaders> getNextDashboardSecurityHeadersCustomizer()
@@ -931,24 +1067,28 @@ public class QApplicationJavalinServer
 
 
    /*******************************************************************************
+    ** The cookie, CSRF and forwarded-header security policy this server starts
+    ** with (QJavalinStartupPolicy: explicit settings, else system properties,
+    ** else secure defaults).
+    *******************************************************************************/
+   public QJavalinStartupPolicy resolveStartupPolicy()
+   {
+      return (QJavalinStartupPolicy.resolve(sessionCookieHttpOnly, sessionCookieSecure, csrfStrict, trustForwardedHeaders, publicOrigin));
+   }
+
+
+
+   /*******************************************************************************
     ** Whether session cookies (sessionUUID, sessionId) are HttpOnly: the explicit
     ** setting, else the `qqq.javalin.sessionCookieHttpOnly` system property, else
-    ** on unless the Material Dashboard is served, because it reads sessionUUID in
-    ** the browser (QRun-IO/qqq#733). An application whose Material Dashboard is
-    ** served elsewhere on the same host should turn it off.
+    ** on (Auth Review A-19; the same default as the standalone server).  The
+    ** legacy Material Dashboard reads sessionUUID in the browser
+    ** (QRun-IO/qqq#733), so a deployment that serves it must turn this off
+    ** explicitly; start() logs a warning when it does not.
     *******************************************************************************/
    public boolean getSessionCookieHttpOnly()
    {
-      if(sessionCookieHttpOnly != null)
-      {
-         return (sessionCookieHttpOnly);
-      }
-      String property = System.getProperty("qqq.javalin.sessionCookieHttpOnly");
-      if(property != null && !property.isBlank())
-      {
-         return (BooleanUtils.isTrue(ValueUtils.getValueAsBoolean(property.trim())));
-      }
-      return (!getServeFrontendMaterialDashboard());
+      return (QJavalinStartupPolicy.resolveSessionCookieHttpOnly(sessionCookieHttpOnly));
    }
 
 
@@ -969,6 +1109,168 @@ public class QApplicationJavalinServer
    public QApplicationJavalinServer withSessionCookieHttpOnly(Boolean sessionCookieHttpOnly)
    {
       this.sessionCookieHttpOnly = sessionCookieHttpOnly;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether session cookies (sessionUUID, sessionId) are Secure: the explicit
+    ** setting, else the `qqq.javalin.sessionCookieSecure` system property, else
+    ** null - automatic: Secure on every request except plain HTTP to a loopback
+    ** host (localhost, 127.0.0.1, [::1]), so production never sends the session
+    ** cookie over plain HTTP (see QJavalinImplementation.isSessionCookieSecure).
+    ** false is only for a deployment that serves browsers over plain HTTP on a
+    ** non-loopback host, and logs a warning at start.  Session cookies are
+    ** always SameSite=Lax.
+    *******************************************************************************/
+   public Boolean getSessionCookieSecure()
+   {
+      return (QJavalinStartupPolicy.resolveSessionCookieSecure(sessionCookieSecure));
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for sessionCookieSecure (see getSessionCookieSecure).
+    *******************************************************************************/
+   public void setSessionCookieSecure(Boolean sessionCookieSecure)
+   {
+      this.sessionCookieSecure = sessionCookieSecure;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for sessionCookieSecure (see getSessionCookieSecure).
+    *******************************************************************************/
+   public QApplicationJavalinServer withSessionCookieSecure(Boolean sessionCookieSecure)
+   {
+      this.sessionCookieSecure = sessionCookieSecure;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether the CSRF guard (QJavalinCsrfGuard) is strict: the explicit setting,
+    ** else the `qqq.javalin.csrfStrict` system property, else false.  Strict
+    ** mode also requires the anti-CSRF header (X-QQQ-CSRF: 1) on a cookie
+    ** mutation that carries no browser same-origin signal (no Origin, Referer
+    ** or Sec-Fetch-Site), i.e. from non-browser clients using cookies.  The
+    ** guard itself is always on.
+    *******************************************************************************/
+   public boolean isCsrfStrict()
+   {
+      return (QJavalinStartupPolicy.resolveCsrfStrict(csrfStrict));
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether X-Forwarded-Host / X-Forwarded-Proto are trusted to derive this
+    ** server's own origin (for CSRF, post-logout redirects and terminal-login
+    ** links): the explicit setting, else the
+    ** `qqq.javalin.trustForwardedHeaders` system property, else false.  Turn it
+    ** on only behind a reverse proxy that sets these headers and overwrites any
+    ** a client sent (Auth Review A-4).  See QJavalinForwardedHeaderPolicy.
+    *******************************************************************************/
+   public boolean getTrustForwardedHeaders()
+   {
+      return (QJavalinForwardedHeaderPolicy.resolveTrustForwardedHeaders(trustForwardedHeaders));
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for trustForwardedHeaders (see getTrustForwardedHeaders).
+    *******************************************************************************/
+   public QApplicationJavalinServer withTrustForwardedHeaders(Boolean trustForwardedHeaders)
+   {
+      this.trustForwardedHeaders = trustForwardedHeaders;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** The canonical public origin (scheme://host[:port]) browsers reach this
+    ** server at, trusted as its own origin without trusting any forwarded
+    ** header: the explicit setting, else the `qqq.javalin.publicOrigin` system
+    ** property, else null.
+    *******************************************************************************/
+   public String getPublicOrigin()
+   {
+      return (QJavalinForwardedHeaderPolicy.resolvePublicOrigin(publicOrigin));
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for publicOrigin (see getPublicOrigin).
+    *******************************************************************************/
+   public QApplicationJavalinServer withPublicOrigin(String publicOrigin)
+   {
+      this.publicOrigin = publicOrigin;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for csrfStrict (see isCsrfStrict).
+    *******************************************************************************/
+   public QApplicationJavalinServer withCsrfStrict(Boolean csrfStrict)
+   {
+      this.csrfStrict = csrfStrict;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for csrfExemptPaths: exact paths (besides the built-in OIDC
+    ** back-channel logout) the CSRF guard never applies to.
+    *******************************************************************************/
+   public List<String> getCsrfExemptPaths()
+   {
+      return (this.csrfExemptPaths);
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for csrfExemptPaths.  Only for routes that authenticate by
+    ** something other than the session cookie (e.g. a signed webhook).
+    *******************************************************************************/
+   public QApplicationJavalinServer withCsrfExemptPaths(List<String> csrfExemptPaths)
+   {
+      this.csrfExemptPaths = csrfExemptPaths;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for allowedPostLogoutRedirectUris: besides the server's own origin
+    ** and the CORS allowed origins, where POST /qqq/v1/logout may let the
+    ** identity provider redirect after sign-out.  A bare origin allows any path
+    ** on it; anything else must match exactly.  See
+    ** QJavalinPostLogoutRedirectPolicy.
+    *******************************************************************************/
+   public List<String> getAllowedPostLogoutRedirectUris()
+   {
+      return (this.allowedPostLogoutRedirectUris);
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for allowedPostLogoutRedirectUris (see the getter).
+    *******************************************************************************/
+   public QApplicationJavalinServer withAllowedPostLogoutRedirectUris(List<String> allowedPostLogoutRedirectUris)
+   {
+      this.allowedPostLogoutRedirectUris = allowedPostLogoutRedirectUris;
       return (this);
    }
 
@@ -1026,7 +1328,9 @@ public class QApplicationJavalinServer
 
 
    /*******************************************************************************
-    ** Getter for serveLegacyUnversionedMiddlewareAPI
+    ** Getter for serveLegacyUnversionedMiddlewareAPI: whether the deprecated
+    ** unversioned routes of QJavalinImplementation (the Material Dashboard API)
+    ** are served.  Defaults to false (QRun-IO/qqq#1152).
     *******************************************************************************/
    public boolean getServeLegacyUnversionedMiddlewareAPI()
    {
@@ -1320,6 +1624,38 @@ public class QApplicationJavalinServer
    public QApplicationJavalinServer withJavalinMetaData(QJavalinMetaData javalinMetaData)
    {
       this.javalinMetaData = javalinMetaData;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for corsPolicy
+    *******************************************************************************/
+   public QJavalinCorsPolicy getCorsPolicy()
+   {
+      return (this.corsPolicy);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for corsPolicy (allowlist CORS for {@code /qqq/*}, legacy routes
+    ** when enabled, and any additional configured path patterns).
+    *******************************************************************************/
+   public void setCorsPolicy(QJavalinCorsPolicy corsPolicy)
+   {
+      this.corsPolicy = corsPolicy;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for corsPolicy
+    *******************************************************************************/
+   public QApplicationJavalinServer withCorsPolicy(QJavalinCorsPolicy corsPolicy)
+   {
+      this.corsPolicy = corsPolicy;
       return (this);
    }
 

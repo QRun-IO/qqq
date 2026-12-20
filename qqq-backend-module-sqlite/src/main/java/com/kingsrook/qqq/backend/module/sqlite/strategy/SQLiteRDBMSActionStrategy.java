@@ -41,6 +41,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.utils.ValueUtils;
 import com.kingsrook.qqq.backend.module.rdbms.jdbc.QueryManager;
+import com.kingsrook.qqq.backend.module.rdbms.model.metadata.RDBMSBackendMetaData;
 import com.kingsrook.qqq.backend.module.rdbms.strategy.BaseRDBMSActionStrategy;
 import com.kingsrook.qqq.backend.module.rdbms.strategy.ConsistentReadStart;
 
@@ -187,6 +188,17 @@ public class SQLiteRDBMSActionStrategy extends BaseRDBMSActionStrategy
       }
 
       return (new ConsistentReadStart(Optional.empty(), ConsistencyGuarantee.ONE_INSTANT));
+   }
+
+
+
+   /*******************************************************************************
+    ** SQLite: TEXT is the storage class of every string column.
+    *******************************************************************************/
+   @Override
+   public String getIntegerAsStringExpression(String expression, RDBMSBackendMetaData backend)
+   {
+      return ("CAST(" + expression + " AS TEXT)");
    }
 
 }

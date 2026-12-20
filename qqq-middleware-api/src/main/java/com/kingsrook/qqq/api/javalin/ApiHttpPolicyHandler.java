@@ -34,6 +34,7 @@ import java.util.regex.Pattern;
 import com.kingsrook.qqq.api.model.metadata.ApiHttpPolicy;
 import com.kingsrook.qqq.backend.core.modules.authentication.implementations.Auth0AuthenticationModule;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
+import com.kingsrook.qqq.middleware.javalin.QJavalinCorsPolicy;
 import com.kingsrook.qqq.middleware.javalin.QJavalinImplementation;
 import io.javalin.http.Context;
 import io.javalin.http.HandlerType;
@@ -94,22 +95,47 @@ public final class ApiHttpPolicyHandler
     *******************************************************************************/
    public static void applyCors(Context context, ApiHttpPolicy policy)
    {
-      if(isPublicRead(context))
+      String exposedHeaders = QJavalinCorsPolicy.joinHeaders(policy.getCorsExposedHeaders(), ApiHttpPolicy.CORS_EXPOSED_HEADERS);
+
+      if(!policy.getCorsAllowCredentials() && isPublicRead(context))
       {
          context.header("Access-Control-Allow-Origin", "*");
-         context.header("Access-Control-Expose-Headers", String.join(", ", ApiHttpPolicy.CORS_EXPOSED_HEADERS));
+         if(exposedHeaders != null)
+         {
+            context.header("Access-Control-Expose-Headers", exposedHeaders);
+         }
          return;
       }
 
-      context.header("Vary", "Origin");
+      QJavalinCorsPolicy.ensureVaryOrigin(context);
       String origin = context.header("Origin");
       if(policy.isCorsAllowedOrigin(origin))
       {
-         context.header("Access-Control-Allow-Origin", origin);
+         context.header("Access-Control-Allow-Origin", origin.trim());
+         if(policy.getCorsAllowCredentials())
+         {
+            context.header("Access-Control-Allow-Credentials", "true");
+         }
+         else
+         {
+            context.res().setHeader("Access-Control-Allow-Credentials", null);
+         }
          context.header("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS");
-         context.header("Access-Control-Allow-Headers", String.join(", ", ApiHttpPolicy.CORS_ALLOWED_HEADERS));
-         context.header("Access-Control-Expose-Headers", String.join(", ", ApiHttpPolicy.CORS_EXPOSED_HEADERS));
+         String allowedHeaders = QJavalinCorsPolicy.joinHeaders(policy.getCorsAllowedHeaders(), ApiHttpPolicy.CORS_ALLOWED_HEADERS);
+         if(allowedHeaders != null)
+         {
+            context.header("Access-Control-Allow-Headers", allowedHeaders);
+         }
+         if(exposedHeaders != null)
+         {
+            context.header("Access-Control-Expose-Headers", exposedHeaders);
+         }
          context.header("Access-Control-Max-Age", String.valueOf(ApiHttpPolicy.CORS_MAX_AGE_SECONDS));
+      }
+      else
+      {
+         context.res().setHeader("Access-Control-Allow-Origin", null);
+         context.res().setHeader("Access-Control-Allow-Credentials", null);
       }
 
       //////////////////////////////////////////////////////////////////

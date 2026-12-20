@@ -33,15 +33,19 @@ import com.kingsrook.qqq.backend.core.model.metadata.branding.BannerSlot;
 import com.kingsrook.qqq.backend.core.model.metadata.branding.QBrandingMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
 import com.kingsrook.qqq.backend.core.model.metadata.dashboard.QWidgetMetaData;
+import com.kingsrook.qqq.backend.core.modules.authentication.implementations.UserInactivitySupport;
 import com.kingsrook.qqq.backend.core.utils.JsonUtils;
 import com.kingsrook.qqq.middleware.javalin.TestUtils;
+import com.kingsrook.qqq.middleware.javalin.executors.ExecutorSessionUtils;
 import com.kingsrook.qqq.middleware.javalin.specs.AbstractEndpointSpec;
 import com.kingsrook.qqq.middleware.javalin.specs.SpecTestBase;
 import com.kingsrook.qqq.middleware.javalin.specs.v1.responses.AuthenticationMetaDataResponseV1;
+import io.javalin.http.Context;
 import kong.unirest.HttpResponse;
 import kong.unirest.Unirest;
 import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -163,6 +167,45 @@ class AuthenticationMetaDataSpecV1Test extends SpecTestBase
       AuthenticationMetaDataResponseV1 none = new AuthenticationMetaDataResponseV1();
       none.setBranding(null);
       assertFalse(new JSONObject(JsonUtils.toJson(none)).has("branding"));
+   }
+
+
+
+   /*******************************************************************************
+    ** Automatic logoff (1.12.0): the user inactivity timeout is published for
+    ** clients only when the server has one.
+    *******************************************************************************/
+   @Test
+   void testUserInactivityTimeoutIsPublishedOnlyWhenSet()
+   {
+      AuthenticationMetaDataResponseV1 with = new AuthenticationMetaDataResponseV1();
+      with.setAuthenticationMetaData(new OAuth2AuthenticationMetaData().withClientId("client").withBaseUrl("https://idp.example.test/").withScopes("openid").withUserInactivityTimeoutSeconds(900));
+      assertEquals(900, new JSONObject(JsonUtils.toJson(with)).getJSONObject("values").getInt("userInactivityTimeoutSeconds"));
+
+      AuthenticationMetaDataResponseV1 without = new AuthenticationMetaDataResponseV1();
+      without.setAuthenticationMetaData(new OAuth2AuthenticationMetaData().withClientId("client").withBaseUrl("https://idp.example.test/").withScopes("openid"));
+      assertFalse(new JSONObject(JsonUtils.toJson(without)).getJSONObject("values").has("userInactivityTimeoutSeconds"));
+   }
+
+
+
+   /*******************************************************************************
+    ** What a client states about its user reaches the authentication module only
+    ** from the X-QQQ-User-Activity-Age header; without it nothing is stated.
+    *******************************************************************************/
+   @Test
+   void testUserActivityAgeHeaderReachesTheAuthenticationContext()
+   {
+      Context stated = Mockito.mock(Context.class);
+      Mockito.when(stated.header(ExecutorSessionUtils.USER_ACTIVITY_AGE_HEADER)).thenReturn(" 12 ");
+      Map<String, String> authenticationContext = new LinkedHashMap<>();
+      ExecutorSessionUtils.putUserActivityAge(stated, authenticationContext);
+      assertEquals(Map.of(UserInactivitySupport.USER_ACTIVITY_AGE_SECONDS_KEY, "12"), authenticationContext);
+
+      Map<String, String> nothingStated = new LinkedHashMap<>();
+      ExecutorSessionUtils.putUserActivityAge(Mockito.mock(Context.class), nothingStated);
+      assertTrue(nothingStated.isEmpty());
+      assertEquals("X-QQQ-User-Activity-Age", ExecutorSessionUtils.USER_ACTIVITY_AGE_HEADER);
    }
 
 

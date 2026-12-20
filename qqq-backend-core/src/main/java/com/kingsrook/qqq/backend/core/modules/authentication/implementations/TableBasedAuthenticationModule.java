@@ -42,12 +42,14 @@ import java.util.concurrent.ConcurrentHashMap;
 import com.kingsrook.qqq.backend.core.actions.tables.DeleteAction;
 import com.kingsrook.qqq.backend.core.actions.tables.GetAction;
 import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
+import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
 import com.kingsrook.qqq.backend.core.actions.tables.UpdateAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QAuthenticationException;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.actions.tables.delete.DeleteInput;
+import com.kingsrook.qqq.backend.core.model.actions.tables.delete.DeleteOutput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.get.GetInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.get.GetOutput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
@@ -55,9 +57,11 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertOutput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterCriteria;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
+import com.kingsrook.qqq.backend.core.model.metadata.authentication.SessionSecurityKeyProvidersMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.authentication.TableBasedAuthenticationMetaData;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.model.session.QSystemUserSession;
@@ -88,8 +92,10 @@ public class TableBasedAuthenticationModule implements QAuthenticationModuleInte
    public static final String SESSION_ID_KEY   = "sessionId";
    public static final String SESSION_UUID_KEY = "sessionUUID";
    public static final String BASIC_AUTH_KEY   = "basicAuthString";
+   public static final String ACCESS_TOKEN_KEY = "accessToken";
 
    public static final String SESSION_ID_NOT_PROVIDED_ERROR = "Session ID was not provided";
+   public static final String SIGN_IN_UNAVAILABLE_MESSAGE   = "Sign-in is temporarily unavailable.";
 
 
    ////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -143,6 +149,16 @@ public class TableBasedAuthenticationModule implements QAuthenticationModuleInte
          sessionUuid = context.get(SESSION_UUID_KEY);
       }
 
+      ///////////////////////////////////////////////////////////////////////////////
+      // a native (non-browser) client sends the uuid it got from manageSession as //
+      // `Authorization: Bearer {sessionUUID}`, which arrives as the access token  //
+      // (QRun-IO/qqq#1342) - the same session, looked up the same way as a cookie //
+      ///////////////////////////////////////////////////////////////////////////////
+      if(!StringUtils.hasContent(sessionUuid) && !context.containsKey(BASIC_AUTH_KEY))
+      {
+         sessionUuid = context.get(ACCESS_TOKEN_KEY);
+      }
+
       ///////////////////////////////////////////////////////////
       // check if we are processing a Basic Auth Session first //
       ///////////////////////////////////////////////////////////
@@ -157,8 +173,16 @@ public class TableBasedAuthenticationModule implements QAuthenticationModuleInte
             // decode the credentials from the header auth //
             /////////////////////////////////////////////////
             String base64Credentials = context.get(BASIC_AUTH_KEY).trim();
-            byte[] credDecoded       = Base64.getDecoder().decode(base64Credentials);
-            String credentials       = new String(credDecoded, StandardCharsets.UTF_8);
+            byte[] credDecoded;
+            try
+            {
+               credDecoded = Base64.getDecoder().decode(base64Credentials);
+            }
+            catch(IllegalArgumentException e)
+            {
+               throw (new QAuthenticationException("Incorrect username or password."));
+            }
+            String credentials = new String(credDecoded, StandardCharsets.UTF_8);
 
             ////////////////////////////////////////////////////////////////////////////
             // user-id and password are split at the first colon: a password may     //
@@ -246,13 +270,14 @@ public class TableBasedAuthenticationModule implements QAuthenticationModuleInte
          }
          catch(Exception e)
          {
-            ////////////////
-            // ¯\_(ツ)_/¯ //
-            ////////////////
-            // todo - sleep to obscure what was the issue.
-            String message = "Error handling basic authentication: " + e.getMessage();
-            LOG.error(message, e);
-            throw (new QAuthenticationException(message));
+            ///////////////////////////////////////////////////////////////////////
+            // an internal operational error (e.g. the user or session table is  //
+            // unavailable) is not an authentication failure: log its detail and //
+            // fail with a generic message, never one built from the internal    //
+            // error (Auth Review A-13)                                          //
+            ///////////////////////////////////////////////////////////////////////
+            LOG.error("Error handling basic authentication", e);
+            throw (new IllegalStateException(SIGN_IN_UNAVAILABLE_MESSAGE));
          }
          finally
          {
@@ -378,7 +403,7 @@ public class TableBasedAuthenticationModule implements QAuthenticationModuleInte
 
       try
       {
-         LOG.debug("Re-validating session (validation interval passed, never set, or idle): " + session.getIdReference());
+         LOG.debug("Re-validating session (validation interval passed, never set, or idle)");
          revalidateSession(instance, session.getIdReference(), lastActivity.orElse(null));
          rememberValidation(session.getIdReference(), now);
          return (true);
@@ -568,6 +593,8 @@ public class TableBasedAuthenticationModule implements QAuthenticationModuleInte
          user.put("username", username);
          qSession.withValueForFrontend("user", user);
 
+         SessionSecurityKeyProvidersMetaData.applyAll(qInstance, qSession);
+
          return (qSession);
       }
       finally
@@ -581,6 +608,11 @@ public class TableBasedAuthenticationModule implements QAuthenticationModuleInte
    /*******************************************************************************
     ** End a session: delete its row from the session table, so neither cookie
     ** can resume it, and forget its last validation time.
+    **
+    ** Mirrors {@link OAuth2AuthenticationModule#logout}: a deletion that throws,
+    ** reports record-level errors, or leaves the row in place is propagated as an
+    ** {@link IllegalStateException} so the logout endpoint reports a failure rather
+    ** than LOGGED_OUT.
     *******************************************************************************/
    @Override
    public void logout(QInstance qInstance, String sessionUUID)
@@ -594,13 +626,19 @@ public class TableBasedAuthenticationModule implements QAuthenticationModuleInte
       try
       {
          QContext.setQSession(chickenAndEggSession);
-         new DeleteAction().execute(new DeleteInput(metaData.getSessionTableName())
-            .withQueryFilter(new QQueryFilter(new QFilterCriteria(metaData.getSessionTableUuidField(), QCriteriaOperator.EQUALS, sessionUUID))));
+         QQueryFilter sessionFilter = new QQueryFilter(new QFilterCriteria(metaData.getSessionTableUuidField(), QCriteriaOperator.EQUALS, sessionUUID));
+         DeleteOutput deleted       = new DeleteAction().execute(new DeleteInput(metaData.getSessionTableName()).withQueryFilter(sessionFilter));
+         if(CollectionUtils.nullSafeHasContents(deleted.getRecordsWithErrors())
+            || CollectionUtils.nullSafeHasContents(new QueryAction().execute(new QueryInput(metaData.getSessionTableName()).withFilter(sessionFilter.clone())).getRecords()))
+         {
+            throw (new QException("Session invalidation failed"));
+         }
          forgetValidation(sessionUUID);
       }
       catch(Exception e)
       {
-         LOG.warn("Error deleting session at logout", e);
+         LOG.warn("Session invalidation failed during logout", logPair("exceptionClass", e.getClass().getSimpleName()));
+         throw (new IllegalStateException("Session invalidation failed"));
       }
       finally
       {
@@ -948,6 +986,57 @@ public class TableBasedAuthenticationModule implements QAuthenticationModuleInte
          }
          return bytes;
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** Server-mediated terminal login: a new session row (new uuid) for the
+    ** approving session's user, so ending either session never ends the other.
+    *******************************************************************************/
+   @Override
+   public QSession createTerminalSession(QInstance qInstance, QSession approvingSession) throws QAuthenticationException
+   {
+      TableBasedAuthenticationMetaData metaData = (TableBasedAuthenticationMetaData) qInstance.getAuthentication();
+      if(approvingSession == null || !StringUtils.hasContent(approvingSession.getUuid()))
+      {
+         throw (new QAuthenticationException("A stored session is required to approve a terminal login."));
+      }
+
+      QSession contextSessionBefore = QContext.getQSession();
+      String   newUuid              = UUID.randomUUID().toString();
+      try
+      {
+         QContext.setQSession(chickenAndEggSession);
+         QRecord approvingRow = new GetAction().executeForRecord(new GetInput(metaData.getSessionTableName())
+            .withUniqueKey(Map.of(metaData.getSessionTableUuidField(), approvingSession.getUuid())));
+         if(approvingRow == null)
+         {
+            throw (new QAuthenticationException("Session not found."));
+         }
+
+         InsertOutput insertOutput = new InsertAction().execute(new InsertInput(metaData.getSessionTableName()).withRecords(List.of(new QRecord()
+            .withValue(metaData.getSessionTableUuidField(), newUuid)
+            .withValue(metaData.getSessionTableAccessTimestampField(), Instant.now())
+            .withValue(metaData.getSessionTableUserIdField(), approvingRow.getValue(metaData.getSessionTableUserIdField())))));
+         if(CollectionUtils.nullSafeHasContents(insertOutput.getRecords().get(0).getErrors()))
+         {
+            throw (new QAuthenticationException("Could not create a terminal session."));
+         }
+      }
+      catch(QAuthenticationException e)
+      {
+         throw (e);
+      }
+      catch(QException e)
+      {
+         throw (new QAuthenticationException("Could not create a terminal session.", e));
+      }
+      finally
+      {
+         QContext.setQSession(contextSessionBefore);
+      }
+      return (createSession(qInstance, Map.of(SESSION_UUID_KEY, newUuid)));
    }
 
 }

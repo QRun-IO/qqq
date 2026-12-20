@@ -48,6 +48,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.dashboard.QWidgetMetaDataInterface;
 import com.kingsrook.qqq.backend.core.model.metadata.layout.QAppMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.ClientChannelsMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.permissions.DeclaredPermissionsMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.DenyBehavior;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.MetaDataWithName;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.MetaDataWithPermissionRules;
@@ -145,8 +146,16 @@ public class PermissionsHelper
     *******************************************************************************/
    public static String getTablePermissionName(String tableName, TablePermissionSubType permissionSubType)
    {
-      QInstance        qInstance          = QContext.getQInstance();
-      QPermissionRules rules              = getEffectivePermissionRules(qInstance.getTable(tableName), qInstance);
+      QInstance      qInstance = QContext.getQInstance();
+      QTableMetaData table     = qInstance.getTable(tableName);
+
+      //////////////////////////////////////////////////////////////////////////
+      // a reference to a table that isn't in the instance (e.g., a widget    //
+      // that uses the permission of a table from an optional module that     //
+      // isn't installed) has no rules - so it gets the standard name rather  //
+      // than an NPE                                                          //
+      //////////////////////////////////////////////////////////////////////////
+      QPermissionRules rules              = table == null ? null : getEffectivePermissionRules(table, qInstance);
       String           permissionBaseName = getEffectivePermissionBaseName(rules, tableName);
       return (getPermissionName(permissionBaseName, permissionSubType));
    }
@@ -297,6 +306,33 @@ public class PermissionsHelper
             return getPermissionDeniedCheckResult(rules);
          }
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** An input of the kind the action itself would use - insert, edit and delete
+    ** take their write input, read takes a query - for callers that check a table
+    ** permission on behalf of an action they are not running (bulk processes, use
+    ** the table's permission). A table's custom permission checker can then tell
+    ** what is being asked, as it can for the real action.
+    *******************************************************************************/
+   public static AbstractTableActionInput tableActionInputFor(String tableName, TablePermissionSubType permissionSubType)
+   {
+      if(permissionSubType == null)
+      {
+         AbstractTableActionInput untyped = new AbstractTableActionInput();
+         untyped.setTableName(tableName);
+         return (untyped);
+      }
+
+      return (switch(permissionSubType)
+      {
+         case INSERT -> new com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput(tableName);
+         case EDIT -> new com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput(tableName);
+         case DELETE -> new com.kingsrook.qqq.backend.core.model.actions.tables.delete.DeleteInput(tableName);
+         case READ -> new com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput(tableName);
+      });
    }
 
 
@@ -555,6 +591,12 @@ public class PermissionsHelper
          }
       }
 
+      DeclaredPermissionsMetaData declaredPermissions = DeclaredPermissionsMetaData.of(instance);
+      if(declaredPermissions != null)
+      {
+         rs.addAll(declaredPermissions.getPermissions());
+      }
+
       return (rs);
    }
 
@@ -574,8 +616,14 @@ public class PermissionsHelper
          CustomPermissionChecker customPermissionChecker = QCodeLoader.getAdHoc(CustomPermissionChecker.class, rules.getCustomPermissionChecker());
          if(customPermissionChecker.handlesBuildAvailablePermission())
          {
-            AvailablePermission availablePermission = customPermissionChecker.buildAvailablePermission(rules, permissionSubType, baseName, metaDataWithName, objectType);
-            CollectionUtils.addIfNotNull(rs, availablePermission);
+            Collection<AvailablePermission> availablePermissions = customPermissionChecker.buildAvailablePermissions(rules, permissionSubType, baseName, metaDataWithName, objectType);
+            if(availablePermissions != null)
+            {
+               for(AvailablePermission availablePermission : availablePermissions)
+               {
+                  CollectionUtils.addIfNotNull(rs, availablePermission);
+               }
+            }
             return;
          }
       }
@@ -637,8 +685,14 @@ public class PermissionsHelper
          {
             try
             {
+               ///////////////////////////////////////////////////////////////////////////////////////
+               // whether to list the object is asked as a READ of a table, and as has-access of   //
+               // anything else, whatever the level of the rules (the level names permissions; the //
+               // checker decides without them)                                                    //
+               ///////////////////////////////////////////////////////////////////////////////////////
+               PermissionSubType askedSubType = metaDataWithPermissionRules instanceof QTableMetaData ? TablePermissionSubType.READ : PrivatePermissionSubType.HAS_ACCESS;
                CustomPermissionChecker customPermissionChecker = QCodeLoader.getAdHoc(CustomPermissionChecker.class, rules.getCustomPermissionChecker());
-               customPermissionChecker.checkPermissionsThrowing(actionInput, metaDataWithPermissionRules);
+               customPermissionChecker.checkPermissionsThrowing(actionInput, metaDataWithPermissionRules, askedSubType);
                return (PermissionCheckResult.ALLOW);
             }
             catch(QPermissionDeniedException e)
@@ -759,7 +813,7 @@ public class PermissionsHelper
          // todo - avoid stack overflows if this custom checker comes back through here somehow... //
          ////////////////////////////////////////////////////////////////////////////////////////////
          CustomPermissionChecker customPermissionChecker = QCodeLoader.getAdHoc(CustomPermissionChecker.class, effectivePermissionRules.getCustomPermissionChecker());
-         customPermissionChecker.checkPermissionsThrowing(actionInput, metaDataWithPermissionRules);
+         customPermissionChecker.checkPermissionsThrowing(actionInput, metaDataWithPermissionRules, permissionSubType);
          return;
       }
 
@@ -842,8 +896,7 @@ public class PermissionsHelper
     *******************************************************************************/
    private static boolean isWriteSubType(PermissionSubType permissionSubType)
    {
-      return (permissionSubType == TablePermissionSubType.INSERT || permissionSubType == TablePermissionSubType.EDIT
-         || permissionSubType == TablePermissionSubType.DELETE || permissionSubType == PrivatePermissionSubType.WRITE);
+      return (permissionSubType != null && permissionSubType.isWrite());
    }
 
 

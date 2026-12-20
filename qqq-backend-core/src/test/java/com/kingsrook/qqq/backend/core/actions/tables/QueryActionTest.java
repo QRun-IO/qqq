@@ -38,6 +38,7 @@ import com.kingsrook.qqq.backend.core.actions.metadata.personalization.TableMeta
 import com.kingsrook.qqq.backend.core.actions.reporting.RecordPipe;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.QueryStatManager;
 import com.kingsrook.qqq.backend.core.context.QContext;
+import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.model.actions.metadata.personalization.TableMetaDataPersonalizerInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
@@ -995,5 +996,31 @@ class QueryActionTest extends BaseTest
          records.get(records.size() - 1).getValues().remove("orderId");
          return records;
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** Negative skip/limit are rejected the same way for every backend, and a
+    ** skip-only window skips in the memory backend (#529).
+    *******************************************************************************/
+   @Test
+   void testQueryWindows() throws QException
+   {
+      new InsertAction().execute(new InsertInput(TestUtils.TABLE_NAME_PERSON_MEMORY).withRecords(List.of(
+         new QRecord().withValue("firstName", "A"),
+         new QRecord().withValue("firstName", "B"),
+         new QRecord().withValue("firstName", "C"))));
+
+      assertThatThrownBy(() -> QueryAction.execute(TestUtils.TABLE_NAME_PERSON_MEMORY, new QQueryFilter().withSkip(-1)))
+         .isInstanceOf(QBadRequestException.class)
+         .hasMessageContaining("skip");
+      assertThatThrownBy(() -> QueryAction.execute(TestUtils.TABLE_NAME_PERSON_MEMORY, new QQueryFilter().withLimit(-1)))
+         .isInstanceOf(QBadRequestException.class)
+         .hasMessageContaining("limit");
+
+      assertEquals(List.of("B", "C"), QueryAction.execute(TestUtils.TABLE_NAME_PERSON_MEMORY, new QQueryFilter().withOrderBy(new QFilterOrderBy("firstName")).withSkip(1))
+         .stream().map(r -> r.getValueString("firstName")).toList());
+      assertEquals(0, QueryAction.execute(TestUtils.TABLE_NAME_PERSON_MEMORY, new QQueryFilter().withLimit(0)).size());
    }
 }

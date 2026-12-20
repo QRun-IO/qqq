@@ -103,6 +103,35 @@ public enum ReportFormat
 
 
    /*******************************************************************************
+    ** Like fromString, but only for formats that produce a downloadable file
+    ** (i.e., that have a mime type and extension) - for HTTP routes that stream a
+    ** report or export as a file.  An in-memory-only format such as LIST_OF_MAPS
+    ** is reported as unsupported (a client error), never resolved.
+    *******************************************************************************/
+   public static ReportFormat fromFileFormatString(String format) throws QUserFacingException
+   {
+      ReportFormat reportFormat = fromString(format);
+      if(!reportFormat.getIsFileFormat())
+      {
+         throw (new QUserFacingException("Unsupported report format: " + format + "."));
+      }
+      return (reportFormat);
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether this format produces a downloadable file (has a mime type and
+    ** extension), as opposed to an in-memory result.
+    *******************************************************************************/
+   public boolean getIsFileFormat()
+   {
+      return (mimeType != null && extension != null);
+   }
+
+
+
+   /*******************************************************************************
     ** Getter for maxRows
     **
     *******************************************************************************/

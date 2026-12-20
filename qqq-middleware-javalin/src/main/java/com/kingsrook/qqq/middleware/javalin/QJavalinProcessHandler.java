@@ -25,7 +25,6 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.PipedOutputStream;
 import java.io.Serializable;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -126,10 +125,15 @@ public class QJavalinProcessHandler
          {
             path("/{processName}", () ->
             {
-               get("/init", QJavalinProcessHandler::processInit);
+               /////////////////////////////////////////////////////////////////////
+               // starting, running and cancelling a process change server state: //
+               // POST only, so the CSRF guard (which ignores safe methods) always //
+               // sees them; a GET is refused with 405 and Allow: POST             //
+               /////////////////////////////////////////////////////////////////////
+               get("/init", QJavalinProcessHandler::methodNotAllowedUsePost);
                post("/init", QJavalinProcessHandler::processInit);
 
-               get("/run", QJavalinProcessHandler::processRun);
+               get("/run", QJavalinProcessHandler::methodNotAllowedUsePost);
                post("/run", QJavalinProcessHandler::processRun);
 
                path("/{processUUID}", () ->
@@ -137,7 +141,8 @@ public class QJavalinProcessHandler
                   post("/step/{step}", QJavalinProcessHandler::processStep);
                   get("/status/{jobUUID}", QJavalinProcessHandler::processStatus);
                   get("/records", QJavalinProcessHandler::processRecords);
-                  get("/cancel", QJavalinProcessHandler::processCancel);
+                  get("/cancel", QJavalinProcessHandler::methodNotAllowedUsePost);
+                  post("/cancel", QJavalinProcessHandler::processCancel);
                });
 
                get("/possibleValues/{fieldName}", QJavalinProcessHandler::possibleValues);
@@ -156,6 +161,20 @@ public class QJavalinProcessHandler
             });
          });
       });
+   }
+
+
+
+   /*******************************************************************************
+    ** Refuse a GET to a state-changing legacy process route: 405 with
+    ** {@code Allow: POST}, before any session or process work happens.
+    *******************************************************************************/
+   static void methodNotAllowedUsePost(Context context)
+   {
+      context.status(HttpStatus.METHOD_NOT_ALLOWED_405);
+      context.header("Allow", "POST");
+      context.contentType("application/json");
+      context.result(JsonUtils.toJson(Map.of("error", "Method Not Allowed: use POST")));
    }
 
 
@@ -251,7 +270,7 @@ public class QJavalinProcessHandler
             }
          }
 
-         UnsafeFunction<PipedOutputStream, GenerateReportAction, Exception> preAction = (PipedOutputStream pos) ->
+         UnsafeFunction<OutputStream, GenerateReportAction, Exception> preAction = (OutputStream pos) ->
          {
             reportInput.getReportDestination().setReportOutputStream(pos);
 
@@ -360,6 +379,7 @@ public class QJavalinProcessHandler
    {
       Map<String, Object> resultForCaller    = new HashMap<>();
       Exception           returningException = null;
+      boolean             respondedWithError = false;
 
       String processName = context.pathParam("processName");
 
@@ -437,6 +457,15 @@ public class QJavalinProcessHandler
          });
          OneTimeSecretHandoff.take(handoffKey);
 
+         ///////////////////////////////////////////////////////////////////////
+         // an authentication / permission failure inside the process (even   //
+         // wrapped) is a 401 / 403, never an ordinary process result         //
+         ///////////////////////////////////////////////////////////////////////
+         if(runProcessOutput.getException().isPresent() && QJavalinUtils.authenticationOrPermissionStatus(runProcessOutput.getException().get()) != null)
+         {
+            throw (runProcessOutput.getException().get());
+         }
+
          LOG.debug("Process result error? " + runProcessOutput.getException());
          for(QFieldMetaData outputField : QJavalinImplementation.qInstance.getProcess(runProcessInput.getProcessName()).getOutputFields())
          {
@@ -462,30 +491,24 @@ public class QJavalinProcessHandler
          // so frontends can refuse or send the user to sign in                      //
          //////////////////////////////////////////////////////////////////////////////
          returningException = e;
+         respondedWithError = true;
          QJavalinImplementation.handleException(context, e);
       }
       catch(Exception e)
       {
-         ///////////////////////////////////////////////////////////////////////////////////////
-         // Preserve request-validation status while ordinary process errors retain HTTP 200. //
-         ///////////////////////////////////////////////////////////////////////////////////////
-         QBadRequestException badRequest = ExceptionUtils.findClassInRootChain(e, QBadRequestException.class);
-         BadMessageException badMessage = ExceptionUtils.findClassInRootChain(e, BadMessageException.class);
-         HttpResponseException httpResponse = ExceptionUtils.findClassInRootChain(e, HttpResponseException.class);
-         if(badRequest != null)
-         {
-            context.status(HttpStatus.BAD_REQUEST_400);
-         }
-         else if(badMessage != null)
-         {
-            context.status(badMessage.getCode());
-         }
-         else if(httpResponse != null)
-         {
-            context.status(httpResponse.getStatus());
-         }
          returningException = e;
-         serializeRunProcessExceptionForCaller(resultForCaller, e);
+         if(QJavalinUtils.authenticationOrPermissionStatus(e) != null)
+         {
+            ////////////////////////////////////////////////////////////////////
+            // a wrapped authentication / permission failure: 401 / 403 too  //
+            ////////////////////////////////////////////////////////////////////
+            respondedWithError = true;
+            QJavalinImplementation.handleException(context, e);
+         }
+         else
+         {
+            handleOrdinaryProcessException(context, resultForCaller, e);
+         }
       }
 
       if(returningException != null)
@@ -497,6 +520,11 @@ public class QJavalinProcessHandler
          QJavalinAccessLogger.logEndSuccess();
       }
 
+      if(respondedWithError)
+      {
+         return;
+      }
+
       ///////////////////////////////////////////////////////////////////////////////////
       // Note:  originally we did not have this serializationInclusion:ALWAYS here -   //
       // which meant that null and empty values from backend would not go to frontend, //
@@ -505,6 +533,52 @@ public class QJavalinProcessHandler
       // negative side-effects - but be aware.                                         //
       // One could imagine that we'd need this to be configurable in the future?       //
       ///////////////////////////////////////////////////////////////////////////////////
+      writeProcessResult(context, resultForCaller, processName, processUUID);
+   }
+
+
+
+   /*******************************************************************************
+    ** An ordinary (non-auth) process exception: request-validation statuses are
+    ** preserved, other process errors keep HTTP 200 with an error in the body.
+    *******************************************************************************/
+   private static void handleOrdinaryProcessException(Context context, Map<String, Object> resultForCaller, Exception e)
+   {
+      ///////////////////////////////////////////////////////////////////////////////////////
+      // Preserve request-validation status while ordinary process errors retain HTTP 200. //
+      ///////////////////////////////////////////////////////////////////////////////////////
+      QBadRequestException badRequest = ExceptionUtils.findClassInRootChain(e, QBadRequestException.class);
+      BadMessageException badMessage = ExceptionUtils.findClassInRootChain(e, BadMessageException.class);
+      HttpResponseException httpResponse = ExceptionUtils.findClassInRootChain(e, HttpResponseException.class);
+      // Jetty may fail multipart cleanup after writing the response. Do not
+      // advertise a reusable HTTP/1.1 connection that it will then close.
+      if(badMessage != null && badMessage.getCode() == 400 && context.isMultipartFormData()
+         && "HTTP/1.1".equals(context.req().getProtocol()))
+      {
+         context.header("Connection", "close");
+      }
+      if(badRequest != null)
+      {
+         context.status(HttpStatus.BAD_REQUEST_400);
+      }
+      else if(badMessage != null)
+      {
+         context.status(badMessage.getCode());
+      }
+      else if(httpResponse != null)
+      {
+         context.status(httpResponse.getStatus());
+      }
+      serializeRunProcessExceptionForCaller(resultForCaller, e);
+   }
+
+
+
+   /*******************************************************************************
+    ** Write the process result map (nulls included) as the response body.
+    *******************************************************************************/
+   private static void writeProcessResult(Context context, Map<String, Object> resultForCaller, String processName, String processUUID)
+   {
       try
       {
          String json = JsonUtils.toJsonWithMapper(resultForCaller, mapper ->
@@ -846,6 +920,15 @@ public class QJavalinProcessHandler
                ///////////////////////////////////////////////////////////////////////////////////////////////////////////
                if(jobStatus.getCaughtException() != null)
                {
+                  ////////////////////////////////////////////////////////////////
+                  // an authentication / permission failure (even wrapped) is a //
+                  // 401 / 403, never an ordinary process result                //
+                  ////////////////////////////////////////////////////////////////
+                  if(QJavalinUtils.authenticationOrPermissionStatus(jobStatus.getCaughtException()) != null)
+                  {
+                     QJavalinImplementation.handleException(context, jobStatus.getCaughtException());
+                     return;
+                  }
                   serializeRunProcessExceptionForCaller(resultForCaller, jobStatus.getCaughtException());
                }
             }

@@ -96,7 +96,11 @@ public class QuartzJobRunner implements Job
       }
       catch(Exception e)
       {
+         //////////////////////////////////////////////////////////////////////////
+         // log - and throw, so Quartz (and its job listeners) see the failure. //
+         //////////////////////////////////////////////////////////////////////////
          LOG.warn("Error running QuartzJob", e, logPair("name", name), logPair("type", schedulableType == null ? null : schedulableType.getName()), logPair("params", params));
+         throw (new JobExecutionException(e, false));
       }
       finally
       {

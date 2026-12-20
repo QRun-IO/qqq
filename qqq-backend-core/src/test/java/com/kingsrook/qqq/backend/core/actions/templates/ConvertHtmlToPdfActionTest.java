@@ -21,21 +21,19 @@
 package com.kingsrook.qqq.backend.core.actions.templates;
 
 
-import java.io.FileOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Map;
 import com.kingsrook.qqq.backend.core.BaseTest;
-import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.model.actions.templates.ConvertHtmlToPdfInput;
 import com.kingsrook.qqq.backend.core.model.actions.templates.RenderTemplateInput;
 import com.kingsrook.qqq.backend.core.model.actions.templates.RenderTemplateOutput;
-import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.templates.TemplateType;
-import com.kingsrook.qqq.backend.core.utils.LocalMacDevUtils;
 import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 
 /*******************************************************************************
@@ -50,8 +48,6 @@ class ConvertHtmlToPdfActionTest extends BaseTest
    @Test
    void test() throws QException, IOException
    {
-      QInstance instance = QContext.getQInstance();
-
       RenderTemplateInput renderTemplateInput = new RenderTemplateInput();
       renderTemplateInput.setCode("""
          <html>
@@ -92,24 +88,15 @@ class ConvertHtmlToPdfActionTest extends BaseTest
       ConvertHtmlToPdfInput input = new ConvertHtmlToPdfInput();
       input.setHtml(renderTemplateOutput.getResult());
 
-      OutputStream outputStream = new FileOutputStream("/tmp/file.pdf");
+      ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
       input.setOutputStream(outputStream);
 
       String resourceDir = "src/test/resources/actions/templates";
       input.withCustomFont("SF-Pro", Path.of(resourceDir + "/fonts/SF-Pro-Rounded-Regular.otf"));
-      input.withCustomFont("Helvetica", Path.of(resourceDir + "/fonts/Helvetica.ttc"));
+      // Helvetica uses the PDF standard font. The SF-Pro paragraph exercises the custom font path.
       input.withBasePath(Path.of(resourceDir));
 
       new ConvertHtmlToPdfAction().execute(input);
-      System.out.println("Wrote /tmp/file.pdf");
-
-      outputStream.close();
-
-      /////////////////////////////////////////////////////////////////////////
-      // for local dev on a mac, turn this on to auto-open the generated PDF //
-      /////////////////////////////////////////////////////////////////////////
-      // LocalMacDevUtils.mayOpenFiles = true;
-      LocalMacDevUtils.openFile("/tmp/file.pdf");
+      assertEquals("%PDF-", new String(outputStream.toByteArray(), 0, 5, StandardCharsets.US_ASCII));
    }
-
 }

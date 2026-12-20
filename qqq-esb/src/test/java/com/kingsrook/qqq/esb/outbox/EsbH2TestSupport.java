@@ -120,6 +120,7 @@ public final class EsbH2TestSupport
                lease_expires_at TIMESTAMP,
                last_error VARCHAR(100000),
                created_at TIMESTAMP NOT NULL,
+               modify_date TIMESTAMP,
                sent_at TIMESTAMP
             )""");
          QueryManager.executeUpdate(connection, """
@@ -129,6 +130,8 @@ public final class EsbH2TestSupport
                trigger_name VARCHAR(250) NOT NULL,
                message_id VARCHAR(250) NOT NULL,
                processed_at TIMESTAMP NOT NULL,
+               create_date TIMESTAMP,
+               modify_date TIMESTAMP,
                UNIQUE (trigger_name, message_id)
             )""");
          QueryManager.executeUpdate(connection, "DELETE FROM h2_order");

@@ -93,7 +93,7 @@ public class OAuth2BearerTokenVerifier
 {
    private static final QLogger LOG = QLogger.getLogger(OAuth2BearerTokenVerifier.class);
 
-   public static final int MAX_TOKEN_LENGTH       = 16_384;
+   public static final int MAX_TOKEN_LENGTH       = OAuth2AuthenticationMetaData.DEFAULT_BEARER_TOKEN_MAX_LENGTH;
    public static final int MAX_CLOCK_SKEW_SECONDS = 30;
 
    public static final String REJECTED_MESSAGE = "Bearer token rejected";
@@ -208,7 +208,12 @@ public class OAuth2BearerTokenVerifier
    {
       try
       {
-         if(token == null || token.isBlank() || token.length() > MAX_TOKEN_LENGTH)
+         ////////////////////////////////////////////////////////////////////////////////////
+         // the length cap is per app (bearerTokenMaxLength, default MAX_TOKEN_LENGTH): an //
+         // app whose tokens carry large claims raises it along with its header limits.   //
+         ////////////////////////////////////////////////////////////////////////////////////
+         int maxLength = metaData == null || metaData.getBearerTokenMaxLength() == null ? MAX_TOKEN_LENGTH : metaData.getBearerTokenMaxLength();
+         if(token == null || token.isBlank() || token.length() > maxLength)
          {
             throw (new IllegalArgumentException("missing or oversized token"));
          }

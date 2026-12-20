@@ -1,0 +1,248 @@
+-- QQQ core (qqq-backend-core, qqq-esb, qqq-middleware-api, qqq-backend-module-api): standard dates on core's tables, for PostgreSQL.
+--
+-- RUN THIS BEFORE DEPLOYING THE RELEASE. An application that starts this core against a database without these
+-- columns refuses to start and names the missing columns (StandardDateColumnsCheck). An application that
+-- bypasses that check (it starts some other way than QApplicationJavalinServer) does not fail cleanly on the
+-- missing columns: an audit that cannot be inserted is logged and dropped, and inside a caller's transaction
+-- the failed audit insert aborts the PostgreSQL transaction, so the caller's own write is not stored although
+-- the caller was told it succeeded.
+--
+-- What it does, per table:
+--   1. adds create_date and/or modify_date, nullable and with no default (a catalog change only);
+--   2. gives the columns a default of the current time, for rows written from then on by the PREVIOUS release,
+--      which never names them - so both releases can run against the database while a rolling deployment
+--      finishes;
+--   3. fills the rows that have no value yet from the table's own time where it has one, otherwise with the
+--      time of the migration.
+--
+-- It can be run again, and resumed. ADD COLUMN IF NOT EXISTS and SET DEFAULT repeat harmlessly, and every UPDATE
+-- touches only rows whose new column is still NULL: never a row that either release wrote after step 2. No
+-- table is rewritten (no ALTER here carries a default that must be written into existing rows). An UPDATE
+-- takes row locks only, but writes every row it fills: on a very large table run it in primary-key ranges by
+-- appending "AND id BETWEEN <from> AND <to>" (stop and continue at will), or leave it out - those rows then
+-- have no dates.
+--
+-- Locks. Each ALTER needs a brief ACCESS EXCLUSIVE lock. lock_timeout below makes an ALTER that cannot get it
+-- within five seconds fail instead of queueing in front of the application's own statements. Nothing was
+-- changed by a statement that failed that way: run the script again.
+--
+-- Names. Tables and columns are written as an application gets them when it derives snake_case names from
+-- QQQ's table and field names (auditDetail -> audit_detail, createDate -> create_date). An application that
+-- does not derive names uses the field names as column names; each block says so. An application that gave a
+-- table another name (a prefix, for example) uses its own name.
+--
+-- Type. Each block names the column whose type the new columns take. TIMESTAMP (without time zone) holding
+-- UTC is written throughout, with the default (now() AT TIME ZONE 'UTC'). Where the named column is
+-- TIMESTAMPTZ, write TIMESTAMPTZ and DEFAULT now() in that block instead. QQQ reads and writes both.
+--
+-- Skip the block of a table the application does not have.
+--
+-- The next line is for psql (stop at the first error). Another runner stops on an error itself: leave it out.
+\set ON_ERROR_STOP on
+SET lock_timeout = '5s';
+
+-- -------------------------------------------------------------------------------------------------------------
+-- Step 1 of 2. The audit tables (AuditsMetaDataProvider), on their own: commit this step before the next.
+-- audit_table and audit_user already have both columns.
+--
+-- An application that refuses UPDATE on audit and audit_detail (a write-once, tamper-evident audit store, for
+-- example with a BEFORE UPDATE guard) cannot run the two UPDATEs of this step, and where they run in one
+-- transaction with the ALTERs the refusal rolls the ALTERs back too. Such an application runs, in place of this
+-- whole step, only (and commits):
+--    ALTER TABLE audit ADD COLUMN IF NOT EXISTS create_date TIMESTAMP DEFAULT (now() AT TIME ZONE 'UTC'), ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP DEFAULT (now() AT TIME ZONE 'UTC');
+--    ALTER TABLE audit_detail ADD COLUMN IF NOT EXISTS create_date TIMESTAMP DEFAULT (now() AT TIME ZONE 'UTC'), ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP DEFAULT (now() AT TIME ZONE 'UTC');
+-- Its existing rows then show the time of the migration in both columns (the default is kept once in the catalog;
+-- no row is written). "timestamp" remains the time of each event.
+-- -------------------------------------------------------------------------------------------------------------
+
+-- audit: createDate, modifyDate. (Without derived names: table "audit", columns "createDate", "modifyDate".)
+-- An audit row is written once: both dates are when it was written. "timestamp" stays the time of the event.
+-- Type: the type of audit."timestamp", so that the dates of the table are one type and the copy below is exact;
+-- TIMESTAMP is written.
+ALTER TABLE audit ADD COLUMN IF NOT EXISTS create_date TIMESTAMP, ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE audit ALTER COLUMN create_date SET DEFAULT (now() AT TIME ZONE 'UTC'), ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE audit SET create_date = COALESCE(create_date, "timestamp", (now() AT TIME ZONE 'UTC')), modify_date = COALESCE(modify_date, "timestamp", (now() AT TIME ZONE 'UTC')) WHERE create_date IS NULL OR modify_date IS NULL;
+
+-- audit_detail: createDate, modifyDate. (Without derived names: table "auditDetail", columns "createDate", "modifyDate", and "auditId" for audit_id.)
+-- A detail has no time of its own: it takes its audit's.
+-- Type: the type of audit."timestamp", so that the dates of the table are one type and the copy below is exact;
+-- TIMESTAMP is written.
+ALTER TABLE audit_detail ADD COLUMN IF NOT EXISTS create_date TIMESTAMP, ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE audit_detail ALTER COLUMN create_date SET DEFAULT (now() AT TIME ZONE 'UTC'), ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE audit_detail SET create_date = COALESCE(create_date, (SELECT audit."timestamp" FROM audit WHERE audit.id = audit_detail.audit_id), (now() AT TIME ZONE 'UTC')), modify_date = COALESCE(modify_date, (SELECT audit."timestamp" FROM audit WHERE audit.id = audit_detail.audit_id), (now() AT TIME ZONE 'UTC')) WHERE create_date IS NULL OR modify_date IS NULL;
+
+-- -------------------------------------------------------------------------------------------------------------
+-- Step 2 of 2. Everything else.
+--
+-- Durable jobs (DurableJobsMetaDataProvider). jobs_job, jobs_chunk and jobs_effect already have both columns.
+-- -------------------------------------------------------------------------------------------------------------
+
+-- jobs_event: modifyDate. (Without derived names: columns "modifyDate", "createDate".)
+-- The jobs kernel's strict admission (transactionalAdmissionEnabled) accepts only a zone-less TIMESTAMP here.
+-- Core's own PostgreSQL test schema declares the jobs tables' dates TIMESTAMPTZ; an application that did the same
+-- (and does not use strict admission) keeps to that.
+-- Type: the type of jobs_event.create_date, so that the dates of the table are one type and the copy below is exact;
+-- TIMESTAMP is written.
+ALTER TABLE jobs_event ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE jobs_event ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE jobs_event SET modify_date = COALESCE(modify_date, create_date, (now() AT TIME ZONE 'UTC')) WHERE modify_date IS NULL;
+
+-- jobs_row_error: modifyDate. (Without derived names: columns "modifyDate", "createDate".)
+-- Type: the type of jobs_row_error.create_date, so that the dates of the table are one type and the copy below is exact;
+-- TIMESTAMP is written.
+ALTER TABLE jobs_row_error ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE jobs_row_error ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE jobs_row_error SET modify_date = COALESCE(modify_date, create_date, (now() AT TIME ZONE 'UTC')) WHERE modify_date IS NULL;
+
+-- jobs_upload: modifyDate. (Without derived names: columns "modifyDate", "createDate".)
+-- Type: the type of jobs_upload.create_date, so that the dates of the table are one type and the copy below is exact;
+-- TIMESTAMP is written.
+ALTER TABLE jobs_upload ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE jobs_upload ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE jobs_upload SET modify_date = COALESCE(modify_date, create_date, (now() AT TIME ZONE 'UTC')) WHERE modify_date IS NULL;
+
+-- jobs_log: createDate, modifyDate. (Without derived names: columns "createDate", "modifyDate", "loggedAt".)
+-- Type: the type of jobs_log.logged_at, so that the dates of the table are one type and the copy below is exact;
+-- TIMESTAMP is written.
+ALTER TABLE jobs_log ADD COLUMN IF NOT EXISTS create_date TIMESTAMP, ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE jobs_log ALTER COLUMN create_date SET DEFAULT (now() AT TIME ZONE 'UTC'), ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE jobs_log SET create_date = COALESCE(create_date, logged_at, (now() AT TIME ZONE 'UTC')), modify_date = COALESCE(modify_date, logged_at, (now() AT TIME ZONE 'UTC')) WHERE create_date IS NULL OR modify_date IS NULL;
+
+-- jobs_worker: createDate, modifyDate. (Without derived names: columns "createDate", "modifyDate", "startedAt", "heartbeatAt".)
+-- Type: the type of jobs_worker.started_at, so that the dates of the table are one type and the copy below is exact;
+-- TIMESTAMP is written.
+ALTER TABLE jobs_worker ADD COLUMN IF NOT EXISTS create_date TIMESTAMP, ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE jobs_worker ALTER COLUMN create_date SET DEFAULT (now() AT TIME ZONE 'UTC'), ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE jobs_worker SET create_date = COALESCE(create_date, started_at, (now() AT TIME ZONE 'UTC')), modify_date = COALESCE(modify_date, COALESCE(heartbeat_at, started_at), (now() AT TIME ZONE 'UTC')) WHERE create_date IS NULL OR modify_date IS NULL;
+
+-- -------------------------------------------------------------------------------------------------------------
+-- Health (HealthMetaDataProvider). The provider names these columns itself: create_date and modify_date whether
+-- or not the application derives names.
+-- -------------------------------------------------------------------------------------------------------------
+
+-- health_check: createDate, modifyDate.
+-- A check has no creation time of its own: create_date is the migration's.
+-- Type: the type of health_check.last_run_at, so that the dates of the table are one type and the copy below is exact;
+-- TIMESTAMP is written.
+ALTER TABLE health_check ADD COLUMN IF NOT EXISTS create_date TIMESTAMP, ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE health_check ALTER COLUMN create_date SET DEFAULT (now() AT TIME ZONE 'UTC'), ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE health_check SET create_date = COALESCE(create_date, (now() AT TIME ZONE 'UTC')), modify_date = COALESCE(modify_date, last_run_at, (now() AT TIME ZONE 'UTC')) WHERE create_date IS NULL OR modify_date IS NULL;
+
+-- health_check_result: createDate, modifyDate.
+-- Type: the type of health_check_result.started_at, so that the dates of the table are one type and the copy below is exact;
+-- TIMESTAMP is written.
+ALTER TABLE health_check_result ADD COLUMN IF NOT EXISTS create_date TIMESTAMP, ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE health_check_result ALTER COLUMN create_date SET DEFAULT (now() AT TIME ZONE 'UTC'), ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE health_check_result SET create_date = COALESCE(create_date, started_at, (now() AT TIME ZONE 'UTC')), modify_date = COALESCE(modify_date, COALESCE(finished_at, started_at), (now() AT TIME ZONE 'UTC')) WHERE create_date IS NULL OR modify_date IS NULL;
+
+-- health_component: createDate, modifyDate.
+-- A component has no creation time of its own: create_date is the migration's.
+-- Type: the type of health_component.updated_at, so that the dates of the table are one type and the copy below is exact;
+-- TIMESTAMP is written.
+ALTER TABLE health_component ADD COLUMN IF NOT EXISTS create_date TIMESTAMP, ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE health_component ALTER COLUMN create_date SET DEFAULT (now() AT TIME ZONE 'UTC'), ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE health_component SET create_date = COALESCE(create_date, (now() AT TIME ZONE 'UTC')), modify_date = COALESCE(modify_date, updated_at, (now() AT TIME ZONE 'UTC')) WHERE create_date IS NULL OR modify_date IS NULL;
+
+-- -------------------------------------------------------------------------------------------------------------
+-- ESB (qqq-esb: EsbOutboxTable, EsbProcessedMessageTable). The tables name these columns themselves. The same
+-- statements are Liquibase changesets qqq:esb-outbox-2 and qqq:esb-processed-message-2 in docs/esb/index.adoc.
+-- -------------------------------------------------------------------------------------------------------------
+
+-- esb_outbox: modifyDate.
+-- Its createDate field is the existing created_at column, which is not renamed: there is no create_date to add.
+-- Type: the type of esb_outbox.created_at, so that the dates of the table are one type and the copy below is exact;
+-- TIMESTAMP is written.
+ALTER TABLE esb_outbox ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE esb_outbox ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE esb_outbox SET modify_date = COALESCE(modify_date, COALESCE(sent_at, created_at), (now() AT TIME ZONE 'UTC')) WHERE modify_date IS NULL;
+
+-- esb_processed_message: createDate, modifyDate.
+-- Type: the type of esb_processed_message.processed_at, so that the dates of the table are one type and the copy below is exact;
+-- TIMESTAMP is written.
+ALTER TABLE esb_processed_message ADD COLUMN IF NOT EXISTS create_date TIMESTAMP, ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE esb_processed_message ALTER COLUMN create_date SET DEFAULT (now() AT TIME ZONE 'UTC'), ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE esb_processed_message SET create_date = COALESCE(create_date, processed_at, (now() AT TIME ZONE 'UTC')), modify_date = COALESCE(modify_date, processed_at, (now() AT TIME ZONE 'UTC')) WHERE create_date IS NULL OR modify_date IS NULL;
+
+-- -------------------------------------------------------------------------------------------------------------
+-- OAuth2 redirect state (RedirectStateMetaDataProducer; table redirectState).
+-- -------------------------------------------------------------------------------------------------------------
+
+-- redirect_state: modifyDate. (Without derived names: table "redirectState", columns "modifyDate", "createDate".)
+-- Type: the type of redirect_state.create_date, so that the dates of the table are one type and the copy below is exact;
+-- TIMESTAMP is written.
+ALTER TABLE redirect_state ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE redirect_state ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE redirect_state SET modify_date = COALESCE(modify_date, create_date, (now() AT TIME ZONE 'UTC')) WHERE modify_date IS NULL;
+
+-- -------------------------------------------------------------------------------------------------------------
+-- Output deliveries (DeliveryMetaDataProvider). Only an application that defines them has these tables.
+-- -------------------------------------------------------------------------------------------------------------
+
+-- output_delivery: createDate, modifyDate. (Without derived names: columns "createDate", "modifyDate", "lastDeliveredAt".)
+-- A delivery choice has no creation time of its own: create_date is the migration's.
+-- Type: the type of output_delivery.last_delivered_at, so that the dates of the table are one type and the copy below is exact;
+-- TIMESTAMP is written.
+ALTER TABLE output_delivery ADD COLUMN IF NOT EXISTS create_date TIMESTAMP, ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE output_delivery ALTER COLUMN create_date SET DEFAULT (now() AT TIME ZONE 'UTC'), ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE output_delivery SET create_date = COALESCE(create_date, (now() AT TIME ZONE 'UTC')), modify_date = COALESCE(modify_date, last_delivered_at, (now() AT TIME ZONE 'UTC')) WHERE create_date IS NULL OR modify_date IS NULL;
+
+-- delivery_log: createDate, modifyDate. (Without derived names: columns "createDate", "modifyDate", "createdAt", "deliveredAt".)
+-- Its createdAt field stays; the standard dates are added beside it.
+-- Type: the type of delivery_log.created_at, so that the dates of the table are one type and the copy below is exact;
+-- TIMESTAMP is written.
+ALTER TABLE delivery_log ADD COLUMN IF NOT EXISTS create_date TIMESTAMP, ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE delivery_log ALTER COLUMN create_date SET DEFAULT (now() AT TIME ZONE 'UTC'), ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE delivery_log SET create_date = COALESCE(create_date, created_at, (now() AT TIME ZONE 'UTC')), modify_date = COALESCE(modify_date, COALESCE(delivered_at, created_at), (now() AT TIME ZONE 'UTC')) WHERE create_date IS NULL OR modify_date IS NULL;
+
+-- -------------------------------------------------------------------------------------------------------------
+-- Query statistics (QueryStatMetaDataProvider). Only an application that defines them has these tables.
+-- -------------------------------------------------------------------------------------------------------------
+
+-- query_stat: createDate, modifyDate. (Without derived names: table "queryStat", columns "createDate", "modifyDate", "startTimestamp".)
+-- Type: the type of query_stat.start_timestamp, so that the dates of the table are one type and the copy below is exact;
+-- TIMESTAMP is written.
+ALTER TABLE query_stat ADD COLUMN IF NOT EXISTS create_date TIMESTAMP, ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE query_stat ALTER COLUMN create_date SET DEFAULT (now() AT TIME ZONE 'UTC'), ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE query_stat SET create_date = COALESCE(create_date, start_timestamp, (now() AT TIME ZONE 'UTC')), modify_date = COALESCE(modify_date, start_timestamp, (now() AT TIME ZONE 'UTC')) WHERE create_date IS NULL OR modify_date IS NULL;
+
+-- query_stat_join_table: createDate, modifyDate. (Without derived names: table "queryStatJoinTable", columns "createDate", "modifyDate", "queryStatId".)
+-- A child row takes its query statistic's time.
+-- Type: the type of query_stat.start_timestamp, so that the dates of the table are one type and the copy below is exact;
+-- TIMESTAMP is written.
+ALTER TABLE query_stat_join_table ADD COLUMN IF NOT EXISTS create_date TIMESTAMP, ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE query_stat_join_table ALTER COLUMN create_date SET DEFAULT (now() AT TIME ZONE 'UTC'), ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE query_stat_join_table SET create_date = COALESCE(create_date, (SELECT query_stat.start_timestamp FROM query_stat WHERE query_stat.id = query_stat_join_table.query_stat_id), (now() AT TIME ZONE 'UTC')), modify_date = COALESCE(modify_date, (SELECT query_stat.start_timestamp FROM query_stat WHERE query_stat.id = query_stat_join_table.query_stat_id), (now() AT TIME ZONE 'UTC')) WHERE create_date IS NULL OR modify_date IS NULL;
+
+-- query_stat_criteria_field: createDate, modifyDate. (Without derived names: table "queryStatCriteriaField", columns "createDate", "modifyDate", "queryStatId".)
+-- Type: the type of query_stat.start_timestamp, so that the dates of the table are one type and the copy below is exact;
+-- TIMESTAMP is written.
+ALTER TABLE query_stat_criteria_field ADD COLUMN IF NOT EXISTS create_date TIMESTAMP, ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE query_stat_criteria_field ALTER COLUMN create_date SET DEFAULT (now() AT TIME ZONE 'UTC'), ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE query_stat_criteria_field SET create_date = COALESCE(create_date, (SELECT query_stat.start_timestamp FROM query_stat WHERE query_stat.id = query_stat_criteria_field.query_stat_id), (now() AT TIME ZONE 'UTC')), modify_date = COALESCE(modify_date, (SELECT query_stat.start_timestamp FROM query_stat WHERE query_stat.id = query_stat_criteria_field.query_stat_id), (now() AT TIME ZONE 'UTC')) WHERE create_date IS NULL OR modify_date IS NULL;
+
+-- query_stat_order_by_field: createDate, modifyDate. (Without derived names: table "queryStatOrderByField", columns "createDate", "modifyDate", "queryStatId".)
+-- Type: the type of query_stat.start_timestamp, so that the dates of the table are one type and the copy below is exact;
+-- TIMESTAMP is written.
+ALTER TABLE query_stat_order_by_field ADD COLUMN IF NOT EXISTS create_date TIMESTAMP, ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE query_stat_order_by_field ALTER COLUMN create_date SET DEFAULT (now() AT TIME ZONE 'UTC'), ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE query_stat_order_by_field SET create_date = COALESCE(create_date, (SELECT query_stat.start_timestamp FROM query_stat WHERE query_stat.id = query_stat_order_by_field.query_stat_id), (now() AT TIME ZONE 'UTC')), modify_date = COALESCE(modify_date, (SELECT query_stat.start_timestamp FROM query_stat WHERE query_stat.id = query_stat_order_by_field.query_stat_id), (now() AT TIME ZONE 'UTC')) WHERE create_date IS NULL OR modify_date IS NULL;
+
+-- -------------------------------------------------------------------------------------------------------------
+-- API logs (qqq-middleware-api: ApiInstanceMetaDataProvider; qqq-backend-module-api:
+-- OutboundAPILogMetaDataProvider). Only an application that defines them has these tables. api_log_user already
+-- has both columns.
+-- -------------------------------------------------------------------------------------------------------------
+
+-- api_log: createDate, modifyDate. (Without derived names: table "apiLog", columns "createDate", "modifyDate".)
+-- Type: the type of api_log."timestamp", so that the dates of the table are one type and the copy below is exact;
+-- TIMESTAMP is written.
+ALTER TABLE api_log ADD COLUMN IF NOT EXISTS create_date TIMESTAMP, ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE api_log ALTER COLUMN create_date SET DEFAULT (now() AT TIME ZONE 'UTC'), ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE api_log SET create_date = COALESCE(create_date, "timestamp", (now() AT TIME ZONE 'UTC')), modify_date = COALESCE(modify_date, "timestamp", (now() AT TIME ZONE 'UTC')) WHERE create_date IS NULL OR modify_date IS NULL;
+
+-- outbound_api_log: createDate, modifyDate. (Without derived names: table "outboundApiLog", columns "createDate", "modifyDate".)
+-- Type: the type of outbound_api_log."timestamp", so that the dates of the table are one type and the copy below is exact;
+-- TIMESTAMP is written.
+ALTER TABLE outbound_api_log ADD COLUMN IF NOT EXISTS create_date TIMESTAMP, ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE outbound_api_log ALTER COLUMN create_date SET DEFAULT (now() AT TIME ZONE 'UTC'), ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE outbound_api_log SET create_date = COALESCE(create_date, "timestamp", (now() AT TIME ZONE 'UTC')), modify_date = COALESCE(modify_date, "timestamp", (now() AT TIME ZONE 'UTC')) WHERE create_date IS NULL OR modify_date IS NULL;

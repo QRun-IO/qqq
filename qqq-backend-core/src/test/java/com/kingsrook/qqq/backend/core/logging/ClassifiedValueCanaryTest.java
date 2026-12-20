@@ -30,7 +30,6 @@ import java.util.Map;
 import java.util.UUID;
 import com.kingsrook.qqq.backend.core.BaseTest;
 import com.kingsrook.qqq.backend.core.actions.ai.AiFieldMetaData;
-import com.kingsrook.qqq.backend.core.actions.ai.DataClassification;
 import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.ClassifiedValues;
 import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.FieldAccessDecision;
 import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.FieldAccessResolverMetaData;
@@ -63,6 +62,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.ValueTooLongBehavior;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.WhiteSpaceBehavior;
+import com.kingsrook.qqq.backend.core.model.metadata.security.DataClassification;
 import com.kingsrook.qqq.backend.core.model.metadata.security.RecordSecurityLock;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.UniqueKey;
@@ -256,10 +256,35 @@ class ClassifiedValueCanaryTest extends BaseTest
       }
       assertFalse(appender.getEventList().isEmpty());
       appender.getEventList().forEach(event -> outputs.add(event.getMessage().getFormattedMessage()));
-      for(String output : outputs)
+      for(int outputIndex = 0; outputIndex < outputs.size(); outputIndex++)
       {
-         assertNoFragments(output, marker);
-         assertNoFragments(output, updatedMarker);
+         String output = outputs.get(outputIndex);
+         try
+         {
+            assertNoFragments(output, marker);
+            assertNoFragments(output, updatedMarker);
+         }
+         catch(AssertionError e)
+         {
+            throw new AssertionError("Classified canary output index " + outputIndex + ", length " + output.length(), e);
+         }
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Ordinary exception names must not collide with canaries; every leaked fragment must fail.
+    *******************************************************************************/
+   @Test
+   void canaryFragmentsDistinguishExceptionTypesFromValues()
+   {
+      String marker = "CANARY-PHI-" + canaryToken(UUID.fromString("03e01170-cb83-4a84-b44e-751d1dacc842"));
+      assertNoFragments(new QValueException("Value [***] could not be converted for null").toString(), marker);
+      for(int start = 0; start <= marker.length() - 5; start++)
+      {
+         String fragment = marker.substring(start, start + 5);
+         assertThrows(AssertionError.class, () -> assertNoFragments(fragment, marker));
       }
    }
 
@@ -272,21 +297,33 @@ class ClassifiedValueCanaryTest extends BaseTest
    {
       for(int start = 0; start <= marker.length() - 5; start++)
       {
-         assertFalse(output.contains(marker.substring(start, start + 5)), "Classified fragment escaped into captured output");
+         String syntheticFragment = marker.substring(start, start + 5);
+         assertFalse(output.contains(syntheticFragment), "Synthetic classified fragment [" + syntheticFragment
+            + "] at marker offset " + start + " matched output offset " + output.indexOf(syntheticFragment));
       }
    }
 
 
    /*******************************************************************************
-    ** A random marker body made only of the letters g-v, so that no 5-character
-    ** window of it can coincide with hex ids, UUIDs or timestamps in a payload.
+    ** Alternate tildes with random letters so five-character body fragments cannot
+    ** coincide with ordinary names, hex ids, UUIDs or timestamps in captured output.
     *******************************************************************************/
    private static String canaryToken()
    {
+      return (canaryToken(UUID.randomUUID()));
+   }
+
+
+
+   /*******************************************************************************
+    ** Encode a supplied UUID so collision cases can be tested deterministically.
+    *******************************************************************************/
+   private static String canaryToken(UUID uuid)
+   {
       StringBuilder token = new StringBuilder();
-      for(char c : UUID.randomUUID().toString().replace("-", "").toCharArray())
+      for(char c : uuid.toString().replace("-", "").toCharArray())
       {
-         token.append((char) ('g' + Character.digit(c, 16)));
+         token.append(token.length() % 2 == 0 ? '~' : (char) ('g' + Character.digit(c, 16)));
       }
       return (token.toString());
    }

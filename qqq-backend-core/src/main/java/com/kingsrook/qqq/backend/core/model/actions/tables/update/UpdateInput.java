@@ -73,6 +73,8 @@ public class UpdateInput extends AbstractTableActionInput
 
    private Set<ActionFlag> flags;
 
+   private Set<String> serverDecidedFields;
+
 
 
    /*******************************************************************************
@@ -561,4 +563,40 @@ public class UpdateInput extends AbstractTableActionInput
       setExpectedVersions(expectedVersions);
       return (this);
    }
+
+
+   /*******************************************************************************
+    ** Getter for serverDecidedFields - the names of the fields whose values, in
+    ** this input's records, were decided by the code that makes this update and
+    ** not sent by the person it is made for.  A person's update does not change
+    ** a field that is not editable (NonEditableFields); a field named here is not
+    ** held to that.  Code that updates for a person names here exactly the fields
+    ** it filled in itself.
+    *******************************************************************************/
+   public Set<String> getServerDecidedFields()
+   {
+      return (this.serverDecidedFields);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for serverDecidedFields - see getServerDecidedFields.
+    *******************************************************************************/
+   public void setServerDecidedFields(Set<String> serverDecidedFields)
+   {
+      this.serverDecidedFields = serverDecidedFields;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for serverDecidedFields - see getServerDecidedFields.
+    *******************************************************************************/
+   public UpdateInput withServerDecidedFields(Set<String> serverDecidedFields)
+   {
+      this.serverDecidedFields = serverDecidedFields;
+      return (this);
+   }
+
 }

@@ -141,13 +141,15 @@ public class RenderSavedReportExecuteStep implements BackendStep
          //////////////////////////////////////////////////////////////////
          // insert a rendered-report record indicating that it's running //
          //////////////////////////////////////////////////////////////////
-         renderedReportRecord = new InsertAction().execute(new InsertInput(RenderedReport.TABLE_NAME).withRecordEntity(new RenderedReport()
+         QRecord insertedRenderedReport = new InsertAction().execute(new InsertInput(RenderedReport.TABLE_NAME).withRecordEntity(new RenderedReport()
             .withSavedReportId(savedReport.getId())
             .withStartTime(Instant.now())
             // todo .withJobUuid(runBackendStepInput.get)
             .withRenderedReportStatusId(RenderedReportStatus.RUNNING.getId())
             .withReportFormat(ReportFormatPossibleValueEnum.valueOf(reportFormat.name()).getPossibleValueId())
          )).getRecords().get(0);
+         requireSuccessfulHistoryRecord(insertedRenderedReport, "inserting");
+         renderedReportRecord = insertedRenderedReport;
          runBackendStepOutput.addValue("renderedReportId", renderedReportRecord.getValue("id"));
 
          /////////////////////////////////////
@@ -172,13 +174,13 @@ public class RenderSavedReportExecuteStep implements BackendStep
          ///////////////////////////////////
          // update record to show success //
          ///////////////////////////////////
-         new UpdateAction().execute(new UpdateInput(RenderedReport.TABLE_NAME).withRecord(new QRecord()
+         requireSuccessfulHistoryRecord(new UpdateAction().execute(new UpdateInput(RenderedReport.TABLE_NAME).withRecord(new QRecord()
             .withValue("id", renderedReportRecord.getValue("id"))
             .withValue("resultPath", storageReference)
             .withValue("renderedReportStatusId", RenderedReportStatus.COMPLETE.getPossibleValueId())
             .withValue("endTime", Instant.now())
             .withValue("rowCount", reportOutput.getTotalRecordCount())
-         ));
+         )).getRecords().get(0), "completing");
 
          String downloadFileName = downloadFileBaseName + "." + reportFormat.getExtension();
          ProcessFileDownload.registerStorage(storageInput);
@@ -245,12 +247,24 @@ public class RenderSavedReportExecuteStep implements BackendStep
       {
          if(renderedReportRecord != null)
          {
-            new UpdateAction().execute(new UpdateInput(RenderedReport.TABLE_NAME).withRecord(new QRecord()
-               .withValue("id", renderedReportRecord.getValue("id"))
-               .withValue("renderedReportStatusId", RenderedReportStatus.FAILED.getPossibleValueId())
-               .withValue("endTime", Instant.now())
-               .withValue("errorMessage", ExceptionUtils.concatenateMessagesFromChain(e))
-            ));
+            //////////////////////////////////////////////////////////////////////////
+            // record the failure in the history - but an error doing so must not   //
+            // replace the report's own (primary) error:  keep it as suppressed.    //
+            //////////////////////////////////////////////////////////////////////////
+            try
+            {
+               requireSuccessfulHistoryRecord(new UpdateAction().execute(new UpdateInput(RenderedReport.TABLE_NAME).withRecord(new QRecord()
+                  .withValue("id", renderedReportRecord.getValue("id"))
+                  .withValue("renderedReportStatusId", RenderedReportStatus.FAILED.getPossibleValueId())
+                  .withValue("endTime", Instant.now())
+                  .withValue("errorMessage", ExceptionUtils.concatenateMessagesFromChain(e))
+               )).getRecords().get(0), "recording the failure of");
+            }
+            catch(Exception historyException)
+            {
+               LOG.warn("Error recording a saved report's failure in its rendered report history", historyException);
+               e.addSuppressed(historyException);
+            }
          }
 
          LOG.warn("Error rendering saved report", e);
@@ -259,6 +273,22 @@ public class RenderSavedReportExecuteStep implements BackendStep
             throw qException;
          }
          throw new QException("Error rendering saved report", e);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** A rendered-report (history) write that comes back with errors (e.g., from a
+    ** table customizer) is a failure - the history must not silently be missing
+    ** or wrong while the report claims success.
+    *******************************************************************************/
+   static void requireSuccessfulHistoryRecord(QRecord record, String action) throws QException
+   {
+      if(record != null && CollectionUtils.nullSafeHasContents(record.getErrors()))
+      {
+         throw (new QException("Error " + action + " the rendered report history record: "
+            + StringUtils.joinWithCommasAndAnd(record.getErrors().stream().map(error -> error.getMessage()).toList())));
       }
    }
 

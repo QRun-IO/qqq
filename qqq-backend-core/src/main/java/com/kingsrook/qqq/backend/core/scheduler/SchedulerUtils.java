@@ -22,6 +22,7 @@ package com.kingsrook.qqq.backend.core.scheduler;
 
 
 import java.io.Serializable;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -30,6 +31,7 @@ import com.kingsrook.qqq.backend.core.actions.processes.RunProcessAction;
 import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.exceptions.QRuntimeException;
 import com.kingsrook.qqq.backend.core.instrumentation.UnitOfWorkKind;
 import com.kingsrook.qqq.backend.core.instrumentation.UnitsOfWork;
 import com.kingsrook.qqq.backend.core.jobs.ScheduledJobs;
@@ -76,11 +78,14 @@ public class SchedulerUtils
 
 
    /*******************************************************************************
-    **
+    ** Run a scheduled process.  Failures are logged - and then thrown (for a
+    ** serial-variant process, after every variant has been attempted, with each
+    ** failure attached), so the scheduler (e.g., Quartz listeners) sees them.
     *******************************************************************************/
    public static void runProcess(QInstance qInstance, Supplier<QSession> sessionSupplier, QProcessMetaData process, Map<String, Serializable> backendVariantData, Map<String, Serializable> processInputValues)
    {
-      String originalThreadName = Thread.currentThread().getName();
+      String          originalThreadName = Thread.currentThread().getName();
+      List<Exception> variantFailures    = new ArrayList<>();
 
       try
       {
@@ -109,6 +114,7 @@ public class SchedulerUtils
                catch(Exception e)
                {
                   LOG.error("An error starting process [" + process.getLabel() + "], with backend variant data.", e, new LogPair("variantQRecord", qRecord));
+                  variantFailures.add(e);
                }
             }
          }
@@ -116,11 +122,19 @@ public class SchedulerUtils
       catch(Exception e)
       {
          LOG.warn("Exception thrown running scheduled process [" + process.getName() + "]", e);
+         throw (new QRuntimeException("Error running scheduled process [" + process.getName() + "]", e));
       }
       finally
       {
          Thread.currentThread().setName(originalThreadName);
          QContext.clear();
+      }
+
+      if(!variantFailures.isEmpty())
+      {
+         QRuntimeException exception = new QRuntimeException("Error running scheduled process [" + process.getName() + "] for " + variantFailures.size() + " backend variant(s)", variantFailures.get(0));
+         variantFailures.stream().skip(1).forEach(exception::addSuppressed);
+         throw (exception);
       }
    }
 

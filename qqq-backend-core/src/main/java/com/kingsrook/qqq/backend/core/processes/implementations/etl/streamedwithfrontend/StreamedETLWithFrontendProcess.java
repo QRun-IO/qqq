@@ -131,6 +131,11 @@ public class StreamedETLWithFrontendProcess
 
 
    /*******************************************************************************
+    ** The table the records are read from and the table they are written to are
+    ** the process's own: they are declared here (or by the builder), or set by a
+    ** backend step of the process, and are not inputs a person's request can
+    ** supply (RunProcessAction refuses a request that carries one).
+    **
     ** @param defaultFieldValues - expected to possibly contain values for the following field names:
     ** - FIELD_SOURCE_TABLE
     ** - FIELD_DESTINATION_TABLE
@@ -150,10 +155,10 @@ public class StreamedETLWithFrontendProcess
          .withName(STEP_NAME_PREVIEW)
          .withCode(new QCodeReference(StreamedETLPreviewStep.class))
          .withInputData(new QFunctionInputMetaData()
-            .withField(new QFieldMetaData(FIELD_SOURCE_TABLE, QFieldType.STRING).withDefaultValue(defaultFieldValues.get(FIELD_SOURCE_TABLE)))
+            .withField(new QFieldMetaData(FIELD_SOURCE_TABLE, QFieldType.STRING).withIsEditable(false).withDefaultValue(defaultFieldValues.get(FIELD_SOURCE_TABLE)))
             .withField(new QFieldMetaData(FIELD_INCLUDE_ASSOCIATIONS, QFieldType.BOOLEAN).withDefaultValue(defaultFieldValues.getOrDefault(FIELD_INCLUDE_ASSOCIATIONS, false)))
             .withField(new QFieldMetaData(FIELD_FETCH_HEAVY_FIELDS, QFieldType.BOOLEAN).withDefaultValue(defaultFieldValues.getOrDefault(FIELD_FETCH_HEAVY_FIELDS, false)))
-            .withField(new QFieldMetaData(FIELD_DESTINATION_TABLE, QFieldType.STRING).withDefaultValue(defaultFieldValues.get(FIELD_DESTINATION_TABLE)))
+            .withField(new QFieldMetaData(FIELD_DESTINATION_TABLE, QFieldType.STRING).withIsEditable(false).withDefaultValue(defaultFieldValues.get(FIELD_DESTINATION_TABLE)))
             .withField(new QFieldMetaData(FIELD_SUPPORTS_FULL_VALIDATION, QFieldType.BOOLEAN).withDefaultValue(defaultFieldValues.getOrDefault(FIELD_SUPPORTS_FULL_VALIDATION, true)))
             .withField(new QFieldMetaData(FIELD_DO_FULL_VALIDATION, QFieldType.BOOLEAN).withDefaultValue(defaultFieldValues.get(FIELD_DO_FULL_VALIDATION)))
             .withField(new QFieldMetaData(FIELD_DEFAULT_QUERY_FILTER, QFieldType.STRING).withDefaultValue(defaultFieldValues.get(FIELD_DEFAULT_QUERY_FILTER)))

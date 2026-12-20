@@ -25,6 +25,7 @@ import java.io.Serializable;
 import java.util.List;
 import com.kingsrook.qqq.backend.core.actions.interfaces.QueryInterface;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociatedRecordDiscovery;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.StoredRowsRead;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.UniqueKeyLookup;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
@@ -106,6 +107,17 @@ public class MemoryQueryAction implements QueryInterface
    public List<QRecord> lookupUniqueKey(UniqueKeyLookup.Input input) throws QException
    {
       return MemoryRecordStore.getInstance().lookupUniqueKey(input);
+   }
+
+
+
+   /*******************************************************************************
+    **
+    *******************************************************************************/
+   @Override
+   public List<QRecord> readStoredRows(StoredRowsRead.Input input) throws QException
+   {
+      return MemoryRecordStore.getInstance().readStoredRows(input);
    }
 
 }

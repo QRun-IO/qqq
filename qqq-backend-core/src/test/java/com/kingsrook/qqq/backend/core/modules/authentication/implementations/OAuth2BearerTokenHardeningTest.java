@@ -242,6 +242,24 @@ class OAuth2BearerTokenHardeningTest extends BaseTest
 
 
    /***************************************************************************
+    ** a bounded token length: 16 KiB by default, configurable per app for
+    ** tokens that carry large claims (and rejecting ordinary tokens when set low).
+    ***************************************************************************/
+   @Test
+   void testMaxLength() throws Exception
+   {
+      String large = sign(rsaKey, JWSAlgorithm.RS256, null, claims().claim("policies", "p".repeat(20_000)).build());
+      assertTrue(large.length() > OAuth2BearerTokenVerifier.MAX_TOKEN_LENGTH);
+      assertRejected(large);
+      metaData.setBearerTokenMaxLength(65_536);
+      assertAccepted(large);
+      metaData.setBearerTokenMaxLength(512);
+      assertRejected(sign(rsaKey, JWSAlgorithm.RS256, null, claims().build()));
+   }
+
+
+
+   /***************************************************************************
     ** an untrusted issuer is refused before any discovery; a failed discovery
     ** is cached (no request per token); a discovered issuer other than the
     ** configured one is refused (and cached as a failure).

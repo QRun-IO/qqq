@@ -130,6 +130,7 @@ final class SampleUploadTestFixture implements AutoCloseable
       server.setPort(0);
       server.setServeFrontendMaterialDashboard(false);
       server.setServeFrontendNext(false);
+      server.setServeLegacyUnversionedMiddlewareAPI(true);
       server.withJavalinConfigCustomizer(config -> config.jetty.host = "127.0.0.1");
    }
 

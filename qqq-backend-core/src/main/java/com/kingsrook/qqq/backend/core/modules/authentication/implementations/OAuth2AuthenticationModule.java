@@ -17,6 +17,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// SPDX-License-Identifier: Apache-2.0
 
 package com.kingsrook.qqq.backend.core.modules.authentication.implementations;
 
@@ -29,7 +30,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.HashMap;
@@ -65,6 +65,8 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.authentication.OAuth2AuthenticationMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.authentication.QAuthenticationMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.authentication.SessionSecurityKeyProvidersMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.model.session.QSystemUserSession;
@@ -128,7 +130,6 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
 {
    private static final QLogger LOG = QLogger.getLogger(OAuth2AuthenticationModule.class);
 
-   private static boolean mayMemoize = true;
 
    ///////////////////////////////////////////////////////////////////////////////
    // session values (server-set only) that mark a stateless bearer-token      //
@@ -137,15 +138,12 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
    public static final String BEARER_SESSION_VALUE_KEY            = "qqq.oauth2.bearer";
    public static final String BEARER_SESSION_EXPIRES_AT_VALUE_KEY = "qqq.oauth2.bearerExpiresAt";
 
-   private static final Pattern UUID_PATTERN = Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
+   ///////////////////////////////////////////////////////////////////////////////////
+   // the message of the QAuthenticationException that ends an inactive session    //
+   ///////////////////////////////////////////////////////////////////////////////////
+   public static final String USER_INACTIVITY_MESSAGE = "Session has ended (user inactivity)";
 
-   ////////////////////////////////////////////////////////////////////////
-   // session-keyed: cleared on every node when the session ends (logout, //
-   // back-channel logout) through ClusterCaches; the TTL is the backstop //
-   ////////////////////////////////////////////////////////////////////////
-   private static final Memoization<String, String> getAccessTokenFromSessionUUIDMemoization = ClusterCaches.sessionKeyed("oauth2.accessTokenBySession", new Memoization<String, String>()
-      .withTimeout(Duration.of(1, ChronoUnit.MINUTES))
-      .withMaxSize(1000));
+   private static final Pattern UUID_PATTERN = Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 
    private static final Memoization<String, OIDCProviderMetadata> oidcProviderMetadataMemoization = ClusterCaches.nodeLocal(new Memoization<String, OIDCProviderMetadata>()
       .withMayStoreNullValues(false), "the provider's discovery document is the same for every node");
@@ -233,7 +231,7 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
                QRecord redirectStateRecord = GetAction.execute(oauth2MetaData.getRedirectStateTableName(), Map.of("state", requestContext.get("state")));
                if(redirectStateRecord == null)
                {
-                  LOG.warn("OAuth callback state not found", logPair("state", requestContext.get("state")));
+                  LOG.warn("OAuth callback state not found");
                   throw (new QAuthenticationException("State not found"));
                }
                redirectUri.set(redirectStateRecord.getValueString("redirectUri"));
@@ -264,11 +262,29 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
             Secret               clientSecret = new Secret(oauth2MetaData.getClientSecret());
             ClientAuthentication clientAuth   = new ClientSecretBasic(clientID, clientSecret);
 
-            URI          tokenEndpoint = getOIDCProviderMetadata(oauth2MetaData).getTokenEndpointURI();
-            Scope        scope         = new Scope(oauth2MetaData.getScopes());
-            TokenRequest tokenRequest  = new TokenRequest(tokenEndpoint, clientAuth, codeGrant, scope);
-
-            return createSessionFromTokenRequest(tokenRequest);
+            var nativePolicy = oauth2MetaData.getNativeSessionLogin();
+            boolean callbackPolicies = nativePolicy != null && !nativePolicy.getNonceValidationOverrides().isEmpty();
+            if(callbackPolicies && !nativePolicy.isValid())
+            {
+               throw new QAuthenticationException("Native identity policy is invalid");
+            }
+            boolean nativeFlow = com.kingsrook.qqq.backend.core.model.metadata.authentication.OAuth2NativeSessionLoginMetaData.FLOW.equals(context.get(NativeSessionLogoutSupport.NATIVE_FLOW_KEY));
+            // Opted-in callback policy cannot be bypassed by omitting the flow marker.
+            nativeFlow = nativeFlow || (callbackPolicies && nativePolicy.getRedirectUris().contains(callback.toString()));
+            if(nativeFlow && nativePolicy != null && (nativePolicy.getRequireNonceValidation() || callbackPolicies) && (!nativePolicy.isValid() || !nativePolicy.getRedirectUris().contains(callback.toString())))
+            {
+               throw new QAuthenticationException("Native identity policy is invalid");
+            }
+            boolean requireNonce = nativeFlow && nativePolicy != null && nativePolicy.getRequireNonceValidation() && nativePolicy.requiresNonceFor(callback.toString());
+            String expectedNonce = (requireNonce || (nativeFlow && callbackPolicies)) ? context.get("expectedNonce") : null;
+            if((requireNonce && expectedNonce == null) || (expectedNonce != null && !expectedNonce.matches("[A-Za-z0-9_-]{16,512}")))
+            {
+               throw new QAuthenticationException("Native identity nonce is required");
+            }
+            URI tokenEndpoint = requireNonce || (nativeFlow && callbackPolicies) ? NativeSessionNonceSupport.tokenEndpoint(oauth2MetaData) : getOIDCProviderMetadata(oauth2MetaData).getTokenEndpointURI();
+            Scope scope = new Scope(oauth2MetaData.getScopes());
+            TokenRequest tokenRequest = new TokenRequest(tokenEndpoint, clientAuth, codeGrant, scope);
+            return createSessionFromTokenRequest(tokenRequest, nativeFlow ? callback.toString() : null, expectedNonce);
          }
          else if(context.containsKey("sessionUUID") || context.containsKey("sessionId") || context.containsKey("uuid"))
          {
@@ -281,60 +297,86 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
                Objects.requireNonNullElseGet(sessionContext.get("sessionId"), () ->
                   sessionContext.get("uuid")));
 
-            ///////////////////////////////////////////////////////////////////////////
-            // if session store is enabled, try to load cached session first         //
-            // this avoids re-deriving security keys and other expensive operations  //
-            ///////////////////////////////////////////////////////////////////////////
-            ////////////////////////////////////////////////////////////////////////
-            // a durable job's worker asks for a fresh session (bypassSessionStore) //
-            // so the user's current permissions apply (JobSessions)               //
-            ////////////////////////////////////////////////////////////////////////
-            boolean useSessionStore = Boolean.TRUE.equals(oauth2MetaData.getSessionStoreEnabled()) && !"true".equals(context.get("bypassSessionStore"));
-            if(useSessionStore)
+            ReentrantLock resumeLock = REFRESH_LOCKS[Math.floorMod(uuid.hashCode(), REFRESH_LOCK_STRIPES)];
+            resumeLock.lock();
+            try
             {
-               Optional<QSession> cachedSession = QSessionStoreHelper.loadAndTouchSession(uuid);
-               if(cachedSession.isPresent())
+               ////////////////////////////////////////////////////////////////////////////
+               // automatic logoff: a request is not a user action.  with a user        //
+               // inactivity timeout, only what the client states about its user keeps  //
+               // the session alive; past the timeout this request ends it, before any  //
+               // cached copy is used or its access token is renewed.                   //
+               ////////////////////////////////////////////////////////////////////////////
+               if(isUserInactive(qInstance, uuid, context.get(UserInactivitySupport.USER_ACTIVITY_AGE_SECONDS_KEY)))
                {
-                  ///////////////////////////////////////////////////////////////////////
-                  // a bearer session's uuid is derived from its token: it is never a //
-                  // credential of its own                                            //
-                  ///////////////////////////////////////////////////////////////////////
-                  if("true".equals(cachedSession.get().getValue(BEARER_SESSION_VALUE_KEY)))
-                  {
-                     throw (new QAuthenticationException("Session not found"));
-                  }
-                  return cachedSession.get();
+                  LOG.info("Ending OAuth2 session after user inactivity");
+                  logout(qInstance, uuid);
+                  throw (new QAuthenticationException(USER_INACTIVITY_MESSAGE));
                }
+
+               ///////////////////////////////////////////////////////////////////////////
+               // if session store is enabled, try to load cached session first         //
+               // this avoids re-deriving security keys and other expensive operations  //
+               ///////////////////////////////////////////////////////////////////////////
+               ////////////////////////////////////////////////////////////////////////
+               // a durable job's worker asks for a fresh session (bypassSessionStore) //
+               // so the user's current permissions apply (JobSessions)               //
+               ////////////////////////////////////////////////////////////////////////
+               boolean useSessionStore = Boolean.TRUE.equals(oauth2MetaData.getSessionStoreEnabled()) && !"true".equals(context.get("bypassSessionStore"));
+               if(useSessionStore)
+               {
+                  Optional<QSession> cachedSession = QSessionStoreHelper.loadAndTouchSession(uuid);
+                  if(cachedSession.isPresent())
+                  {
+                     ///////////////////////////////////////////////////////////////////////
+                     // a bearer session's uuid is derived from its token: it is never a //
+                     // credential of its own                                            //
+                     ///////////////////////////////////////////////////////////////////////
+                     if("true".equals(cachedSession.get().getValue(BEARER_SESSION_VALUE_KEY)))
+                     {
+                        throw (new QAuthenticationException("Session not found"));
+                     }
+                     if(isCachedSessionCurrent(uuid, cachedSession.get()))
+                     {
+                        return cachedSession.get();
+                     }
+                     QSessionStoreHelper.removeSession(uuid);
+                  }
+               }
+
+               String   accessToken = doGetAccessTokenFromSessionUUID(uuid);
+               QSession session     = createSessionFromToken(accessToken);
+               session.setUuid(uuid);
+               //////////////////////////////////////////////////////////////////////////////
+               // Update idReference to match the UUID from the context so getIdReference() //
+               // returns the correct session identifier for cookie management               //
+               //////////////////////////////////////////////////////////////////////////////
+               session.setIdReference(uuid);
+
+               //////////////////////////////////////////////////////////////////
+               // todo - do we need to validate its age or ping the provider?? //
+               //////////////////////////////////////////////////////////////////
+
+               //////////////////////////////////////////////////////////////
+               // allow customizer to do custom things here, if so desired //
+               //////////////////////////////////////////////////////////////
+               finalCustomizeSession(qInstance, session);
+
+               ///////////////////////////////////////////////////////////////////////
+               // if session store is enabled, store the session for future use    //
+               // this happens after finalCustomizeSession so security keys cached //
+               ///////////////////////////////////////////////////////////////////////
+               if(useSessionStore)
+               {
+                  QSessionStoreHelper.storeSession(uuid, session, QSessionStoreHelper.getDefaultTtl());
+               }
+
+               return (session);
             }
-
-            String   accessToken = getAccessTokenFromSessionUUID(uuid);
-            QSession session     = createSessionFromToken(accessToken);
-            session.setUuid(uuid);
-            //////////////////////////////////////////////////////////////////////////////
-            // Update idReference to match the UUID from the context so getIdReference() //
-            // returns the correct session identifier for cookie management               //
-            //////////////////////////////////////////////////////////////////////////////
-            session.setIdReference(uuid);
-
-            //////////////////////////////////////////////////////////////////
-            // todo - do we need to validate its age or ping the provider?? //
-            //////////////////////////////////////////////////////////////////
-
-            //////////////////////////////////////////////////////////////
-            // allow customizer to do custom things here, if so desired //
-            //////////////////////////////////////////////////////////////
-            finalCustomizeSession(qInstance, session);
-
-            ///////////////////////////////////////////////////////////////////////
-            // if session store is enabled, store the session for future use    //
-            // this happens after finalCustomizeSession so security keys cached //
-            ///////////////////////////////////////////////////////////////////////
-            if(useSessionStore)
+            finally
             {
-               QSessionStoreHelper.storeSession(uuid, session, QSessionStoreHelper.getDefaultTtl());
+               resumeLock.unlock();
             }
-
-            return (session);
          }
          else
          {
@@ -510,6 +552,16 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
     ***************************************************************************/
    private QSession createSessionFromTokenRequest(TokenRequest tokenRequest) throws ParseException, IOException, QException
    {
+      return (createSessionFromTokenRequest(tokenRequest, null, null));
+   }
+
+
+
+   /***************************************************************************
+    ** Retain optional logout material only for the validated native exchange.
+    ***************************************************************************/
+   private QSession createSessionFromTokenRequest(TokenRequest tokenRequest, String nativeCallback, String expectedNonce) throws ParseException, IOException, QException
+   {
       ///////////////////////////////////////////////////////////////////////////
       // log token request details before sending to aid debugging auth issues //
       ///////////////////////////////////////////////////////////////////////////
@@ -518,7 +570,24 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
          logPair("clientId", tokenRequest.getClientAuthentication() != null ? tokenRequest.getClientAuthentication().getClientID() : null),
          logPair("grantType", tokenRequest.getAuthorizationGrant() != null ? tokenRequest.getAuthorizationGrant().getType() : null));
 
-      TokenResponse tokenResponse = TokenResponse.parse(tokenRequest.toHTTPRequest().send());
+      HTTPRequest httpRequest = tokenRequest.toHTTPRequest();
+      if(expectedNonce != null)
+      {
+         NativeSessionNonceSupport.secureTransport(httpRequest);
+      }
+      TokenResponse tokenResponse;
+      try
+      {
+         tokenResponse = TokenResponse.parse(expectedNonce != null ? NativeSessionNonceSupport.sendBounded(httpRequest, 262144) : httpRequest.send());
+      }
+      catch(Exception e)
+      {
+         if(expectedNonce != null)
+         {
+            throw new QAuthenticationException("Native identity token exchange failed");
+         }
+         throw e;
+      }
 
       if(tokenResponse.indicatesSuccess())
       {
@@ -533,24 +602,37 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
          // typically place in the ID token (groups, permissions, custom claims) //
          ///////////////////////////////////////////////////////////////////////
          JSONObject idTokenPayload = null;
-         try
+         if(expectedNonce != null)
          {
-            OIDCTokens oidcTokens = tokenResponse.toSuccessResponse().getTokens().toOIDCTokens();
-            if(oidcTokens != null && oidcTokens.getIDToken() != null)
-            {
-               idTokenPayload = new JSONObject(oidcTokens.getIDToken().getJWTClaimsSet().toJSONObject());
-            }
+            idTokenPayload = NativeSessionNonceSupport.validate((OAuth2AuthenticationMetaData) QContext.getQInstance().getAuthentication(),
+               tokenResponse.toSuccessResponse().getCustomParameters().get("id_token"), accessToken.getValue(), expectedNonce);
          }
-         catch(Exception e)
+         else
          {
-            ////////////////////////////////////////////////////////////////////
-            // not an OIDC flow or ID token parsing failed - continue without //
-            ////////////////////////////////////////////////////////////////////
-            LOG.debug("Could not extract ID token from token response", e);
+            try
+            {
+               OIDCTokens oidcTokens = tokenResponse.toSuccessResponse().getTokens().toOIDCTokens();
+               if(oidcTokens != null && oidcTokens.getIDToken() != null)
+               {
+                  idTokenPayload = new JSONObject(oidcTokens.getIDToken().getJWTClaimsSet().toJSONObject());
+               }
+            }
+            catch(Exception e)
+            {
+               ////////////////////////////////////////////////////////////////////
+               // not an OIDC flow or ID token parsing failed - continue without //
+               ////////////////////////////////////////////////////////////////////
+               LOG.debug("Could not extract ID token from token response");
+            }
          }
 
          QSession session = createSessionFromToken(accessToken.getValue(), accessToken.getValue(), idTokenPayload);
          insertUserSession(accessToken.getValue(), session);
+         if(nativeCallback != null && expectedNonce != null)
+         {
+            Object rawIdToken = tokenResponse.toSuccessResponse().getCustomParameters().get("id_token");
+            nativeLogoutSupport().retain(session, rawIdToken instanceof String value ? value : null, nativeCallback);
+         }
 
          /////////////////////////////////////////////////////////////////////////
          // if the provider issued a refresh token (e.g., offline_access), keep //
@@ -583,12 +665,11 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
       {
          ErrorObject errorObject = tokenResponse.toErrorResponse().getErrorObject();
          LOG.warn("Token request failed",
-            logPair("code", errorObject.getCode()),
-            logPair("description", errorObject.getDescription()),
+            logPair("code", safeOAuthErrorCode(errorObject.getCode())),
             logPair("httpStatus", errorObject.getHTTPStatusCode()),
             logPair("tokenEndpoint", tokenRequest.getEndpointURI()),
             logPair("clientId", tokenRequest.getClientAuthentication() != null ? tokenRequest.getClientAuthentication().getClientID() : null));
-         throw (new QAuthenticationException(errorObject.getDescription()));
+         throw (new QAuthenticationException("OAuth2 token request failed"));
       }
    }
 
@@ -605,7 +686,12 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
          return (true);
       }
 
-      if(session != null && "true".equals(session.getValue(BEARER_SESSION_VALUE_KEY)))
+      if(session == null || session.getUuid() == null)
+      {
+         return (false);
+      }
+
+      if("true".equals(session.getValue(BEARER_SESSION_VALUE_KEY)))
       {
          return (isBearerSessionUnexpired(session));
       }
@@ -617,11 +703,20 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
          // near expiry, and a refresh token is stored), so a refreshable session //
          // stays valid here.                                                     //
          ///////////////////////////////////////////////////////////////////////////
-         String     accessToken = getAccessTokenFromSessionUUID(session.getUuid());
-         DecodedJWT jwt         = JWT.decode(accessToken);
-         if(jwt.getExpiresAtAsInstant().isBefore(Instant.now()))
+         String accessToken = doGetAccessTokenFromSessionUUID(session.getUuid());
+         if(!StringUtils.hasContent(accessToken))
          {
-            LOG.debug("accessToken is expired", logPair("sessionUUID", session.getUuid()));
+            return (false);
+         }
+
+         //////////////////////////////////////////////////////////////////////
+         // a token without an exp claim can't be shown to be unexpired, so //
+         // it does not make the session valid                               //
+         //////////////////////////////////////////////////////////////////////
+         Instant expiresAt = JWT.decode(accessToken).getExpiresAtAsInstant();
+         if(expiresAt == null || expiresAt.isBefore(Instant.now()))
+         {
+            LOG.debug("accessToken is expired");
             return (false);
          }
 
@@ -804,6 +899,11 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
             .withAccessToken(accessToken);
 
          new InsertAction().execute(new InsertInput(UserSession.TABLE_NAME).withRecordEntity(userSession));
+
+         ///////////////////////////////////////////////////////////////////////////
+         // signing in is a user action: the inactivity timeout starts from here //
+         ///////////////////////////////////////////////////////////////////////////
+         UserInactivitySupport.started(capturedContext.qInstance(), qSession.getUuid());
       }
       finally
       {
@@ -823,6 +923,23 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
       if(getCustomizer() != null)
       {
          getCustomizer().customizeAutomatedSessionForUser(qInstance, session, userId);
+      }
+      SessionSecurityKeyProvidersMetaData providers = SessionSecurityKeyProvidersMetaData.of(qInstance);
+      if(providers != null && providers.hasProviders())
+      {
+         QInstance beforeInstance = QContext.getQInstance();
+         QSession  beforeSession  = QContext.getQSession();
+         try
+         {
+            QContext.setQInstance(qInstance);
+            QContext.setQSession(new QSystemUserSession());
+            SessionSecurityKeyProvidersMetaData.applyAll(qInstance, session);
+         }
+         finally
+         {
+            QContext.setQInstance(beforeInstance);
+            QContext.setQSession(beforeSession);
+         }
       }
       return session;
    }
@@ -989,38 +1106,66 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
 
 
    /*******************************************************************************
-    ** Look up access_token from session UUID
-    **
+    ** Whether the session's user has been inactive for longer than the instance's
+    ** user inactivity timeout (false without one); reads and records as the
+    ** system user.
     *******************************************************************************/
-   private String getAccessTokenFromSessionUUID(String sessionUUID) throws QAuthenticationException
+   private boolean isUserInactive(QInstance qInstance, String sessionUUID, String statedAgeSeconds)
    {
-      if(mayMemoize)
+      if(UserInactivitySupport.timeoutSeconds(qInstance) == null)
       {
-         String accessToken = getAccessTokenFromSessionUUIDMemoization.getResultThrowing(sessionUUID, (String x) ->
-            doGetAccessTokenFromSessionUUID(sessionUUID)
-         ).orElse(null);
-
-         //////////////////////////////////////////////////////////////////////////
-         // a memoized token may have reached its refresh window since it was    //
-         // cached - if so, forget it and go back to the store (which refreshes  //
-         // when possible), rather than letting the session lapse.               //
-         //////////////////////////////////////////////////////////////////////////
-         if(accessToken == null || !isTokenExpiredOrNearExpiry(accessToken, getRefreshSkewSeconds()))
-         {
-            return (accessToken);
-         }
-
-         getAccessTokenFromSessionUUIDMemoization.clearKey(sessionUUID);
-         accessToken = doGetAccessTokenFromSessionUUID(sessionUUID);
-         if(accessToken != null)
-         {
-            getAccessTokenFromSessionUUIDMemoization.storeResult(sessionUUID, accessToken);
-         }
-         return (accessToken);
+         return (false);
       }
-      else
+
+      QSession beforeSession = QContext.getQSession();
+      try
       {
-         return (doGetAccessTokenFromSessionUUID(sessionUUID));
+         QContext.setQSession(new QSystemUserSession());
+         return (UserInactivitySupport.isInactive(qInstance, sessionUUID, statedAgeSeconds));
+      }
+      finally
+      {
+         QContext.setQSession(beforeSession);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** A late cache write on another node cannot recreate authoritative login.
+    ** Read storage on every cached cookie resume, independently of memoization.
+    ** Expired access tokens fall through to the existing authoritative refresh.
+    *******************************************************************************/
+   private boolean isCachedSessionCurrent(String uuid, QSession cached) throws QAuthenticationException
+   {
+      CapturedContext before = QContext.capture();
+      try
+      {
+         QContext.setQSession(new QSystemUserSession(QContext.getQInstance()));
+         QRecord row = new GetAction().executeForRecord(new GetInput(UserSession.TABLE_NAME).withUniqueKey(Map.of("uuid", uuid))
+            .withShouldMaskPasswords(false).withShouldOmitHiddenFields(false));
+         if(row == null || cached.getUser() == null || !Objects.equals(uuid, cached.getUuid())
+            || !Objects.equals(row.getValueString("userId"), cached.getUser().getIdReference()))
+         {
+            throw new QAuthenticationException("Session not found");
+         }
+         DecodedJWT token = JWT.decode(row.getValueString("accessToken"));
+         String identity = token.getSubject() != null ? token.getSubject() : token.getClaim("email").asString();
+         if(identity == null || !identity.equals(row.getValueString("userId")) || token.getExpiresAtAsInstant() == null
+            || (token.getNotBeforeAsInstant() != null && token.getNotBeforeAsInstant().isAfter(Instant.now())))
+         {
+            throw new QAuthenticationException("Session not found");
+         }
+         return (token.getExpiresAtAsInstant().isAfter(Instant.now()));
+      }
+      catch(Exception ignored)
+      {
+         QSessionStoreHelper.removeSession(uuid);
+         throw (new QAuthenticationException("Session not found"));
+      }
+      finally
+      {
+         QContext.init(before);
       }
    }
 
@@ -1073,7 +1218,7 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
                DecodedJWT jwt = JWT.decode(accessToken);
                if(jwt.getExpiresAtAsInstant().isBefore(Instant.now()))
                {
-                  LOG.warn("Session accessToken is expired", logPair("sessionUUID", sessionUUID));
+                  LOG.warn("Session accessToken is expired");
                   throw (new QAuthenticationException("accessToken is expired"));
                }
 
@@ -1089,7 +1234,7 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
 
                if(storedUserId != null && tokenIdentity != null && !storedUserId.equals(tokenIdentity))
                {
-                  LOG.warn("Session userId mismatch", logPair("sessionUUID", sessionUUID), logPair("storedUserId", storedUserId), logPair("tokenIdentity", tokenIdentity));
+                  LOG.warn("Session userId mismatch", logPair("storedUserId", storedUserId), logPair("tokenIdentity", tokenIdentity));
                   throw (new QAuthenticationException("Session identity mismatch"));
                }
             }
@@ -1175,13 +1320,66 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
     ***************************************************************************/
    private void finalCustomizeSession(QInstance qInstance, QSession qSession)
    {
-      if(getCustomizer() != null)
+      QAuthenticationModuleCustomizerInterface customizer = getCustomizer();
+      SessionSecurityKeyProvidersMetaData      providers  = SessionSecurityKeyProvidersMetaData.of(qInstance);
+      if(customizer != null || (providers != null && providers.hasProviders()))
       {
          QContext.withTemporaryContext(QContext.capture(), () ->
          {
+            QContext.setQInstance(qInstance);
             QContext.setQSession(new QSystemUserSession());
-            getCustomizer().finalCustomizeSession(qInstance, qSession);
+            if(customizer != null)
+            {
+               customizer.finalCustomizeSession(qInstance, qSession);
+            }
+            SessionSecurityKeyProvidersMetaData.applyAll(qInstance, qSession);
          });
+      }
+   }
+
+
+
+   /***************************************************************************
+    ** OIDC RP-Initiated Logout URL: the provider's discovered
+    ** {@code end_session_endpoint} with {@code client_id} and (when given) the
+    ** caller-validated {@code post_logout_redirect_uri}.  Null when the
+    ** metadata is not OAuth2, discovery is unavailable, or the provider does not
+    ** publish an end_session_endpoint.  Never includes the client secret or an
+    ** id_token_hint.
+    ***************************************************************************/
+   @Override
+   public String getEndSessionUrl(QInstance qInstance, QAuthenticationMetaData authenticationMetaData, String postLogoutRedirectUri)
+   {
+      if(!(authenticationMetaData instanceof OAuth2AuthenticationMetaData oauth2MetaData) || !StringUtils.hasContent(oauth2MetaData.getBaseUrl()))
+      {
+         return (null);
+      }
+
+      try
+      {
+         URI endSessionEndpoint = getOIDCProviderMetadata(oauth2MetaData).getEndSessionEndpointURI();
+         if(endSessionEndpoint == null)
+         {
+            return (null);
+         }
+
+         StringBuilder url       = new StringBuilder(endSessionEndpoint.toString());
+         char          separator = endSessionEndpoint.getRawQuery() == null ? '?' : '&';
+         if(StringUtils.hasContent(oauth2MetaData.getClientId()))
+         {
+            url.append(separator).append("client_id=").append(URLEncoder.encode(oauth2MetaData.getClientId(), StandardCharsets.UTF_8));
+            separator = '&';
+         }
+         if(StringUtils.hasContent(postLogoutRedirectUri))
+         {
+            url.append(separator).append("post_logout_redirect_uri=").append(URLEncoder.encode(postLogoutRedirectUri, StandardCharsets.UTF_8));
+         }
+         return (url.toString());
+      }
+      catch(Exception e)
+      {
+         LOG.info("OIDC end_session_endpoint is unavailable", logPair("authName", oauth2MetaData.getName()), logPair("exceptionClass", e.getClass().getSimpleName()));
+         return (null);
       }
    }
 
@@ -1194,12 +1392,14 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
    @Override
    public void logout(QInstance qInstance, String sessionUUID)
    {
-      if(sessionUUID == null)
+      if(sessionUUID == null || qInstance.getTable(UserSession.TABLE_NAME) == null)
       {
          return;
       }
 
       QSession beforeSession = QContext.getQSession();
+      ReentrantLock lock = REFRESH_LOCKS[Math.floorMod(sessionUUID.hashCode(), REFRESH_LOCK_STRIPES)];
+      lock.lock();
       try
       {
          QContext.setQSession(new QSystemUserSession());
@@ -1208,29 +1408,73 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
          // revoke (when the provider advertises a revocation endpoint) and //
          // delete any stored refresh token, before the session itself      //
          /////////////////////////////////////////////////////////////////////
-         removeStoredRefreshToken(qInstance, sessionUUID, true);
+         try
+         {
+            removeStoredRefreshToken(qInstance, sessionUUID, true);
+         }
+         catch(Exception ignored)
+         {
+            LOG.warn("Provider revocation or refresh-token cleanup failed during logout");
+         }
 
          /////////////////////////////////////////////
          // delete the session record from database //
          /////////////////////////////////////////////
-         new DeleteAction().execute(new DeleteInput(UserSession.TABLE_NAME)
+         var deleted = new DeleteAction().execute(new DeleteInput(UserSession.TABLE_NAME)
             .withQueryFilter(new QQueryFilter(new QFilterCriteria("uuid", QCriteriaOperator.EQUALS, sessionUUID))));
+         if(CollectionUtils.nullSafeHasContents(deleted.getRecordsWithErrors())
+            || getRecordByUniqueKey(UserSession.TABLE_NAME, "uuid", sessionUUID) != null)
+         {
+            throw (new QException("Session invalidation failed"));
+         }
+         UserInactivitySupport.forget(qInstance, List.of(sessionUUID));
 
          ///////////////////////////////////////////
          // clear the session from memoization cache //
          ///////////////////////////////////////////
-         clearAccessTokenCache(sessionUUID);
-
-         LOG.debug("Logged out session", logPair("sessionUUID", sessionUUID));
+         LOG.debug("Logged out session");
       }
       catch(Exception e)
       {
-         LOG.warn("Error during logout", e, logPair("sessionUUID", sessionUUID));
+         throw (new IllegalStateException("Session invalidation failed"));
       }
       finally
       {
-         QContext.setQSession(beforeSession);
+         try
+         {
+            clearAccessTokenCache(sessionUUID);
+         }
+         finally
+         {
+            QContext.setQSession(beforeSession);
+            lock.unlock();
+         }
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** Optional logout data for the authenticated caller; not a login credential.
+    *******************************************************************************/
+   public NativeSessionLogoutData prepareNativeLogout(String sessionUuid, String callback)
+   {
+      QSession session = QContext.getQSession();
+      if(session == null || !Objects.equals(sessionUuid, session.getUuid()) || !isSessionValid(QContext.getQInstance(), session))
+      {
+         return (null);
+      }
+      return (nativeLogoutSupport().prepare(sessionUuid, callback));
+   }
+
+
+
+   /*******************************************************************************
+    ** Provider discovery seam for bounded transport tests.
+    *******************************************************************************/
+   protected NativeSessionLogoutSupport nativeLogoutSupport()
+   {
+      return (new NativeSessionLogoutSupport());
    }
 
 
@@ -1332,7 +1576,7 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
          }
          catch(QException e)
          {
-            LOG.warn("Not storing refresh token for session - it could not be encrypted", logPair("sessionUUID", sessionUuid), logPair("reason", e.getMessage()));
+            LOG.warn("Not storing refresh token for session - it could not be encrypted", logPair("reason", e.getMessage()));
             return;
          }
 
@@ -1348,7 +1592,7 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
             ////////////////////////////////////////////////////////////////////
             // not fatal for the login - the session just won't be refreshable //
             ////////////////////////////////////////////////////////////////////
-            LOG.warn("Error storing refresh token for session", logPair("sessionUUID", sessionUuid), logPair("errors", inserted.getErrorsAsString()));
+            LOG.warn("Error storing refresh token for session", logPair("errors", inserted.getErrorsAsString()));
          }
       });
    }
@@ -1443,7 +1687,7 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
          }
          catch(QException e)
          {
-            LOG.warn("Stored refresh token could not be decrypted - ending session", logPair("sessionUUID", sessionUUID), logPair("reason", e.getMessage()));
+            LOG.warn("Stored refresh token could not be decrypted - ending session", logPair("reason", e.getMessage()));
             endSession(tableName, sessionUUID);
             throw (new QAuthenticationException("Session has ended (stored refresh token is unusable)"));
          }
@@ -1459,7 +1703,7 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
          boolean refreshExpired    = storedRefreshToken.getRefreshTokenExpiresAt() != null && storedRefreshToken.getRefreshTokenExpiresAt().isBefore(now);
          if(lifetimeExceeded || refreshExpired)
          {
-            LOG.info("Not refreshing OAuth2 session", logPair("sessionUUID", sessionUUID), logPair("reason", lifetimeExceeded ? "maxSessionLifetimeExceeded" : "refreshTokenExpired"));
+            LOG.info("Not refreshing OAuth2 session", logPair("reason", lifetimeExceeded ? "maxSessionLifetimeExceeded" : "refreshTokenExpired"));
             removeStoredRefreshToken(qInstance, sessionUUID, lifetimeExceeded);
             return (null);
          }
@@ -1472,7 +1716,7 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
       }
       catch(Exception e)
       {
-         LOG.warn("Error refreshing OAuth2 session", logPair("sessionUUID", sessionUUID), logPair("exceptionType", e.getClass().getSimpleName()));
+         LOG.warn("Error refreshing OAuth2 session", logPair("exceptionType", e.getClass().getSimpleName()));
          return (null);
       }
       finally
@@ -1498,7 +1742,7 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
       httpRequest.setConnectTimeout(TOKEN_ENDPOINT_TIMEOUT_MILLIS);
       httpRequest.setReadTimeout(TOKEN_ENDPOINT_TIMEOUT_MILLIS);
 
-      LOG.debug("Sending refresh token request", logPair("tokenEndpoint", tokenEndpoint), logPair("sessionUUID", sessionUUID));
+      LOG.debug("Sending refresh token request", logPair("tokenEndpoint", tokenEndpoint));
       TokenResponse tokenResponse = TokenResponse.parse(httpRequest.send());
 
       if(tokenResponse.indicatesSuccess())
@@ -1532,7 +1776,7 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
             .withValue("accessToken", newAccessToken)));
 
          clearAccessTokenCache(sessionUUID);
-         LOG.info("Refreshed OAuth2 session access token", logPair("sessionUUID", sessionUUID), logPair("rotatedRefreshToken", rotatedToken != null));
+         LOG.info("Refreshed OAuth2 session access token", logPair("rotatedRefreshToken", rotatedToken != null));
          return (newAccessToken);
       }
 
@@ -1556,7 +1800,7 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
             }
          }
 
-         LOG.info("Refresh token was rejected by the provider - ending session", logPair("sessionUUID", sessionUUID), logPair("code", errorObject.getCode()));
+         LOG.info("Refresh token was rejected by the provider - ending session", logPair("code", safeOAuthErrorCode(errorObject.getCode())));
          endSession(tableName, sessionUUID);
          throw (new QAuthenticationException("Session has ended (refresh token was rejected)"));
       }
@@ -1566,11 +1810,25 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
       // keep the stored token, so a later request can try again.               //
       ////////////////////////////////////////////////////////////////////////////
       LOG.warn("Refresh token request failed",
-         logPair("code", errorObject.getCode()),
+         logPair("code", safeOAuthErrorCode(errorObject.getCode())),
          logPair("httpStatus", errorObject.getHTTPStatusCode()),
-         logPair("tokenEndpoint", tokenEndpoint),
-         logPair("sessionUUID", sessionUUID));
+         logPair("tokenEndpoint", tokenEndpoint));
       return (null);
+   }
+
+
+
+   /*******************************************************************************
+    ** Provider error values are untrusted; retain only known OAuth categories.
+    *******************************************************************************/
+   private static String safeOAuthErrorCode(String code)
+   {
+      return (switch(Objects.toString(code, ""))
+      {
+         case "invalid_request", "invalid_client", "invalid_grant", "unauthorized_client",
+              "unsupported_grant_type", "invalid_scope", "access_denied", "server_error", "temporarily_unavailable" -> code;
+         default -> "unknown";
+      });
    }
 
 
@@ -1585,6 +1843,7 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
          .withQueryFilter(new QQueryFilter(new QFilterCriteria("sessionUuid", QCriteriaOperator.EQUALS, sessionUUID))));
       new DeleteAction().execute(new DeleteInput(UserSession.TABLE_NAME)
          .withQueryFilter(new QQueryFilter(new QFilterCriteria("uuid", QCriteriaOperator.EQUALS, sessionUUID))));
+      UserInactivitySupport.forget(QContext.getQInstance(), List.of(sessionUUID));
       clearAccessTokenCache(sessionUUID);
 
       OAuth2AuthenticationMetaData oauth2MetaData = getOAuth2MetaData(QContext.getQInstance());
@@ -1707,7 +1966,7 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
             }
             catch(QException e)
             {
-               LOG.info("Not revoking stored refresh token - it could not be decrypted", logPair("sessionUUID", sessionUUID), logPair("reason", e.getMessage()));
+               LOG.info("Not revoking stored refresh token - it could not be decrypted", logPair("reason", e.getMessage()));
             }
          }
       }
@@ -1739,12 +1998,12 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
          HTTPResponse httpResponse = httpRequest.send();
          if(!httpResponse.indicatesSuccess())
          {
-            LOG.info("Refresh token revocation was not successful", logPair("sessionUUID", sessionUUID), logPair("httpStatus", httpResponse.getStatusCode()));
+            LOG.info("Refresh token revocation was not successful", logPair("httpStatus", httpResponse.getStatusCode()));
          }
       }
       catch(Exception e)
       {
-         LOG.info("Error revoking refresh token", logPair("sessionUUID", sessionUUID), logPair("exceptionType", e.getClass().getSimpleName()));
+         LOG.info("Error revoking refresh token", logPair("exceptionType", e.getClass().getSimpleName()));
       }
    }
 
@@ -1784,7 +2043,6 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
     *******************************************************************************/
    public static void clearAccessTokenCache(String sessionUUID)
    {
-      getAccessTokenFromSessionUUIDMemoization.clearKey(sessionUUID);
       QSessionStoreHelper.removeSession(sessionUUID);
       ClusterCaches.sessionEnded(sessionUUID);
    }
@@ -1798,6 +2056,25 @@ public class OAuth2AuthenticationModule implements QAuthenticationModuleInterfac
    public static void clearOIDCProviderMetadataCache()
    {
       oidcProviderMetadataMemoization.clear();
+   }
+
+
+
+   /*******************************************************************************
+    ** Server-mediated terminal login: a new userSession row (new uuid) for the
+    ** approving session's user and access token - never its refresh token, so
+    ** the browser keeps its own rotating refresh token, and ending either
+    ** session never ends the other.  A stateless bearer session cannot approve.
+    *******************************************************************************/
+   @Override
+   public QSession createTerminalSession(QInstance qInstance, QSession approvingSession) throws QAuthenticationException
+   {
+      if(approvingSession == null || "true".equals(approvingSession.getValue(BEARER_SESSION_VALUE_KEY)))
+      {
+         throw (new QAuthenticationException("A stored session is required to approve a terminal login."));
+      }
+      String uuid = TerminalSessionSupport.cloneUserSessionRow(qInstance, approvingSession);
+      return (createSession(qInstance, new HashMap<>(Map.of("sessionUUID", uuid))));
    }
 
 }

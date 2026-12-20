@@ -32,7 +32,13 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
+import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
+import com.kingsrook.qqq.backend.core.exceptions.QUserFacingException;
+import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterCriteria;
+import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.Capability;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
@@ -250,6 +256,69 @@ class QPicoCliImplementationTest
       assertNotNull(countResult);
       count = countResult.getInt("count");
       assertEquals(1, count);
+   }
+
+
+
+   /*******************************************************************************
+    ** test that a criteria value containing spaces (and non-ascii characters) is
+    ** kept whole, not truncated at the first space.
+    *******************************************************************************/
+   @Test
+   public void test_tableCountCriteriaValueWithSpaces() throws Exception
+   {
+      new InsertAction().execute(new InsertInput("person").withRecords(List.of(
+         new QRecord().withValue("firstName", "Export Ω").withValue("lastName", "Spaced").withValue("email", "spaced@example.com"),
+         new QRecord().withValue("firstName", "Export").withValue("lastName", "Plain").withValue("email", "plain@example.com"))));
+
+      TestOutput testOutput = testCli("person", "count", "--criteria", "firstName EQUALS Export Ω");
+      assertEquals(1, JsonUtils.toJSONObject(testOutput.getOutput()).getInt("count"));
+
+      testOutput = testCli("person", "count", "--criteria", "firstName EQUALS Export");
+      assertEquals(1, JsonUtils.toJSONObject(testOutput.getOutput()).getInt("count"));
+
+      testOutput = testCli("person", "count", "--criteria", "firstName STARTS_WITH Export ");
+      assertEquals(1, JsonUtils.toJSONObject(testOutput.getOutput()).getInt("count"));
+
+      testOutput = testCli("person", "count", "--criteria", "firstName IS_BLANK");
+      assertEquals(0, JsonUtils.toJSONObject(testOutput.getOutput()).getInt("count"));
+   }
+
+
+
+   /*******************************************************************************
+    ** test parsing of criteria strings.
+    *******************************************************************************/
+   @Test
+   public void test_parseCriterion() throws Exception
+   {
+      QFilterCriteria criterion = QPicoCliImplementation.parseCriterion("name EQUALS Export Ω");
+      assertEquals("name", criterion.getFieldName());
+      assertEquals(QCriteriaOperator.EQUALS, criterion.getOperator());
+      assertEquals(List.of("Export Ω"), criterion.getValues());
+
+      //////////////////////////////////////////////////////////////////////////////
+      // inner whitespace in the value is preserved - only the separator is eaten //
+      //////////////////////////////////////////////////////////////////////////////
+      assertEquals(List.of("a  b   c "), QPicoCliImplementation.parseCriterion("name  LIKE   a  b   c ").getValues());
+      assertEquals(List.of("x y"), QPicoCliImplementation.parseCriterion("name EQUALS x y").getValues());
+
+      criterion = QPicoCliImplementation.parseCriterion("name IS_NOT_BLANK");
+      assertEquals(QCriteriaOperator.IS_NOT_BLANK, criterion.getOperator());
+      assertTrue(criterion.getValues() == null || criterion.getValues().isEmpty());
+
+      for(String malformed : new String[] { "", "   ", "name", "name EQUALS", "name EQUALS ", "name NOT_AN_OPERATOR value", "name IS_BLANK value" })
+      {
+         try
+         {
+            QPicoCliImplementation.parseCriterion(malformed);
+            fail("Expected malformed criteria to be rejected: [" + malformed + "]");
+         }
+         catch(QUserFacingException e)
+         {
+            assertThat(e.getMessage()).contains("Invalid criteria");
+         }
+      }
    }
 
 
@@ -568,6 +637,74 @@ class QPicoCliImplementationTest
 
 
    /*******************************************************************************
+    ** An insert, an update and a delete of a table that does not have the
+    ** capability for it are refused: the command line says why and no row is
+    ** added, changed or deleted.
+    *******************************************************************************/
+   @Test
+   public void test_tableWritesWithoutTheirCapabilityAreRefused() throws Exception
+   {
+      QInstance qInstance = TestUtils.defineInstance();
+      qInstance.getTable("person").withoutCapabilities(Capability.TABLE_INSERT, Capability.TABLE_UPDATE, Capability.TABLE_DELETE);
+
+      TestOutput insert = testCli(qInstance, "person", "insert", "--field-firstName=Lucy", "--field-lastName=Lu", "--field-email=lucy@kingsrook.com");
+      assertThat(insert.getError()).contains("Records cannot be added to Person.");
+
+      TestOutput update = testCli(qInstance, "person", "update", "--primaryKey=5", "--field-firstName=Lucy");
+      assertThat(update.getError()).contains("Records of Person cannot be changed.");
+      assertRowValueById("person", "first_name", "Garret", 5);
+
+      TestOutput delete = testCli(qInstance, "person", "delete", "--primaryKey", "2,4");
+      assertThat(delete.getError()).contains("Records of Person cannot be deleted.");
+
+      TestUtils.runTestSql("SELECT COUNT(*) FROM person", (rs ->
+      {
+         assertTrue(rs.next());
+         assertEquals(5, rs.getInt(1));
+      }));
+   }
+
+
+
+   /*******************************************************************************
+    ** A field that is not editable is not changed from the command line: an
+    ** update that would change it says so and stores nothing; an update that
+    ** names the stored value is made.  An insert that carries it is stored with
+    ** it.
+    *******************************************************************************/
+   @Test
+   public void test_tableUpdatesOfAFieldThatIsNotEditableAreRefusedAndInsertsAreStored() throws Exception
+   {
+      QInstance qInstance = TestUtils.defineInstance();
+      qInstance.getTable("person").getField("email").setIsEditable(false);
+      String[] storedEmail = new String[1];
+      TestUtils.runTestSql("SELECT email FROM person WHERE id=5", (rs ->
+      {
+         assertTrue(rs.next());
+         storedEmail[0] = rs.getString(1);
+      }));
+
+      TestOutput update = testCli(qInstance, "person", "update", "--primaryKey=5", "--field-firstName=Lucy", "--field-email=forged@example.com");
+      assertThat(update.getOutput() + update.getError()).contains("Email cannot be changed.");
+      assertRowValueById("person", "first_name", "Garret", 5);
+      assertRowValueById("person", "email", storedEmail[0], 5);
+
+      TestOutput insert = testCli(qInstance, "person", "insert", "--field-firstName=Lucy", "--field-lastName=Lu", "--field-email=lucy@example.com");
+      assertThat(insert.getOutput() + insert.getError()).doesNotContain("cannot be");
+      TestUtils.runTestSql("SELECT COUNT(*) FROM person WHERE first_name = 'Lucy' AND last_name = 'Lu' AND email = 'lucy@example.com'", (rs ->
+      {
+         assertTrue(rs.next());
+         assertEquals(1, rs.getInt(1));
+      }));
+
+      TestOutput sameValue = testCli(qInstance, "person", "update", "--primaryKey=5", "--field-firstName=Lucy", "--field-email=" + storedEmail[0]);
+      assertThat(sameValue.getOutput() + sameValue.getError()).doesNotContain("cannot be changed");
+      assertRowValueById("person", "first_name", "Lucy", 5);
+   }
+
+
+
+   /*******************************************************************************
     ** test running a delete without enough args
     **
     *******************************************************************************/
@@ -778,7 +915,11 @@ class QPicoCliImplementationTest
    {
       String     filename   = "/no-such/directory/" + UUID.randomUUID() + "report.csv";
       TestOutput testOutput = testCli("person", "export", "--filename=" + filename);
-      assertTestErrorContains(testOutput, "No such file or directory");
+      //////////////////////////////////////////////////////////////////////////////////////
+      // message text is OS-specific: POSIX says "No such file or directory", Windows says //
+      // "The system cannot find the path specified"                                       //
+      //////////////////////////////////////////////////////////////////////////////////////
+      assertTestErrorContains(testOutput, "(No such file or directory|The system cannot find the path specified)");
    }
 
 

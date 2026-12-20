@@ -23,6 +23,7 @@ package com.kingsrook.qqq.backend.module.rdbms.strategy;
 
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.sql.Connection;
 import java.sql.Date;
 import java.sql.PreparedStatement;
@@ -45,6 +46,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -87,6 +89,8 @@ public class BaseRDBMSActionStrategy implements RDBMSActionStrategyInterface
    private static final Map<RDBMSBackendMetaData, Map<String, Boolean>> MYSQL_TIME_ZONE_SUPPORT = new WeakHashMap<>();
 
    private static final int MILLIS_PER_SECOND = 1000;
+   private static final long NANOS_PER_SECOND = 1_000_000_000L;
+   private static final int  NANO_SCALE       = 9;
 
    public static final int DEFAULT_PAGE_SIZE = 2000;
    public static       int PAGE_SIZE         = DEFAULT_PAGE_SIZE;
@@ -911,7 +915,7 @@ public class BaseRDBMSActionStrategy implements RDBMSActionStrategyInterface
       String product = connection.getMetaData().getDatabaseProductName();
       String vendor  = product == null ? "" : product.toLowerCase();
 
-      if(vendor.contains("mysql") || vendor.contains("mariadb"))
+      if(isMySqlFamily(product))
       {
          if(input.getImportSnapshotId().isPresent())
          {
@@ -1055,11 +1059,94 @@ public class BaseRDBMSActionStrategy implements RDBMSActionStrategyInterface
 
 
    /*******************************************************************************
+    ** H2 and PostgreSQL have columns with and without a time zone, and convert a
+    ** zone-less parameter to a zone-aware column through the session's time zone
+    ** (which their drivers take from the JVM's).  Comparing the column's epoch
+    ** depends on neither zone: the epoch of a column with a time zone is the
+    ** instant it holds, and the epoch of a column without one is its wall clock
+    ** counted as UTC - the two ways QQQ reads them.
+    *******************************************************************************/
+   @Override
+   public String getInstantEqualsExpression(String column, Instant instant, RDBMSBackendMetaData backend, List<Serializable> params)
+   {
+      if(backend != null && (isH2(backend) || isPostgreSQL(backend)))
+      {
+         return (getEpochEqualsExpression(column, instant, params));
+      }
+      return (RDBMSActionStrategyInterface.super.getInstantEqualsExpression(column, instant, backend, params));
+   }
+
+
+
+   /*******************************************************************************
+    ** column's epoch (seconds, with its fraction) = the instant's.
+    *******************************************************************************/
+   protected String getEpochEqualsExpression(String column, Instant instant, List<Serializable> params)
+   {
+      params.add(new BigDecimal(BigInteger.valueOf(instant.getEpochSecond()).multiply(BigInteger.valueOf(NANOS_PER_SECOND)).add(BigInteger.valueOf(instant.getNano())), NANO_SCALE));
+      return ("EXTRACT(EPOCH FROM " + column + ") = ?");
+   }
+
+
+
+   /*******************************************************************************
+    ** A PostgreSQL database reached through this generic strategy (its vendor is
+    ** the JDBC sub-protocol).
+    *******************************************************************************/
+   protected boolean isPostgreSQL(RDBMSBackendMetaData backend)
+   {
+      return (backend.getVendor() != null && backend.getVendor().toLowerCase(Locale.ROOT).contains("postgres"));
+   }
+
+
+
+   /*******************************************************************************
     ** Use explicit backend metadata to identify H2.
     *******************************************************************************/
    protected boolean isH2(RDBMSBackendMetaData backend)
    {
       return (RDBMSBackendMetaData.VENDOR_H2.equals(backend.getVendor()));
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether a vendor or database product name is of the MySQL family (MySQL,
+    ** Aurora MySQL, MariaDB, and any name that contains one of them), in any case.
+    *******************************************************************************/
+   private static boolean isMySqlFamily(String vendorOrProductName)
+   {
+      String name = vendorOrProductName == null ? "" : vendorOrProductName.toLowerCase();
+      return (name.contains("mysql") || name.contains("mariadb"));
+   }
+
+
+
+   /*******************************************************************************
+    ** The MySQL family (see isMySqlFamily) is left exactly as it was: the
+    ** expression is returned as given, so the statement keeps the database's own
+    ** implicit comparison, which serves it from the integer column's index.  That
+    ** comparison is made in floating point, so it can match wrongly in rare cases:
+    ** text that is not a number matches key 0, and a key beyond 2^53 matches its
+    ** neighbours.  (The portable cast below is no alternative there: MySQL rejects
+    ** CAST(x AS VARCHAR(20)) as a syntax error, and MariaDB accepts it and would
+    ** silently change to a text comparison.)
+    **
+    ** If MySQL is ever to compare as text here, render with CONCAT(x) rather than
+    ** CAST(x AS CHAR): the result of the cast carries the connection's collation
+    ** as firmly as a column carries its own, and fails with "Illegal mix of
+    ** collations" against a column of another collation.
+    **
+    ** H2 (and anything else on this strategy) takes the portable CAST.
+    *******************************************************************************/
+   @Override
+   public String getIntegerAsStringExpression(String expression, RDBMSBackendMetaData backend)
+   {
+      if(backend != null && isMySqlFamily(backend.getVendor()))
+      {
+         return (expression);
+      }
+      return (RDBMSActionStrategyInterface.super.getIntegerAsStringExpression(expression, backend));
    }
 
 

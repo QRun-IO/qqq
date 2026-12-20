@@ -30,9 +30,11 @@ import com.kingsrook.qqq.backend.core.actions.processes.RunProcessAction;
 import com.kingsrook.qqq.backend.core.actions.tables.CountAction;
 import com.kingsrook.qqq.backend.core.actions.tables.GetAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
+import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.instances.QInstanceValidator;
 import com.kingsrook.qqq.backend.core.model.actions.processes.RunProcessInput;
+import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
 import com.kingsrook.qqq.backend.core.model.actions.tables.count.CountInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.get.GetInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
@@ -49,6 +51,7 @@ import org.json.JSONObject;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -161,6 +164,24 @@ class FilesystemImporterStepTest extends FilesystemActionTest
       assertThat(record.getValue("values")).isInstanceOf(String.class);
       JSONObject values = new JSONObject(record.getValueString("values"));
       assertEquals("John", values.get("firstName"));
+   }
+
+
+
+   /*******************************************************************************
+    **
+    *******************************************************************************/
+   @Test
+   void testAPersonsRequestDoesNotNameTheTablesOfTheImport()
+   {
+      for(String name : List.of(FilesystemImporterStep.FIELD_SOURCE_TABLE, FilesystemImporterStep.FIELD_IMPORT_FILE_TABLE, FilesystemImporterStep.FIELD_IMPORT_RECORD_TABLE, FilesystemImporterStep.FIELD_ARCHIVE_TABLE_NAME))
+      {
+         RunProcessInput runProcessInput = new RunProcessInput();
+         runProcessInput.setInputSource(QInputSource.USER);
+         runProcessInput.setProcessName(TestUtils.LOCAL_PERSON_CSV_FILE_IMPORTER_PROCESS_NAME);
+         runProcessInput.addValue(name, "anotherTable");
+         assertThatThrownBy(() -> new RunProcessAction().execute(runProcessInput)).as(name).isInstanceOf(QBadRequestException.class).hasMessageContaining("[" + name + "]");
+      }
    }
 
 

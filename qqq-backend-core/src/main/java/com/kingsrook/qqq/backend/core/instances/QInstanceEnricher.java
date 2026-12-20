@@ -39,12 +39,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
-import com.kingsrook.qqq.backend.core.actions.collaboration.RecordFeaturePermissionsRegistrar;
-import com.kingsrook.qqq.backend.core.actions.collaboration.RecordFeaturesResolver;
 import com.kingsrook.qqq.backend.core.actions.customizers.QCodeLoader;
 import com.kingsrook.qqq.backend.core.actions.metadata.JoinGraph;
 import com.kingsrook.qqq.backend.core.actions.permissions.BulkTableActionProcessPermissionChecker;
 import com.kingsrook.qqq.backend.core.actions.permissions.SystemTablePermissions;
+import com.kingsrook.qqq.backend.core.actions.records.features.RecordFeaturePermissionsRegistrar;
+import com.kingsrook.qqq.backend.core.actions.records.features.RecordFeaturesResolver;
 import com.kingsrook.qqq.backend.core.actions.values.QCustomPossibleValueProvider;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.exceptions.QModuleDispatchException;
@@ -477,6 +477,7 @@ public class QInstanceEnricher
       if(table.getRecordVersionField() == null && table.getFields() != null)
       {
          table.getFields().values().stream()
+            .filter(field -> QFieldType.DATE_TIME.equals(field.getType()))
             .filter(field -> DynamicDefaultValueBehavior.MODIFY_DATE.equals(field.getBehaviorOnlyIfSet(DynamicDefaultValueBehavior.class)))
             .findFirst().ifPresent(field -> table.setRecordVersionField(field.getName()));
       }

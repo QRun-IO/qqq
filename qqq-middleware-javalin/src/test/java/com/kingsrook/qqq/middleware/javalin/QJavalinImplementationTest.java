@@ -1070,6 +1070,10 @@ class QJavalinImplementationTest extends QJavalinTestBase
       HttpResponse<String> response = Unirest.get(BASE_URL + "/data/person/export/?format=docx").asString();
       assertEquals(HttpStatus.BAD_REQUEST_400, response.getStatus());
       assertThat(response.getBody()).contains("Unsupported report format");
+
+      response = Unirest.get(BASE_URL + "/data/person/export/?format=LIST_OF_MAPS").asString();
+      assertEquals(HttpStatus.BAD_REQUEST_400, response.getStatus());
+      assertThat(response.getBody()).contains("Unsupported report format");
    }
 
 

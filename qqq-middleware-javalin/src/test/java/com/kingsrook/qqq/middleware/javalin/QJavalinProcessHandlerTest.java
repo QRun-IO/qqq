@@ -92,7 +92,7 @@ class QJavalinProcessHandlerTest extends QJavalinTestBase
    @Test
    public void test_processGreetInit()
    {
-      HttpResponse<String> response = Unirest.get(BASE_URL + "/processes/greet/init?recordsParam=recordIds&recordIds=2,3").asString();
+      HttpResponse<String> response = Unirest.post(BASE_URL + "/processes/greet/init?recordsParam=recordIds&recordIds=2,3").asString();
       assertEquals(200, response.getStatus());
       JSONObject jsonObject = JsonUtils.toJSONObject(response.getBody());
       assertNotNull(jsonObject);
@@ -109,7 +109,7 @@ class QJavalinProcessHandlerTest extends QJavalinTestBase
    @Test
    public void test_processRequiresRowsButNotSpecified()
    {
-      HttpResponse<String> response = Unirest.get(BASE_URL + "/processes/greet/init").asString();
+      HttpResponse<String> response = Unirest.post(BASE_URL + "/processes/greet/init").asString();
       assertEquals(200, response.getStatus());
       JSONObject jsonObject = JsonUtils.toJSONObject(response.getBody());
       assertNotNull(jsonObject);
@@ -127,7 +127,7 @@ class QJavalinProcessHandlerTest extends QJavalinTestBase
    @Test
    public void test_processRequiresRowsWithRecordIdParam()
    {
-      HttpResponse<String> response = Unirest.get(BASE_URL + "/processes/greet/init?recordsParam=recordIds&recordIds=2,3").asString();
+      HttpResponse<String> response = Unirest.post(BASE_URL + "/processes/greet/init?recordsParam=recordIds&recordIds=2,3").asString();
       assertEquals(200, response.getStatus());
       JSONObject jsonObject = JsonUtils.toJSONObject(response.getBody());
       assertNotNull(jsonObject);
@@ -153,7 +153,7 @@ class QJavalinProcessHandlerTest extends QJavalinTestBase
             .withValues(List.of(3, 4, 5)));
       String filterJSON = JsonUtils.toJson(queryFilter);
 
-      HttpResponse<String> response = Unirest.get(BASE_URL + "/processes/greet/init?recordsParam=filterJSON&filterJSON=" + URLEncoder.encode(filterJSON, StandardCharsets.UTF_8)).asString();
+      HttpResponse<String> response = Unirest.post(BASE_URL + "/processes/greet/init?recordsParam=filterJSON&filterJSON=" + URLEncoder.encode(filterJSON, StandardCharsets.UTF_8)).asString();
       assertEquals(200, response.getStatus());
       JSONObject jsonObject = JsonUtils.toJSONObject(response.getBody());
       assertNotNull(jsonObject);
@@ -226,7 +226,7 @@ class QJavalinProcessHandlerTest extends QJavalinTestBase
    public void test_processInitGoingAsync() throws InterruptedException
    {
       String               processBasePath = BASE_URL + "/processes/" + TestUtils.PROCESS_NAME_SIMPLE_SLEEP;
-      HttpResponse<String> response        = Unirest.get(processBasePath + "/init?" + TestUtils.SleeperStep.FIELD_SLEEP_MILLIS + "=" + MORE_THAN_TIMEOUT).asString();
+      HttpResponse<String> response        = Unirest.post(processBasePath + "/init?" + TestUtils.SleeperStep.FIELD_SLEEP_MILLIS + "=" + MORE_THAN_TIMEOUT).asString();
 
       JSONObject jsonObject  = assertProcessStepWentAsyncResponse(response);
       String     processUUID = jsonObject.getString("processUUID");
@@ -385,7 +385,7 @@ class QJavalinProcessHandlerTest extends QJavalinTestBase
    public void test_processInitGoingAsyncThenThrowing() throws InterruptedException
    {
       String               processBasePath = BASE_URL + "/processes/" + TestUtils.PROCESS_NAME_SIMPLE_THROW;
-      HttpResponse<String> response        = Unirest.get(processBasePath + "/init?" + TestUtils.ThrowerStep.FIELD_SLEEP_MILLIS + "=" + MORE_THAN_TIMEOUT).asString();
+      HttpResponse<String> response        = Unirest.post(processBasePath + "/init?" + TestUtils.ThrowerStep.FIELD_SLEEP_MILLIS + "=" + MORE_THAN_TIMEOUT).asString();
 
       JSONObject jsonObject  = assertProcessStepWentAsyncResponse(response);
       String     processUUID = jsonObject.getString("processUUID");
@@ -511,7 +511,7 @@ class QJavalinProcessHandlerTest extends QJavalinTestBase
    @Test
    public void test_processRecords()
    {
-      HttpResponse<String> response = Unirest.get(BASE_URL + "/processes/greet/init?recordsParam=recordIds&recordIds=2,3&greetingPrefix=Hey&greetingSuffix=Jude").asString();
+      HttpResponse<String> response = Unirest.post(BASE_URL + "/processes/greet/init?recordsParam=recordIds&recordIds=2,3&greetingPrefix=Hey&greetingSuffix=Jude").asString();
       assertEquals(200, response.getStatus());
       JSONObject jsonObject = JsonUtils.toJSONObject(response.getBody());
       assertNotNull(jsonObject);
@@ -534,7 +534,7 @@ class QJavalinProcessHandlerTest extends QJavalinTestBase
    @Test
    public void test_processRecordsSkipAndLimit()
    {
-      HttpResponse<String> response    = Unirest.get(BASE_URL + "/processes/greet/init?recordsParam=recordIds&recordIds=1,2,3,4,5").asString();
+      HttpResponse<String> response    = Unirest.post(BASE_URL + "/processes/greet/init?recordsParam=recordIds&recordIds=1,2,3,4,5").asString();
       JSONObject           jsonObject  = JsonUtils.toJSONObject(response.getBody());
       String               processUUID = jsonObject.getString("processUUID");
 
@@ -578,6 +578,10 @@ class QJavalinProcessHandlerTest extends QJavalinTestBase
       assertThat(response.getHeaders().get("Content-Type").get(0)).contains("application/json");
       JSONObject jsonObject = JsonUtils.toJSONObject(response.getBody());
       assertThat(jsonObject.getString("error")).contains("Report format was not specified");
+
+      response = Unirest.get(BASE_URL + "/reports/personsReport?format=LIST_OF_MAPS&firstNamePrefix=D").asString();
+      assertEquals(400, response.getStatus());
+      assertThat(JsonUtils.toJSONObject(response.getBody()).getString("error")).contains("Unsupported report format");
    }
 
 
@@ -657,12 +661,12 @@ class QJavalinProcessHandlerTest extends QJavalinTestBase
       // 400s for bad inputs //
       /////////////////////////
       {
-         HttpResponse<String> response = Unirest.get(BASE_URL + "/processes/noSuchProcess/" + UUID.randomUUID() + "/cancel").asString();
+         HttpResponse<String> response = Unirest.post(BASE_URL + "/processes/noSuchProcess/" + UUID.randomUUID() + "/cancel").asString();
          assertEquals(400, response.getStatus());
          assertThat(response.getBody()).contains("Process [noSuchProcess] is not defined in this instance");
       }
       {
-         HttpResponse<String> response = Unirest.get(BASE_URL + "/processes/" + TestUtils.PROCESS_NAME_SIMPLE_SLEEP + "/" + UUID.randomUUID() + "/cancel").asString();
+         HttpResponse<String> response = Unirest.post(BASE_URL + "/processes/" + TestUtils.PROCESS_NAME_SIMPLE_SLEEP + "/" + UUID.randomUUID() + "/cancel").asString();
          assertEquals(400, response.getStatus());
          assertThat(response.getBody()).matches(".*State for process UUID.*not found.*");
       }
@@ -681,7 +685,7 @@ class QJavalinProcessHandlerTest extends QJavalinTestBase
       /////////////////////////////////////////
       // now cancel that, and expect success //
       /////////////////////////////////////////
-      response = Unirest.get(BASE_URL + "/processes/" + TestUtils.PROCESS_NAME_SLEEP_INTERACTIVE + "/" + processUUID + "/cancel").asString();
+      response = Unirest.post(BASE_URL + "/processes/" + TestUtils.PROCESS_NAME_SLEEP_INTERACTIVE + "/" + processUUID + "/cancel").asString();
       assertEquals(200, response.getStatus());
    }
 
@@ -697,7 +701,7 @@ class QJavalinProcessHandlerTest extends QJavalinTestBase
    @Test
    public void test_processPutsNullKeyInMap()
    {
-      HttpResponse<String> response = Unirest.get(BASE_URL + "/processes/" + TestUtils.PROCESS_NAME_PUTS_NULL_KEY_IN_MAP + "/init").asString();
+      HttpResponse<String> response = Unirest.post(BASE_URL + "/processes/" + TestUtils.PROCESS_NAME_PUTS_NULL_KEY_IN_MAP + "/init").asString();
       assertEquals(200, response.getStatus());
       JSONObject jsonObject = JsonUtils.toJSONObject(response.getBody());
       assertNotNull(jsonObject);
@@ -722,7 +726,7 @@ class QJavalinProcessHandlerTest extends QJavalinTestBase
          .withStep(new QBackendStepMetaData().withName("createToken").withCode(new QCodeReferenceLambda<BackendStep>((input, output) ->
             output.addOneTimeSecret(new OneTimeSecret().withLabel("Token").withValue("legacy-token-secret")
                .withMasked("****secret").withUsageText("Copy now"))))));
-      JSONObject init = new JSONObject(Unirest.get(BASE_URL + "/processes/legacySecret/init?_qStepTimeoutMillis=10000").asString().getBody());
+      JSONObject init = new JSONObject(Unirest.post(BASE_URL + "/processes/legacySecret/init?_qStepTimeoutMillis=10000").asString().getBody());
       HttpResponse<String> response = Unirest.post(BASE_URL + "/processes/legacySecret/" + init.getString("processUUID") + "/step/create")
          .multiPartContent().field("_qStepTimeoutMillis", "10000").asString();
       assertThat(response.getStatus()).isEqualTo(200);

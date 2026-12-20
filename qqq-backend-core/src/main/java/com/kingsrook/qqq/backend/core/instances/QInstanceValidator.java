@@ -51,11 +51,14 @@ import com.kingsrook.qqq.backend.core.actions.metadata.MetaDataActionCustomizerI
 import com.kingsrook.qqq.backend.core.actions.processes.BackendStep;
 import com.kingsrook.qqq.backend.core.actions.processes.listeners.ProcessLifecycleListenerInterface;
 import com.kingsrook.qqq.backend.core.actions.reporting.customizers.ReportCustomRecordSourceInterface;
+import com.kingsrook.qqq.backend.core.actions.scripts.ScriptExecutionIsolation;
+import com.kingsrook.qqq.backend.core.actions.scripts.ScriptTableCustomizer;
 import com.kingsrook.qqq.backend.core.actions.scripts.TestScriptActionInterface;
 import com.kingsrook.qqq.backend.core.actions.tables.RecordSearchProviderInterface;
 import com.kingsrook.qqq.backend.core.actions.tables.listeners.RecordChangeListenerInterface;
 import com.kingsrook.qqq.backend.core.actions.tables.picker.RelatedRecordPickerAction;
 import com.kingsrook.qqq.backend.core.actions.tables.query.VirtualFieldCriteriaExpanderInterface;
+import com.kingsrook.qqq.backend.core.actions.tables.query.VirtualFieldValueProviderInterface;
 import com.kingsrook.qqq.backend.core.actions.values.QCustomPossibleValueProvider;
 import com.kingsrook.qqq.backend.core.exceptions.QInstanceValidationException;
 import com.kingsrook.qqq.backend.core.instances.validation.plugins.QInstanceValidatorPluginInterface;
@@ -107,6 +110,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.processes.QBackendStepMetaD
 import com.kingsrook.qqq.backend.core.model.metadata.processes.QProcessMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.processes.QStepMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.processes.QSupplementalProcessMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.qbits.QBitMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.queues.QQueueMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.queues.QQueueProviderMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.queues.QueueType;
@@ -139,6 +143,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.tables.picker.RelatedRecord
 import com.kingsrook.qqq.backend.core.model.metadata.variants.BackendVariantSetting;
 import com.kingsrook.qqq.backend.core.model.metadata.variants.BackendVariantsConfig;
 import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModuleCustomizerInterface;
+import com.kingsrook.qqq.backend.core.modules.authentication.QSessionSecurityKeyProvider;
 import com.kingsrook.qqq.backend.core.utils.CollectionUtils;
 import com.kingsrook.qqq.backend.core.utils.ListingHash;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
@@ -175,18 +180,37 @@ public class QInstanceValidator
 
 
    /*******************************************************************************
-    **
+    ** Serialize enrichment per application while allowing same-thread recursion.
     *******************************************************************************/
    public void validate(QInstance qInstance) throws QInstanceValidationException
    {
-      if(qInstance.getHasBeenValidated() || qInstance.getValidationIsRunning())
+      synchronized(qInstance)
       {
-         ///////////////////////////////////////////////////////////////////////////////////////////////////////////
-         // don't re-validate if previously complete or currently running (avoids recursive re-validation chaos!) //
-         ///////////////////////////////////////////////////////////////////////////////////////////////////////////
-         return;
+         if(qInstance.getHasBeenValidated() || qInstance.getValidationIsRunning())
+         {
+            return;
+         }
+         try
+         {
+            validateUnderLock(qInstance);
+         }
+         finally
+         {
+            if(!qInstance.getHasBeenValidated() && qInstance.getValidationIsRunning())
+            {
+               qInstance.setHasBeenValidated(null);
+            }
+         }
       }
+   }
 
+
+
+   /*******************************************************************************
+    ** Enrich and validate while the caller owns the instance monitor.
+    *******************************************************************************/
+   private void validateUnderLock(QInstance qInstance) throws QInstanceValidationException
+   {
       ////////////////////////////////////
       // mark validation as running now //
       ////////////////////////////////////
@@ -239,6 +263,7 @@ public class QInstanceValidator
          validateSupplementalMetaData(qInstance);
          ClientChannelsMetaData.warnUnwalledSensitiveTables(qInstance, this);
          validateSupplementalCustomizers(qInstance);
+         validateQBits(qInstance);
 
          validateUniqueTopLevelNames(qInstance);
 
@@ -1020,6 +1045,11 @@ public class QInstanceValidator
                      assertNoException(() -> table.getField(table.getPrimaryKeyField()), "Primary key for table " + tableName + " is not a recognized field on this table.");
                   }
                }
+
+               //////////////////////////////////////////////////////
+               // let the backend validate its own per-table needs //
+               //////////////////////////////////////////////////////
+               backendForTable.performTableValidation(qInstance, table, this);
             }
          }
       }
@@ -1119,6 +1149,8 @@ public class QInstanceValidator
          validateTableCustomizer(tableName, entry.getKey(), entry.getValue());
       }
 
+      validateScriptTableCustomizer(qInstance, table);
+
       if(table.getBackendDetails() != null)
       {
          table.getBackendDetails().validate(qInstance, table, this);
@@ -1199,6 +1231,11 @@ public class QInstanceValidator
          validateSimpleCodeReference(prefix + "criteria expander ", virtualFieldMetaData.getCriteriaExpander(), VirtualFieldCriteriaExpanderInterface.class);
       }
 
+      if(virtualFieldMetaData.getValueProvider() != null)
+      {
+         validateSimpleCodeReference(prefix + "value provider ", virtualFieldMetaData.getValueProvider(), VirtualFieldValueProviderInterface.class);
+      }
+
       boolean requireFieldFunction = false;
       String requireFieldFunctionReason = null;
       if(virtualFieldMetaData.getIsQueryCriteria() && virtualFieldMetaData.getCriteriaExpander() == null)
@@ -1208,7 +1245,7 @@ public class QInstanceValidator
       }
       else if(virtualFieldMetaData.getIsQuerySelectable())
       {
-         if(table.getCustomizer(TableCustomizers.POST_QUERY_RECORD.getRole()).isEmpty())
+         if(virtualFieldMetaData.getValueProvider() == null && table.getCustomizer(TableCustomizers.POST_QUERY_RECORD.getRole()).isEmpty())
          {
             requireFieldFunction = true;
             requireFieldFunctionReason = "To be querySelectable (since its table does not have a POST_QUERY_RECORD customizer)";
@@ -1541,10 +1578,25 @@ public class QInstanceValidator
    private void validateMultiRecordSecurityLock(QInstance qInstance, QTableMetaData table, MultiRecordSecurityLock multiRecordSecurityLock, String prefix)
    {
       assertCondition(multiRecordSecurityLock.getOperator() != null, prefix + "has a MultiRecordSecurityLock that is missing an operator");
+      if(!assertCondition(CollectionUtils.nullSafeHasContents(multiRecordSecurityLock.getLocks()), prefix + "has a MultiRecordSecurityLock with no locks"))
+      {
+         return;
+      }
 
       for(RecordSecurityLock lock : multiRecordSecurityLock.getLocks())
       {
-         validateRecordSecurityLock(qInstance, table, lock, prefix);
+         if(!assertCondition(lock != null, prefix + "has a MultiRecordSecurityLock containing a null lock"))
+         {
+            continue;
+         }
+         if(lock instanceof MultiRecordSecurityLock nestedMultiLock)
+         {
+            validateMultiRecordSecurityLock(qInstance, table, nestedMultiLock, prefix);
+         }
+         else
+         {
+            validateRecordSecurityLock(qInstance, table, lock, prefix);
+         }
       }
    }
 
@@ -1973,7 +2025,17 @@ public class QInstanceValidator
          {
             for(CacheUseCase useCase : cacheOf.getUseCases())
             {
-               assertCondition(useCase.getType() != null, prefix + "has a useCase without a type.");
+               if(assertCondition(useCase.getType() != null, prefix + "has a useCase without a type."))
+               {
+                  ////////////////////////////////////////////////////////////////////////
+                  // only unique-key-to-unique-key caching is implemented (by both the  //
+                  // get & query cache helpers) - reject the other declared types here, //
+                  // rather than letting them silently never populate the cache.        //
+                  ////////////////////////////////////////////////////////////////////////
+                  assertCondition(CacheUseCase.Type.UNIQUE_KEY_TO_UNIQUE_KEY.equals(useCase.getType()), prefix + "has a useCase of type " + useCase.getType() + ", which is not supported (only " + CacheUseCase.Type.UNIQUE_KEY_TO_UNIQUE_KEY + " is implemented).");
+               }
+
+               assertCondition(!useCase.getCacheSourceMisses(), prefix + "has a useCase with cacheSourceMisses=true, which is not supported (source misses are never cached).");
             }
          }
       }
@@ -2146,6 +2208,56 @@ public class QInstanceValidator
          });
       }
    }
+
+
+
+   /*******************************************************************************
+    ** A table that carries the server-controlled script execution marker must have
+    ** ScriptTableCustomizer (or a subclass) registered for pre-insert, pre-update
+    ** and pre-delete, on the table or the instance; without it generic writes could
+    ** move the marker. Checked once at initialization - no cost on the write path.
+    *******************************************************************************/
+   private void validateScriptTableCustomizer(QInstance qInstance, QTableMetaData table)
+   {
+      if(table.getFields() == null || !"script".equals(table.getName()) || !table.getFields().containsKey(ScriptExecutionIsolation.EXECUTION_MODE_FIELD_NAME))
+      {
+         return;
+      }
+
+      for(TableCustomizers role : List.of(TableCustomizers.PRE_INSERT_RECORD, TableCustomizers.PRE_UPDATE_RECORD, TableCustomizers.PRE_DELETE_RECORD))
+      {
+         boolean registered = isScriptTableCustomizer(CollectionUtils.nonNullMap(table.getCustomizers()).get(role.getRole()));
+         for(QCodeReference instanceLevel : CollectionUtils.nonNullList(qInstance.getTableCustomizers(role)))
+         {
+            registered |= isScriptTableCustomizer(instanceLevel);
+         }
+         assertCondition(registered, "Table " + table.getName() + " has the field " + ScriptExecutionIsolation.EXECUTION_MODE_FIELD_NAME + " but no " + ScriptTableCustomizer.class.getSimpleName()
+            + " (or subclass) registered for " + role.getRole() + ". Add it with withCustomizer(TableCustomizers." + role.name() + ", new QCodeReference(ScriptTableCustomizer.class)), or use ScriptsMetaDataProvider.");
+      }
+   }
+
+
+
+   /*******************************************************************************
+    **
+    *******************************************************************************/
+   private boolean isScriptTableCustomizer(QCodeReference codeReference)
+   {
+      if(codeReference == null || codeReference.getName() == null)
+      {
+         return (false);
+      }
+
+      try
+      {
+         return (ScriptTableCustomizer.class.isAssignableFrom(Class.forName(codeReference.getName())));
+      }
+      catch(ClassNotFoundException | LinkageError e)
+      {
+         return (false);
+      }
+   }
+
 
 
 
@@ -3234,11 +3346,41 @@ public class QInstanceValidator
    /*******************************************************************************
     **
     *******************************************************************************/
+   private void validateQBits(QInstance qInstance)
+   {
+      for(QBitMetaData qBit : CollectionUtils.nonNullMap(qInstance.getQBits()).values())
+      {
+         if(qBit != null && qBit.getSessionSecurityKeyProvider() != null)
+         {
+            validateSimpleCodeReference("QBit " + qBit.getName() + " sessionSecurityKeyProvider: ", qBit.getSessionSecurityKeyProvider(), QSessionSecurityKeyProvider.class);
+         }
+      }
+   }
+
+
+
+   /*******************************************************************************
+    **
+    *******************************************************************************/
    private void validateAppChildHasValidParentAppName(QInstance qInstance, QAppMetaData appChild)
    {
       if(appChild.getParentAppName() != null)
       {
-         assertCondition(qInstance.getApp(appChild.getParentAppName()) != null, "Unrecognized parent app " + appChild.getParentAppName() + " for " + appChild.getName() + ".");
+         QAppMetaData parent = qInstance.getApp(appChild.getParentAppName());
+         if(assertCondition(parent != null, "Unrecognized parent app " + appChild.getParentAppName() + " for " + appChild.getName() + "."))
+         {
+            Set<String> visited = new HashSet<>();
+            visited.add(appChild.getName());
+            QAppMetaData current = parent;
+            while(current != null)
+            {
+               if(!assertCondition(visited.add(current.getName()), "Circular parentAppName reference detected, involving " + appChild.getName() + "."))
+               {
+                  break;
+               }
+               current = current.getParentAppName() == null ? null : qInstance.getApp(current.getParentAppName());
+            }
+         }
       }
    }
 

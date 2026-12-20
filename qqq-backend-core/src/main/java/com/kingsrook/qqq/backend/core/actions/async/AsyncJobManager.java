@@ -99,18 +99,26 @@ public class AsyncJobManager
       {
          asyncJobStatus.setStateAccess(ProcessStateAccess.capture(jobName, processUUID));
       }
-      AsyncJobRegistry.register(jobUUID, asyncJobStatus);
-      AsyncJobRegistry.store(jobUUID, asyncJobStatus, true);
-
+      CompletableFuture<T> future;
       try
       {
+         AsyncJobRegistry.register(jobUUID, asyncJobStatus);
+         AsyncJobRegistry.store(jobUUID, asyncJobStatus, true);
          CapturedContext capturedContext = QContext.capture();
-         CompletableFuture<T> future = CompletableFuture.supplyAsync(() ->
+         future = CompletableFuture.supplyAsync(() ->
          {
             QContext.init(capturedContext);
             return (runAsyncJob(jobName, asyncJob, uuidAndTypeStateKey, asyncJobStatus));
          }, executorService);
+      }
+      catch(RuntimeException | Error e)
+      {
+         AsyncJobRegistry.unregister(jobUUID);
+         throw e;
+      }
 
+      try
+      {
          if(timeout == 0)
          {
             throw (new JobGoingAsyncException(uuidAndTypeStateKey.getUuid().toString()));
@@ -178,7 +186,10 @@ public class AsyncJobManager
       }
       catch(Throwable t)
       {
-         asyncJobStatus.setState(AsyncJobState.ERROR);
+         ////////////////////////////////////////////////////////////////////////
+         // publish the exception BEFORE the ERROR state - a consumer polling  //
+         // the state on another thread must never see ERROR without a cause.  //
+         ////////////////////////////////////////////////////////////////////////
          if(t instanceof Exception e)
          {
             asyncJobStatus.setCaughtException(e);
@@ -187,6 +198,7 @@ public class AsyncJobManager
          {
             asyncJobStatus.setCaughtException(new QException("Caught throwable", t));
          }
+         asyncJobStatus.setState(AsyncJobState.ERROR);
          AsyncJobRegistry.store(uuidAndTypeStateKey.getUuid(), asyncJobStatus, true);
 
          //////////////////////////////////////////////////////

@@ -124,6 +124,8 @@ public class MemoryStorageAction implements QStorageInterface
       private final String tableName;
       private final String reference;
 
+      private boolean closed = false;
+
 
 
       /*******************************************************************************
@@ -142,8 +144,19 @@ public class MemoryStorageAction implements QStorageInterface
        **
        *******************************************************************************/
       @Override
-      public void close() throws IOException
+      public synchronized void close() throws IOException
       {
+         ///////////////////////////////////////////////////////////////////////
+         // persist exactly once per stream:  closing again (as nested try-   //
+         // with-resources or wrapper streams may) is a no-op - and does not  //
+         // retry (or mask) a first close that failed.                        //
+         ///////////////////////////////////////////////////////////////////////
+         if(closed)
+         {
+            return;
+         }
+         closed = true;
+
          super.close();
 
          try

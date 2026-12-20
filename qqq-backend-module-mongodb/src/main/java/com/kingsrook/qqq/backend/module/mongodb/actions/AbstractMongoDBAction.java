@@ -454,12 +454,12 @@ public class AbstractMongoDBAction
             }
 
             Object value = tmpDocument == null ? null : tmpDocument.remove(parts[parts.length - 1]);
-            setValue(values, fieldName, value);
+            setValue(values, fieldName, value, field.getType());
          }
          else
          {
             Object value = document.remove(fieldBackendName);
-            setValue(values, fieldName, value);
+            setValue(values, fieldName, value, field.getType());
          }
       }
 
@@ -471,7 +471,7 @@ public class AbstractMongoDBAction
          if(virtualField.getIsQuerySelectable())
          {
             Object value = document.remove(virtualField.getName());
-            setValue(values, virtualField.getName(), value);
+            setValue(values, virtualField.getName(), value, virtualField.getType());
          }
       }
 
@@ -481,7 +481,7 @@ public class AbstractMongoDBAction
       for(String subFieldName : document.keySet())
       {
          Object subValue = document.get(subFieldName);
-         setValue(values, subFieldName, subValue);
+         setValue(values, subFieldName, subValue, null);
       }
 
       return (record);
@@ -492,18 +492,15 @@ public class AbstractMongoDBAction
    /*******************************************************************************
     ** Recursive helper method to put a value in a map - where mongodb documents
     ** are recursively expanded, and types are mapped to QQQ expectations.
+    **
+    ** BSON driver classes (Decimal128, Binary, ...) are never exposed - and, if
+    ** the value is for a field with a declared type, DATE and TIME values (which
+    ** MongoDB holds as UTC instants) are returned as civil values, interpreted
+    ** in UTC rather than in the host's default zone.
     *******************************************************************************/
-   private void setValue(Map<String, Serializable> values, String fieldName, Object value)
+   private void setValue(Map<String, Serializable> values, String fieldName, Object value, QFieldType fieldType)
    {
-      if(value instanceof ObjectId objectId)
-      {
-         values.put(fieldName, objectId.toString());
-      }
-      else if(value instanceof java.util.Date date)
-      {
-         values.put(fieldName, date.toInstant());
-      }
-      else if(value instanceof Document document)
+      if(value instanceof Document document)
       {
          LinkedHashMap<String, Serializable> subValues = new LinkedHashMap<>();
          values.put(fieldName, subValues);
@@ -511,20 +508,24 @@ public class AbstractMongoDBAction
          for(String subFieldName : document.keySet())
          {
             Object subValue = document.get(subFieldName);
-            setValue(subValues, subFieldName, subValue);
+            setValue(subValues, subFieldName, subValue, null);
          }
-      }
-      else if(value instanceof Serializable s)
-      {
-         values.put(fieldName, s);
-      }
-      else if(value != null)
-      {
-         values.put(fieldName, String.valueOf(value));
       }
       else
       {
-         values.put(fieldName, null);
+         Object normalized = MongoDBValueConverter.normalizeForField(fieldType, value);
+         if(normalized instanceof Serializable s)
+         {
+            values.put(fieldName, s);
+         }
+         else if(normalized != null)
+         {
+            values.put(fieldName, String.valueOf(normalized));
+         }
+         else
+         {
+            values.put(fieldName, null);
+         }
       }
    }
 

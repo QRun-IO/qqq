@@ -56,16 +56,16 @@ public class AsyncJobStatus implements Serializable
    private Instant heartbeatAt;
 
    private String        jobName;
-   private AsyncJobState state;
+   private volatile AsyncJobState state;
    private String        message;
    private Integer       current;
    private Integer       total;
-   private Exception     caughtException;
+   private volatile Exception caughtException;
 
    private JobProgressSnapshot progress;
    private List<JobLogLine> logTail;
 
-   private boolean cancelRequested;
+   private volatile boolean cancelRequested;
 
 
 

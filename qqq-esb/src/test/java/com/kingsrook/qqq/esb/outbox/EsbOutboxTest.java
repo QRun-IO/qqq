@@ -21,12 +21,17 @@
 package com.kingsrook.qqq.esb.outbox;
 
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import com.kingsrook.qqq.backend.core.actions.QBackendTransaction;
 import com.kingsrook.qqq.backend.core.actions.tables.CountAction;
 import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
@@ -45,6 +50,10 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.DynamicDefaultValueBehavior;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.utils.SleepUtils;
 import com.kingsrook.qqq.backend.module.rdbms.model.metadata.RDBMSTableBackendDetails;
@@ -286,6 +295,89 @@ class EsbOutboxTest extends EsbTestBase
       new UpdateAction().execute(new UpdateInput(EsbH2TestSupport.TABLE_NAME_ORDER).withRecord(new QRecord().withValue("id", order.getValue("id")).withValue("status", "SHIPPED")));
       assertThat(queryOutbox()).extracting(row -> row.getValueString(EsbOutboxTable.FIELD_EVENT_TYPE))
          .containsExactly("qqq.table.h2Order.inserted", "qqq.table.h2Order.updated");
+   }
+
+
+
+   /*******************************************************************************
+    ** The outbox and processed-message tables have the two standard dates
+    ** (createDate, modifyDate: DATE_TIME, not editable, maintained by QQQ).  The
+    ** outbox's createDate is its existing created_at column.
+    *******************************************************************************/
+   @Test
+   void testTablesHaveTheStandardDates() throws Exception
+   {
+      QInstance qInstance = setUpInstance(enabledConfig(), brokerQueueName);
+      for(String tableName : List.of(EsbH2TestSupport.OUTBOX_TABLE, EsbH2TestSupport.PROCESSED_TABLE))
+      {
+         QTableMetaData table = qInstance.getTable(tableName);
+         for(Map.Entry<String, DynamicDefaultValueBehavior> standardDate : Map.of("createDate", DynamicDefaultValueBehavior.CREATE_DATE, "modifyDate", DynamicDefaultValueBehavior.MODIFY_DATE).entrySet())
+         {
+            QFieldMetaData field = table.getField(standardDate.getKey());
+            assertThat(field.getType()).as(tableName + "." + field.getName()).isEqualTo(QFieldType.DATE_TIME);
+            assertThat(field.getIsEditable()).as(tableName + "." + field.getName()).isFalse();
+            assertThat(field.getBehaviorOnlyIfSet(DynamicDefaultValueBehavior.class)).as(tableName + "." + field.getName()).isEqualTo(standardDate.getValue());
+         }
+      }
+      assertThat(qInstance.getTable(EsbH2TestSupport.OUTBOX_TABLE).getField("createDate").getBackendName()).isEqualTo("created_at");
+   }
+
+
+
+   /*******************************************************************************
+    ** An outbox row is written with both dates (the same instant); the relay's
+    ** update that marks it SENT moves modifyDate and leaves createDate.  A
+    ** processed-message row is written once, with both dates equal.
+    *******************************************************************************/
+   @Test
+   void testWritesKeepTheStandardDates() throws Exception
+   {
+      QInstance qInstance = setUpInstance(enabledConfig(), brokerQueueName);
+      EsbInstanceMetaData.of(qInstance).withDedupe(new EsbDedupeConfig().withEnabled(true).withTableName(EsbH2TestSupport.PROCESSED_TABLE).withRetentionDays(7));
+      openConsumer(brokerQueueName);
+
+      insertOrders(null, "ORD-1");
+      QRecord written = queryOutbox().get(0);
+      assertThat(written.getValueInstant(EsbOutboxTable.FIELD_CREATE_DATE)).isNotNull();
+      assertThat(written.getValueInstant(EsbOutboxTable.FIELD_MODIFY_DATE)).isEqualTo(written.getValueInstant(EsbOutboxTable.FIELD_CREATE_DATE));
+
+      Thread.sleep(5);
+      assertThat(EsbOutboxRelay.getInstance().relayOnce()).isEqualTo(1);
+      QRecord sent = queryOutbox().get(0);
+      assertThat(sent.getValueString(EsbOutboxTable.FIELD_STATUS)).isEqualTo(EsbOutboxTable.STATUS_SENT);
+      assertThat(sent.getValueInstant(EsbOutboxTable.FIELD_CREATE_DATE)).isEqualTo(written.getValueInstant(EsbOutboxTable.FIELD_CREATE_DATE));
+      assertThat(sent.getValueInstant(EsbOutboxTable.FIELD_MODIFY_DATE)).isAfter(written.getValueInstant(EsbOutboxTable.FIELD_MODIFY_DATE));
+
+      EsbMessageDedupe.recordProcessed(EsbMessageDedupe.getEnabledConfig(qInstance), "trigger", List.of("message-1"));
+      List<QRecord> processed = new QueryAction().execute(new QueryInput(EsbH2TestSupport.PROCESSED_TABLE)).getRecords();
+      assertThat(processed).hasSize(1);
+      assertThat(processed.get(0).getValueInstant(EsbProcessedMessageTable.FIELD_CREATE_DATE)).isNotNull();
+      assertThat(processed.get(0).getValueInstant(EsbProcessedMessageTable.FIELD_MODIFY_DATE)).isEqualTo(processed.get(0).getValueInstant(EsbProcessedMessageTable.FIELD_CREATE_DATE));
+   }
+
+
+
+   /*******************************************************************************
+    ** The host DDL this module documents (docs/esb/index.adoc) has a column for
+    ** every field of the two tables, so a database made from it works with them.
+    *******************************************************************************/
+   @Test
+   void testDocumentedHostDdlHasAColumnForEveryField() throws Exception
+   {
+      String document = Files.readString(Path.of("..", "docs", "esb", "index.adoc"));
+      String ddl      = document.substring(document.indexOf("--liquibase formatted sql"), document.indexOf("The `-2` changesets"));
+
+      Map<String, QTableMetaData> tables = Map.of(
+         "esb_outbox", EsbOutboxTable.defineTable("esb_outbox", "rdbms"),
+         "esb_processed_message", EsbProcessedMessageTable.defineTable("esb_processed_message", "rdbms"));
+      for(Map.Entry<String, QTableMetaData> entry : tables.entrySet())
+      {
+         String statements = Arrays.stream(ddl.split(";")).filter(statement -> statement.contains("TABLE " + entry.getKey())).collect(Collectors.joining(";"));
+         for(QFieldMetaData field : entry.getValue().getFields().values())
+         {
+            assertThat(statements).as(entry.getKey() + " column for " + field.getName()).containsPattern("\\b" + field.getBackendName() + "\\b");
+         }
+      }
    }
 
 

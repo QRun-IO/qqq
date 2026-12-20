@@ -60,6 +60,7 @@ class MetaDataResponseV1Test
          .withLogo("/samples-logo.png")
          .withIcon("/kr-icon.png")
          .withAccentColor("#123456")
+         .withGravatarDefault("identicon")
          .withBanner(TestSlot.TOP, new Banner().withSeverity(Banner.Severity.WARNING).withMessageText("Maintenance tonight")));
 
       JSONObject json     = new JSONObject(JsonUtils.toJson(new MetaDataResponseV1().withMetaDataOutput(output)));
@@ -69,6 +70,7 @@ class MetaDataResponseV1Test
       assertEquals("/samples-logo.png", branding.getString("logo"));
       assertEquals("/kr-icon.png", branding.getString("icon"));
       assertEquals("#123456", branding.getString("accentColor"));
+      assertEquals("identicon", branding.getString("gravatarDefault"));
       JSONObject banner = branding.getJSONObject("banners").getJSONObject("TOP");
       assertEquals("WARNING", banner.getString("severity"));
       assertEquals("Maintenance tonight", banner.getString("messageText"));

@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import com.kingsrook.qqq.backend.core.model.metadata.reporting.QReportView;
 import com.kingsrook.qqq.backend.core.utils.CollectionUtils;
+import org.apache.poi.ss.SpreadsheetVersion;
 import org.apache.poi.ss.util.CellReference;
 
 
@@ -37,8 +38,30 @@ import org.apache.poi.ss.util.CellReference;
  *******************************************************************************/
 public class StreamedSheetWriter
 {
+   ////////////////////////////////////////////////////////////////////////////
+   // physical worksheet limits (XLSX) - addresses beyond them are rejected,  //
+   // rather than written into a workbook that can't represent them.         //
+   ////////////////////////////////////////////////////////////////////////////
+   public static final int MAX_ROWS    = SpreadsheetVersion.EXCEL2007.getMaxRows();
+   public static final int MAX_COLUMNS = SpreadsheetVersion.EXCEL2007.getMaxColumns();
+
    private final Writer writer;
    private       int    rowNo;
+
+
+
+   /*******************************************************************************
+    ** Address (e.g., B7) of a cell in the current row - validated against the
+    ** worksheet's column limit.
+    *******************************************************************************/
+   private String cellReference(int columnIndex) throws IOException
+   {
+      if(columnIndex < 0 || columnIndex >= MAX_COLUMNS)
+      {
+         throw (new IOException("Column index " + columnIndex + " is outside the worksheet (0 to " + (MAX_COLUMNS - 1) + ")."));
+      }
+      return (new CellReference(rowNo, columnIndex).formatAsString());
+   }
 
 
 
@@ -119,6 +142,10 @@ public class StreamedSheetWriter
     *******************************************************************************/
    public void insertRow(int rowNo) throws IOException
    {
+      if(rowNo < 0 || rowNo >= MAX_ROWS)
+      {
+         throw (new IOException("Row index " + rowNo + " is outside the worksheet (0 to " + (MAX_ROWS - 1) + ")."));
+      }
       writer.write("<row r=\"" + (rowNo + 1) + "\">\n");
       this.rowNo = rowNo;
    }
@@ -140,7 +167,7 @@ public class StreamedSheetWriter
     *******************************************************************************/
    public void createCell(int columnIndex, String value, int styleIndex) throws IOException
    {
-      String ref = new CellReference(rowNo, columnIndex).formatAsString();
+      String ref = cellReference(columnIndex);
       writer.write("<c r=\"" + ref + "\" t=\"inlineStr\"");
       if(styleIndex != -1)
       {
@@ -223,7 +250,7 @@ public class StreamedSheetWriter
     *******************************************************************************/
    public void createCell(int columnIndex, double value, int styleIndex) throws IOException
    {
-      String ref = new CellReference(rowNo, columnIndex).formatAsString();
+      String ref = cellReference(columnIndex);
       writer.write("<c r=\"" + ref + "\" t=\"n\"");
       if(styleIndex != -1)
       {
@@ -261,7 +288,7 @@ public class StreamedSheetWriter
     *******************************************************************************/
    public void createCell(int columnIndex, Boolean value, int styleIndex) throws IOException
    {
-      String ref = new CellReference(rowNo, columnIndex).formatAsString();
+      String ref = cellReference(columnIndex);
       writer.write("<c r=\"" + ref + "\" t=\"b\"");
       if(styleIndex != -1)
       {

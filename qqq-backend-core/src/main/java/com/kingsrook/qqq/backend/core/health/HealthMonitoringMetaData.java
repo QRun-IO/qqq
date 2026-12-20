@@ -31,6 +31,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.QSupplementalInstanceMetaDa
  *******************************************************************************/
 public class HealthMonitoringMetaData implements QSupplementalInstanceMetaData
 {
+   private boolean enabled = true;
    private String backendName;
    private boolean runnerEnabled = true;
    private int tickSeconds = 10;
@@ -39,6 +40,8 @@ public class HealthMonitoringMetaData implements QSupplementalInstanceMetaData
    private boolean prometheusEnabled = false;
    private String runnerUserName = "health_runner";
    private String homePath = "/systemHealth";
+   private int databaseFailureThreshold = 3;
+   private int databaseRecoveryThreshold = 2;
 
    public static final String NAME = "healthMonitoring";
 
@@ -71,11 +74,48 @@ public class HealthMonitoringMetaData implements QSupplementalInstanceMetaData
    @Override
    public void validate(QInstance qInstance, QInstanceValidator validator)
    {
+      if(!enabled)
+      {
+         return;
+      }
       validator.assertCondition(backendName != null && qInstance.getBackend(backendName) != null, "Health monitoring requires a valid backendName.");
       validator.assertCondition(tickSeconds > 0, "Health tickSeconds must be positive.");
       validator.assertCondition(maxConcurrentChecks > 0, "Health maxConcurrentChecks must be positive.");
       validator.assertCondition(resultRetentionDays > 0, "Health resultRetentionDays must be positive.");
       validator.assertCondition(runnerUserName != null && !runnerUserName.isBlank(), "Health runnerUserName is required.");
+      validator.assertCondition(databaseFailureThreshold > 0, "Health databaseFailureThreshold must be positive.");
+      validator.assertCondition(databaseRecoveryThreshold > 0, "Health databaseRecoveryThreshold must be positive.");
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for enabled
+    *******************************************************************************/
+   public boolean getEnabled()
+   {
+      return (enabled);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for enabled
+    *******************************************************************************/
+   public void setEnabled(boolean enabled)
+   {
+      this.enabled = enabled;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for enabled
+    *******************************************************************************/
+   public HealthMonitoringMetaData withEnabled(boolean enabled)
+   {
+      setEnabled(enabled);
+      return (this);
    }
 
 
@@ -324,6 +364,73 @@ public class HealthMonitoringMetaData implements QSupplementalInstanceMetaData
    public HealthMonitoringMetaData withHomePath(String homePath)
    {
       setHomePath(homePath);
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for databaseFailureThreshold: consecutive non-UP results before the
+    ** generated core.database.* checks leave UP (default 3, so a single slow
+    ** ping does not raise an alert).  Operators can still override it per check
+    ** on the health_check row.
+    *******************************************************************************/
+   public int getDatabaseFailureThreshold()
+   {
+      return (this.databaseFailureThreshold);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for databaseFailureThreshold
+    *******************************************************************************/
+   public void setDatabaseFailureThreshold(int databaseFailureThreshold)
+   {
+      this.databaseFailureThreshold = databaseFailureThreshold;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for databaseFailureThreshold
+    *******************************************************************************/
+   public HealthMonitoringMetaData withDatabaseFailureThreshold(int databaseFailureThreshold)
+   {
+      setDatabaseFailureThreshold(databaseFailureThreshold);
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for databaseRecoveryThreshold: consecutive UP results before the
+    ** generated core.database.* checks return to UP (default 2).  Operators can
+    ** still override it per check on the health_check row.
+    *******************************************************************************/
+   public int getDatabaseRecoveryThreshold()
+   {
+      return (this.databaseRecoveryThreshold);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for databaseRecoveryThreshold
+    *******************************************************************************/
+   public void setDatabaseRecoveryThreshold(int databaseRecoveryThreshold)
+   {
+      this.databaseRecoveryThreshold = databaseRecoveryThreshold;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for databaseRecoveryThreshold
+    *******************************************************************************/
+   public HealthMonitoringMetaData withDatabaseRecoveryThreshold(int databaseRecoveryThreshold)
+   {
+      setDatabaseRecoveryThreshold(databaseRecoveryThreshold);
       return (this);
    }
 }

@@ -557,19 +557,58 @@ public class MetaDataProducerHelper
 
 
    /***************************************************************************
+    ** does the entity class (or a superclass) declare a @QField with this name?
+    ***************************************************************************/
+   private static boolean hasQFieldNamed(Class<?> entityClass, String fieldName)
+   {
+      for(Class<?> c = entityClass; c != null && !Object.class.equals(c); c = c.getSuperclass())
+      {
+         for(Field field : c.getDeclaredFields())
+         {
+            if(field.getName().equals(fieldName) && field.isAnnotationPresent(QField.class))
+            {
+               return (true);
+            }
+         }
+      }
+
+      return (false);
+   }
+
+
+
+   /***************************************************************************
     **
     ***************************************************************************/
    private static MetaDataProducerInterface<?> processChildJoin(Class<? extends QRecordEntity> entityClass, ChildTable childTable, boolean failOnProducerError) throws Exception
    {
       Class<? extends QRecordEntity> childEntityClass = childTable.childTableEntityClass();
 
-      String parentTableName        = getTableNameStaticFieldValue(entityClass);
-      String childTableName         = getTableNameStaticFieldValue(childEntityClass);
-      String possibleValueFieldName = findPossibleValueField(childEntityClass, parentTableName);
-      if(!StringUtils.hasContent(possibleValueFieldName))
+      String parentTableName = getTableNameStaticFieldValue(entityClass);
+      String childTableName  = getTableNameStaticFieldValue(childEntityClass);
+
+      ////////////////////////////////////////////////////////////////////////////
+      // an explicit joinFieldName selects the child's join field; else, find   //
+      // the child field whose possibleValueSource references the parent table. //
+      ////////////////////////////////////////////////////////////////////////////
+      String possibleValueFieldName;
+      if(StringUtils.hasContent(childTable.joinFieldName()))
       {
-         warnOrThrow(failOnProducerError, "Could not find field in [" + childEntityClass.getSimpleName() + "] with possibleValueSource referencing table [" + entityClass.getSimpleName() + "]");
-         return (null);
+         possibleValueFieldName = childTable.joinFieldName();
+         if(!hasQFieldNamed(childEntityClass, possibleValueFieldName))
+         {
+            warnOrThrow(failOnProducerError, "ChildTable joinFieldName [" + possibleValueFieldName + "] is not a @QField in [" + childEntityClass.getSimpleName() + "]");
+            return (null);
+         }
+      }
+      else
+      {
+         possibleValueFieldName = findPossibleValueField(childEntityClass, parentTableName);
+         if(!StringUtils.hasContent(possibleValueFieldName))
+         {
+            warnOrThrow(failOnProducerError, "Could not find field in [" + childEntityClass.getSimpleName() + "] with possibleValueSource referencing table [" + entityClass.getSimpleName() + "]");
+            return (null);
+         }
       }
 
       ChildJoinFromRecordEntityGenericMetaDataProducer producer = new ChildJoinFromRecordEntityGenericMetaDataProducer(childTableName, parentTableName, possibleValueFieldName, childTable.childJoin().orderBy(), childTable.childJoin().isOneToOne());

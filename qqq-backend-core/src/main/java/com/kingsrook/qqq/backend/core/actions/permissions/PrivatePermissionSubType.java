@@ -52,4 +52,15 @@ enum PrivatePermissionSubType implements PermissionSubType
       return (this.permissionSuffix);
    }
 
+
+
+   /*******************************************************************************
+    ** Only WRITE is a write.
+    *******************************************************************************/
+   @Override
+   public boolean isWrite()
+   {
+      return (this == WRITE);
+   }
+
 }

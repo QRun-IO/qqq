@@ -69,6 +69,8 @@ public class DeliveryMetaDataProvider
       log.getField("idempotencyKey").setIsRequired(true);
       for(QTableMetaData table : List.of(choices, log))
       {
+         table.withField(new QFieldMetaData("createDate", QFieldType.DATE_TIME).withIsEditable(false).withBehavior(DynamicDefaultValueBehavior.CREATE_DATE));
+         table.withField(new QFieldMetaData("modifyDate", QFieldType.DATE_TIME).withIsEditable(false).withBehavior(DynamicDefaultValueBehavior.MODIFY_DATE));
          if(enricher != null)
          {
             enricher.accept(table);

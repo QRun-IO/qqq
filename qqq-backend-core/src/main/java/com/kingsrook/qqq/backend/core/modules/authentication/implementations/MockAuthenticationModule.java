@@ -23,12 +23,14 @@ package com.kingsrook.qqq.backend.core.modules.authentication.implementations;
 
 import java.io.Serializable;
 import java.util.Map;
+import java.util.UUID;
 import com.kingsrook.qqq.backend.core.actions.customizers.QCodeLoader;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QAuthenticationException;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.authentication.QAuthenticationMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.authentication.SessionSecurityKeyProvidersMetaData;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.model.session.QUser;
 import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModuleCustomizerInterface;
@@ -66,11 +68,17 @@ public class MockAuthenticationModule implements QAuthenticationModuleInterface
       }
 
       ////////////////////////////////////////////////////////////////////////////////
-      // resume the session the caller names - by the sessionId cookie, or by the   //
+      // resume the session the caller names - by the sessionId cookie, by the      //
       // sessionUUID cookie (which manageSession sets, and which the in-process UI  //
-      // API invoker forwards) - so a session keeps its uuid and user across calls. //
+      // API invoker forwards), or by a bearer access token (the same uuid sent as  //
+      // Authorization: Bearer) - so a session keeps its uuid and user across       //
+      // calls, and process state owned by the session can be resumed by it.       //
       ////////////////////////////////////////////////////////////////////////////////
       String sessionUuid = StringUtils.hasContent(context.get("sessionId")) ? context.get("sessionId") : context.get("sessionUUID");
+      if(!StringUtils.hasContent(sessionUuid))
+      {
+         sessionUuid = context.get("accessToken");
+      }
 
       QUser qUser = new QUser();
       long  userNumber = StringUtils.hasContent(sessionUuid) ? Math.floorMod(sessionUuid.hashCode(), USER_ID_MODULO) : (System.currentTimeMillis() % USER_ID_MODULO);
@@ -89,6 +97,7 @@ public class MockAuthenticationModule implements QAuthenticationModuleInterface
       {
          getCustomizer().customizeSession(qInstance, qSession, Map.of());
       }
+      applySessionSecurityKeyProviders(qInstance, qSession);
 
       return (qSession);
    }
@@ -106,7 +115,34 @@ public class MockAuthenticationModule implements QAuthenticationModuleInterface
       {
          getCustomizer().customizeAutomatedSessionForUser(qInstance, session, userId);
       }
+      applySessionSecurityKeyProviders(qInstance, session);
       return session;
+   }
+
+
+
+   /*******************************************************************************
+    **
+    *******************************************************************************/
+   private void applySessionSecurityKeyProviders(QInstance qInstance, QSession qSession)
+   {
+      SessionSecurityKeyProvidersMetaData providers = SessionSecurityKeyProvidersMetaData.of(qInstance);
+      if(providers != null && providers.hasProviders())
+      {
+         QInstance beforeInstance = QContext.getQInstance();
+         QSession  beforeSession  = QContext.getQSession();
+         try
+         {
+            QContext.setQInstance(qInstance);
+            QContext.setQSession(qSession);
+            SessionSecurityKeyProvidersMetaData.applyAll(qInstance, qSession);
+         }
+         finally
+         {
+            QContext.setQInstance(beforeInstance);
+            QContext.setQSession(beforeSession);
+         }
+      }
    }
 
 
@@ -194,6 +230,17 @@ public class MockAuthenticationModule implements QAuthenticationModuleInterface
          logger.warn("Error getting customizer.", e);
          return (null);
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** Server-mediated terminal login: a new mock session with its own uuid.
+    *******************************************************************************/
+   @Override
+   public QSession createTerminalSession(QInstance qInstance, QSession approvingSession) throws QAuthenticationException
+   {
+      return (createSession(qInstance, Map.of("sessionUUID", UUID.randomUUID().toString())));
    }
 
 }

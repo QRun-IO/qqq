@@ -26,9 +26,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import com.kingsrook.qqq.backend.core.actions.permissions.CorePermissionEnforcer;
 import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.FieldAccessHelper;
 import com.kingsrook.qqq.backend.core.context.QContext;
+import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
 import com.kingsrook.qqq.backend.core.exceptions.QUserFacingException;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.actions.processes.ProcessState;
@@ -185,6 +187,19 @@ public class ProcessExecutorUtils
       }
       if(value instanceof List<?> list)
       {
+         ///////////////////////////////////////////////////////////////////////////
+         // a list of records goes through as one list (each record still gets    //
+         // its own copy, table and policy), so that what the policy has to look  //
+         // up for them - e.g. which table an audit row belongs to - is looked up //
+         // for the list, rather than again for every record in it                //
+         ///////////////////////////////////////////////////////////////////////////
+         if(!list.isEmpty() && list.stream().allMatch(item -> item instanceof QRecord))
+         {
+            List<QRecord> records = new ArrayList<>();
+            list.forEach(item -> records.add((QRecord) item));
+            return (new ArrayList<>(recordsForCaller(processName, records)));
+         }
+
          ArrayList<Serializable> copies = new ArrayList<>();
          for(Object item : list)
          {
@@ -243,5 +258,23 @@ public class ProcessExecutorUtils
          values.put("audits", (Serializable) records);
       }
       return (values);
+   }
+
+
+
+   /*******************************************************************************
+    ** A processUUID path parameter that is not a UUID is a bad request (rather
+    ** than an IllegalArgumentException from the state lookup).
+    *******************************************************************************/
+   public static void requireValidProcessUUID(String processUUID) throws QBadRequestException
+   {
+      try
+      {
+         UUID.fromString(processUUID);
+      }
+      catch(IllegalArgumentException | NullPointerException e)
+      {
+         throw (new QBadRequestException("processUUID [" + processUUID + "] is not a valid UUID.").withFieldError("processUUID", "Not a valid UUID."));
+      }
    }
 }

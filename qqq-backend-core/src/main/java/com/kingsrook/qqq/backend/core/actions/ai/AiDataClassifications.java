@@ -22,6 +22,7 @@ package com.kingsrook.qqq.backend.core.actions.ai;
 
 
 import java.util.Collection;
+import com.kingsrook.qqq.backend.core.model.metadata.security.DataClassification;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 
 

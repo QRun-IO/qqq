@@ -49,6 +49,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.profile.UserProfilesMetaData;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.model.session.QSystemUserSession;
+import com.kingsrook.qqq.backend.core.modules.authentication.QSessionSecurityKeyProvider;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import com.kingsrook.qqq.backend.core.utils.ValueUtils;
 import static com.kingsrook.qqq.backend.core.logging.LogUtils.logPair;
@@ -371,19 +372,19 @@ public final class UserProfiles
 
 
    /*******************************************************************************
-    ** Gravatar's hash of an email address (MD5 of the trimmed, lower-cased email,
+    ** Gravatar's hash of an email address (SHA-256 of the trimmed, lower-cased email,
     ** as Gravatar defines it). Kept server-side only: never in a URL or a response.
     *******************************************************************************/
    static String gravatarHash(String email)
    {
       try
       {
-         MessageDigest md5 = MessageDigest.getInstance("MD5");
-         return (HexFormat.of().formatHex(md5.digest(email.trim().toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8))));
+         MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
+         return (HexFormat.of().formatHex(sha256.digest(email.trim().toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8))));
       }
       catch(Exception e)
       {
-         throw (new IllegalStateException("MD5 unavailable", e));
+         throw (new IllegalStateException("SHA-256 unavailable", e));
       }
    }
 
@@ -437,5 +438,23 @@ public final class UserProfiles
          LOG.warn("Could not read the user's profile for the session", e);
       }
       return (rs);
+   }
+
+
+
+   /*******************************************************************************
+    ** {@link QSessionSecurityKeyProvider} registered automatically by
+    ** {@link UserProfileMetaDataProvider#defineAll}.
+    *******************************************************************************/
+   public static class SessionSecurityKeyProvider implements QSessionSecurityKeyProvider
+   {
+      /*******************************************************************************
+       **
+       *******************************************************************************/
+      @Override
+      public void applySessionKeys(QInstance qInstance, QSession qSession)
+      {
+         applyToSession(qSession);
+      }
    }
 }

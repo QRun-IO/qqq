@@ -53,6 +53,8 @@ import com.kingsrook.qqq.api.model.metadata.processes.ApiProcessMetaDataContaine
 import com.kingsrook.qqq.api.model.metadata.processes.ApiProcessUtils;
 import com.kingsrook.qqq.api.model.metadata.tables.ApiTableMetaData;
 import com.kingsrook.qqq.api.model.metadata.tables.ApiTableMetaDataContainer;
+import com.kingsrook.qqq.backend.core.actions.permissions.PermissionsHelper;
+import com.kingsrook.qqq.backend.core.actions.permissions.TablePermissionSubType;
 import com.kingsrook.qqq.backend.core.actions.tables.GetAction;
 import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
@@ -70,6 +72,7 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.get.GetOutput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertOutput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.authentication.AuthResolutionContext;
@@ -280,6 +283,30 @@ public class QJavalinApiHandler
 
 
    /*******************************************************************************
+    ** Resolve table visibility separately for each API's authentication scope.
+    *******************************************************************************/
+   private static QTableMetaData discoverTable(Context context, ApiInstanceMetaData api, String tableName)
+   {
+      if(!api.isTableDiscoveryFilteredByRead())
+      {
+         return (api.resolveRequestInstance(qInstance).getTable(tableName));
+      }
+
+      try
+      {
+         setupSession(context, null, null, api);
+         QTableMetaData table = QContext.getQInstance().getTable(tableName);
+         return (table != null && PermissionsHelper.hasTablePermission(new QueryInput(tableName), tableName, TablePermissionSubType.READ) ? table : null);
+      }
+      catch(QException e)
+      {
+         return (null);
+      }
+   }
+
+
+
+   /*******************************************************************************
     ** list the apis supported in this instance
     *******************************************************************************/
    private static void doGetApisJson(Context context)
@@ -301,7 +328,11 @@ public class QJavalinApiHandler
          String tableName = context.queryParam("tableName");
          if(tableName != null)
          {
-            QTableMetaData table = qInstance.getTable(tableName);
+            QTableMetaData table = discoverTable(context, apiInstanceMetaData, tableName);
+            if(table == null)
+            {
+               continue;
+            }
 
             ///////////////////////////////////////////////////////////////
             // look for reasons we might exclude this api for this table //
@@ -406,11 +437,28 @@ public class QJavalinApiHandler
    /*******************************************************************************
     **
     *******************************************************************************/
+   private static void setupSpecification(Context context, ApiInstanceMetaData apiInstanceMetaData) throws QException
+   {
+      if(apiInstanceMetaData.isTableDiscoveryFilteredByRead())
+      {
+         setupSession(context, null, context.pathParam("version"), apiInstanceMetaData);
+      }
+      else
+      {
+         QContext.init(apiInstanceMetaData.resolveRequestInstance(qInstance), null);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Serve the API specification in YAML.
+    *******************************************************************************/
    private static void doSpecYaml(Context context, ApiInstanceMetaData apiInstanceMetaData)
    {
       try
       {
-         QContext.init(qInstance, null);
+         setupSpecification(context, apiInstanceMetaData);
          String version = context.pathParam("version");
 
          GenerateOpenApiSpecInput input = new GenerateOpenApiSpecInput().withVersion(version);
@@ -449,7 +497,7 @@ public class QJavalinApiHandler
    {
       try
       {
-         QContext.init(qInstance, null);
+         setupSpecification(context, apiInstanceMetaData);
          String                   version = context.pathParam("version");
          GenerateOpenApiSpecInput input   = new GenerateOpenApiSpecInput().withVersion(version);
          input.setApiName(apiInstanceMetaData.getName());
@@ -586,7 +634,7 @@ public class QJavalinApiHandler
     ** @throws QModuleDispatchException If module dispatch fails
     ** @throws QAuthenticationException If authentication fails
     *******************************************************************************/
-   public static void setupSession(Context context, AbstractActionInput input, String version, ApiInstanceMetaData apiInstanceMetaData) throws QModuleDispatchException, QAuthenticationException
+   public static void setupSession(Context context, AbstractActionInput input, String version, ApiInstanceMetaData apiInstanceMetaData) throws QModuleDispatchException, QAuthenticationException, QPermissionDeniedException
    {
       ///////////////////////////////////////////////////////////////////////////
       // Resolve the appropriate authentication provider for this API        //
@@ -595,22 +643,27 @@ public class QJavalinApiHandler
          .withRequestPath(context.path())
          .withApiMetaData(apiInstanceMetaData);
 
+      if(apiInstanceMetaData != null && apiInstanceMetaData.isTableDiscoveryFilteredByRead())
+      {
+         context.header(ApiHttpPolicyHandler.CACHE_CONTROL, ApiHttpPolicyHandler.PRIVATE_NO_STORE);
+      }
+      QInstance               requestInstance = apiInstanceMetaData == null ? qInstance : apiInstanceMetaData.resolveRequestInstance(qInstance);
       QAuthenticationMetaData authMetaData;
       try
       {
-         authMetaData = AuthenticationResolver.resolve(qInstance, resolutionContext);
+         authMetaData = AuthenticationResolver.resolve(requestInstance, resolutionContext);
       }
       catch(QException e)
       {
          // If resolver fails, fall back to instance default for backward compatibility
          LOG.warn("Failed to resolve scoped authentication, falling back to instance default", e);
-         authMetaData = qInstance.getAuthentication();
+         authMetaData = requestInstance.getAuthentication();
       }
 
       ///////////////////////////////////////////////////////////////////////////
       // Setup session using the resolved authentication provider           //
       ///////////////////////////////////////////////////////////////////////////
-      QSession session = QJavalinImplementation.setupSession(context, input, authMetaData, qInstance);
+      QSession session = QJavalinImplementation.setupSession(context, input, authMetaData, requestInstance);
       session.setValue("apiVersion", version);
       if(apiInstanceMetaData != null)
       {

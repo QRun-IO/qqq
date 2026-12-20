@@ -610,9 +610,13 @@ public class QReportView implements Cloneable
             clone.setSummaryFields(new ArrayList<>(summaryFields));
          }
 
+         ////////////////////////////////////////////////////////////////////////
+         // clone each column too - so customizing a cloned view's columns (e.g., //
+         // a view customizer changing a label) can't change the original view.  //
+         ////////////////////////////////////////////////////////////////////////
          if(columns != null)
          {
-            clone.setColumns(new ArrayList<>(columns));
+            clone.setColumns(new ArrayList<>(columns.stream().map(column -> column == null ? null : column.clone()).toList()));
          }
 
          if(orderByFields != null)

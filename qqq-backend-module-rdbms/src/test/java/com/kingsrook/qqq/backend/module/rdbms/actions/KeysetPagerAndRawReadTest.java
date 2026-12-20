@@ -493,6 +493,62 @@ class KeysetPagerAndRawReadTest extends RDBMSActionTest
 
 
    /*******************************************************************************
+    ** A stored-row read is not a session's view: where a raw read still applies the
+    ** record lock (twelve rows of store 2, none with no key), the stored-row read
+    ** returns every row, in key order, with the hidden, password and heavy fields as
+    ** they were written.  In a transaction of the caller's it reads what that
+    ** transaction sees.  It is refused without the reason's permission.
+    *******************************************************************************/
+   @Test
+   void testStoredRowsIgnoreTheRecordLockAndReturnEveryFieldAsStored() throws Exception
+   {
+      RawReadReason reason = RawReadReason.requiringPermission("test backup", PERMISSION);
+
+      QContext.setQSession(new QSession().withPermission(PERMISSION));
+      assertEquals(0, new QueryAction().execute(new QueryInput(TABLE).withRawRead(reason)).getRecords().size(), "the session's view: no keys, no rows");
+
+      List<QRecord> stored = new ArrayList<>();
+      KeysetPager pager = KeysetPager.forTable(TABLE).withPageSize(7).withStoredRows(reason);
+      pager.forEachPage(stored::addAll);
+      assertEquals(ROW_COUNT, stored.size());
+      assertEquals(4, pager.getPagesRead());
+      assertEquals(stored.stream().map(r -> r.getValueInteger("id")).sorted().toList(), stored.stream().map(r -> r.getValueInteger("id")).toList(), "in key order");
+      assertTrue(stored.stream().anyMatch(r -> Integer.valueOf(1).equals(r.getValueInteger("storeId"))) && stored.stream().anyMatch(r -> Integer.valueOf(2).equals(r.getValueInteger("storeId"))));
+      assertTrue(stored.stream().allMatch(r -> r.getValueString("secret").startsWith("secret") && r.getValueString("pw").startsWith("pw") && r.getValueString("payload").startsWith("heavy")));
+
+      List<QRecord> storeOne = new ArrayList<>();
+      KeysetPager.forTable(TABLE).withFilter(new QQueryFilter(new QFilterCriteria("storeId", QCriteriaOperator.EQUALS, 1))).withStoredRows(reason).forEachPage(storeOne::addAll);
+      assertEquals(13, storeOne.size(), "the caller's filter still applies");
+
+      useAllAccessSession(true);
+      QBackendTransaction transaction = QBackendTransaction.openFor(new InsertInput(TABLE));
+      try
+      {
+         InsertInput insertInput = new InsertInput(TABLE).withTransaction(transaction);
+         insertInput.setRecords(List.of(new QRecord().withValue("id", 1001).withValue("name", "uncommitted").withValue("storeId", 2)));
+         new InsertAction().execute(insertInput);
+
+         List<QRecord> inTransaction = new ArrayList<>();
+         KeysetPager.forTable(TABLE).withTransaction(transaction).withStoredRows(reason).forEachPage(inTransaction::addAll);
+         assertEquals(ROW_COUNT + 1, inTransaction.size(), "it reads what the caller's transaction sees");
+
+         List<QRecord> outside = new ArrayList<>();
+         KeysetPager.forTable(TABLE).withStoredRows(reason).forEachPage(outside::addAll);
+         assertEquals(ROW_COUNT, outside.size());
+      }
+      finally
+      {
+         transaction.rollback();
+         transaction.close();
+      }
+
+      QContext.setQSession(new QSession().withSecurityKeyValue(TestUtils.TABLE_NAME_STORE, 1));
+      assertThrows(QPermissionDeniedException.class, () -> KeysetPager.forTable(TABLE).withStoredRows(reason).forEachPage(KeysetPagerAndRawReadTest::ignore));
+   }
+
+
+
+   /*******************************************************************************
     ** a page consumer that does nothing
     *******************************************************************************/
    private static void ignore(List<QRecord> page)

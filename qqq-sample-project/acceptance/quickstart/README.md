@@ -34,6 +34,10 @@ For harness development only, replace `--expected-sha` with `--rehearsal-source 
 The **Public quickstart lifecycle** GitHub workflow runs this public command in Chromium, Firefox and WebKit on Linux and macOS, retaining each result even when another matrix entry fails. Push the immutable `quickstart-4.1.0-RC.1` tag only after its Maven dependencies are public; the tag triggers acceptance against its own checked-out commit. Manual dispatch is also available once the workflow exists on the repository's default branch; supply the public candidate version and tag's full reviewed commit. It does not use `--cold`: hosted-runner timings are functional evidence, not the declared reference benchmark. Windows WSL and the broader feature/action acceptance remain explicit outstanding coverage until exercised; this workflow does not certify them.
 
 
+### Authoritative command; retired Next helper ([#926](https://github.com/QRun-IO/qqq/issues/926))
+
+`run-public.mjs` (above) is the one authoritative quickstart acceptance command. The older single-browser helper `tests/real-backend/check-quickstart.mjs` in `qqq-frontend-next` is retired and is removed there: it expected `Next`, `Confirm & Submit` and a `Greet Interactive Complete` heading, while the published Next UI uses `Submit` on setup and `Return` on the terminal results screen, and it lacked a return-to-origin assertion. Do not restore it or copy its selectors; the greeting-process phase of `run-public.mjs` (single selected record, `Submit`, results, `Return` to the originating record) is the maintained replacement. Published tags and historical evidence that mention the helper are unchanged.
+
 ### macOS WebKit qualification
 
 The regular workflow retains six cells: Chromium, Firefox and WebKit on Ubuntu 24.04; Chromium and Firefox on macOS 14; and WebKit on macOS 15 arm64. The diagnostic dispatch selects only macOS 15/WebKit. The pinned Playwright 1.64.0-alpha-2026-10-01 SDK selects its maintained WebKit 2369 on macOS 15; dependency pins, Linux browser builds, all five lifecycle phases and the 20-minute job limit are unchanged.

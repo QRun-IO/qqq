@@ -66,6 +66,8 @@ class CronDescriberTest extends BaseTest
       assertDescription("Every month, on the 10th, at 12:00 am", "0 0 0 10 * ?");
       assertDescription("Every month, on the 10th and 20th, at 12:00 am", "0 0 0 10,20 * ?");
       assertDescription("Every month, every day between the 10th and 15th, at 12:00 am", "0 0 0 10-15 * ?");
+      assertDescription("Every month, on the 11th, 12th, and 13th, at 12:00 am", "0 0 0 11,12,13 * ?");
+      assertDescription("Every month, on the 1st, 2nd, 3rd, 21st, 22nd, 23rd, and 31st, at 12:00 am", "0 0 0 1,2,3,21,22,23,31 * ?");
       assertDescription("Every day, at 12:00 am, every second between 10 and 15", "10-15 0 0 * * ?");
       assertDescription("Every day, every hour between 8am and 4pm, at minute 30, at second 30", "30 30 8-16 * * ?");
       assertDescription("Every day, at 12:00 am, every 5 seconds between 00 and 59", "0/5 0 0 * * ?");

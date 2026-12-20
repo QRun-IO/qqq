@@ -42,6 +42,7 @@ import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
 import com.kingsrook.qqq.backend.core.actions.tables.UpdateAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.instances.QInstanceEnricher;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.actions.tables.count.CountInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.count.CountOutput;
@@ -57,6 +58,9 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateOutput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.DynamicDefaultValueBehavior;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.UniqueKey;
 import com.kingsrook.qqq.backend.core.model.metadata.variants.BackendVariantsConfig;
 import com.kingsrook.qqq.backend.core.utils.CollectionUtils;
@@ -86,6 +90,8 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -643,6 +649,23 @@ class BaseAPIActionUtilTest extends BaseTest
 
       assertEquals(1, apiLogRecords.getRecords().size());
       assertEquals("POST", apiLogRecords.getRecords().get(0).getValueString("method"));
+
+      //////////////////////////////////////////////////////////////////////////////////
+      // the log table has the two standard dates (createDate, modifyDate: DATE_TIME, //
+      // not editable, maintained by QQQ), and a log row, written once, has both set  //
+      // to the same instant                                                          //
+      //////////////////////////////////////////////////////////////////////////////////
+      new QInstanceEnricher(qInstance).enrich();
+      for(Map.Entry<String, DynamicDefaultValueBehavior> standardDate : Map.of("createDate", DynamicDefaultValueBehavior.CREATE_DATE, "modifyDate", DynamicDefaultValueBehavior.MODIFY_DATE).entrySet())
+      {
+         QFieldMetaData field = qInstance.getTable(OutboundAPILog.TABLE_NAME).getFields().get(standardDate.getKey());
+         assertNotNull(field, standardDate.getKey());
+         assertEquals(QFieldType.DATE_TIME, field.getType());
+         assertFalse(field.getIsEditable());
+         assertEquals(standardDate.getValue(), field.getBehaviorOnlyIfSet(DynamicDefaultValueBehavior.class));
+      }
+      assertNotNull(apiLogRecords.getRecords().get(0).getValueInstant("createDate"));
+      assertEquals(apiLogRecords.getRecords().get(0).getValueInstant("createDate"), apiLogRecords.getRecords().get(0).getValueInstant("modifyDate"));
    }
 
 

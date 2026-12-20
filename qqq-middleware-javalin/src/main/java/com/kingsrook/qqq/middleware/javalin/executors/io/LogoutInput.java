@@ -17,6 +17,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// SPDX-License-Identifier: Apache-2.0
 
 package com.kingsrook.qqq.middleware.javalin.executors.io;
 
@@ -27,6 +28,61 @@ package com.kingsrook.qqq.middleware.javalin.executors.io;
 public class LogoutInput extends AbstractMiddlewareInput
 {
    private String sessionUUID;
+   private String nativePostLogoutRedirectUri;
+   private String postLogoutRedirectUri;
+
+
+
+   /*******************************************************************************
+    ** Getter for postLogoutRedirectUri: where the identity provider should send
+    ** the browser after a company / switch-user sign-out.  Only ever set after
+    ** QJavalinPostLogoutRedirectPolicy allowed it.
+    *******************************************************************************/
+   public String getPostLogoutRedirectUri()
+   {
+      return (postLogoutRedirectUri);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for postLogoutRedirectUri (already validated; see the getter).
+    *******************************************************************************/
+   public void setPostLogoutRedirectUri(String postLogoutRedirectUri)
+   {
+      this.postLogoutRedirectUri = postLogoutRedirectUri;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for postLogoutRedirectUri (already validated; see the getter).
+    *******************************************************************************/
+   public LogoutInput withPostLogoutRedirectUri(String postLogoutRedirectUri)
+   {
+      this.postLogoutRedirectUri = postLogoutRedirectUri;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Only populated after HTTP cookie authentication, never from body identity.
+    *******************************************************************************/
+   public String getNativePostLogoutRedirectUri()
+   {
+      return (nativePostLogoutRedirectUri);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for the validated optional native callback.
+    *******************************************************************************/
+   public void setNativePostLogoutRedirectUri(String nativePostLogoutRedirectUri)
+   {
+      this.nativePostLogoutRedirectUri = nativePostLogoutRedirectUri;
+   }
 
 
 

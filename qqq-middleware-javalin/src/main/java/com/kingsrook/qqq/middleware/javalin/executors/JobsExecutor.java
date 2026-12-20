@@ -22,6 +22,7 @@
 package com.kingsrook.qqq.middleware.javalin.executors;
 
 
+import java.io.Serializable;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -29,6 +30,8 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import com.kingsrook.qqq.backend.core.actions.permissions.PermissionsHelper;
+import com.kingsrook.qqq.backend.core.actions.permissions.TablePermissionSubType;
 import com.kingsrook.qqq.backend.core.actions.tables.CountAction;
 import com.kingsrook.qqq.backend.core.actions.tables.GetAction;
 import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
@@ -40,6 +43,7 @@ import com.kingsrook.qqq.backend.core.exceptions.QPermissionDeniedException;
 import com.kingsrook.qqq.backend.core.exceptions.QUserFacingException;
 import com.kingsrook.qqq.backend.core.jobs.DurableJobs;
 import com.kingsrook.qqq.backend.core.jobs.DurableJobsSecurity;
+import com.kingsrook.qqq.backend.core.jobs.DurableJobsTables;
 import com.kingsrook.qqq.backend.core.jobs.model.JobAction;
 import com.kingsrook.qqq.backend.core.jobs.model.JobStatus;
 import com.kingsrook.qqq.backend.core.jobs.progress.JobProgressLifecycle;
@@ -98,10 +102,11 @@ public class JobsExecutor extends AbstractMiddlewareExecutor<JobsInput, JobsOutp
    @Override
    public void execute(JobsInput input, JobsOutput output) throws QException
    {
-      if(!QContext.getQSession().hasPermission("jobs_job.read"))
-      {
-         throw (new QPermissionDeniedException("Permission denied."));
-      }
+      /////////////////////////////////////////////////////////////////////////
+      // reading jobs is reading the jobs_job table: check it by the table's //
+      // permission rules (jobs_job.read under the default rules)            //
+      /////////////////////////////////////////////////////////////////////////
+      PermissionsHelper.checkTablePermissionThrowing(new QueryInput(TABLE_JOB), TablePermissionSubType.READ);
       DurableJobsSecurity.ensureSessionKeys(QContext.getQSession());
       DurableJobStore store = new DurableJobStore(DurableJobs.settings());
       if("list".equals(input.getOperation()))
@@ -202,7 +207,7 @@ public class JobsExecutor extends AbstractMiddlewareExecutor<JobsInput, JobsOutp
     *******************************************************************************/
    private JobListResponseV1 list(JobsInput input) throws QException
    {
-      if("all".equals(input.getScope()) && !QContext.getQSession().hasPermission("jobs_admin"))
+      if("all".equals(input.getScope()) && !QContext.getQSession().hasPermission(DurableJobsTables.PERMISSION_ADMIN))
       {
          throw (new QPermissionDeniedException("scope=all requires jobs_admin."));
       }
@@ -276,7 +281,14 @@ public class JobsExecutor extends AbstractMiddlewareExecutor<JobsInput, JobsOutp
       List<JobLogLineV1> lines = new ArrayList<>();
       for(QRecord record : records)
       {
-         lines.add(convert(record.getValues(), JobLogLineV1.class));
+         ///////////////////////////////////////////////////////////////////////////////
+         // a log line of the poll has its own fields (its time is loggedAt): not the //
+         // row's standard dates                                                      //
+         ///////////////////////////////////////////////////////////////////////////////
+         Map<String, Serializable> line = new LinkedHashMap<>(record.getValues());
+         line.remove("createDate");
+         line.remove("modifyDate");
+         lines.add(convert(line, JobLogLineV1.class));
          after = Math.max(after, record.getValueLong("id"));
       }
       if(records.size() < input.getLogLimit() + 20 && job.getValueLong("logSeq") != null)

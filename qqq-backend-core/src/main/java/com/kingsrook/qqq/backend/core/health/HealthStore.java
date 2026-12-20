@@ -137,6 +137,6 @@ final class HealthStore
                .withCriteria(new QFilterCriteria("runnerLeaseExpiresAt", QCriteriaOperator.EQUALS, expires)))
             .withValue("currentStatus", HealthStatus.UNKNOWN.name()).withValue("currentMessage", "Node lease expired; awaiting its own sample")
             .withValue("consecutiveFailures", 0).withValue("consecutiveSuccesses", 0).withValue("registered", !retired)
-            .withValue("currentSince", now)) > 0);
+            .withValue("currentSince", now).withValue("modifyDate", now)) > 0);
    }
 }

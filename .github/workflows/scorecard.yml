@@ -1,0 +1,55 @@
+# OpenSSF Scorecard (K22-CI-24). Scorecard's publishing API only accepts results
+# from a workflow shaped exactly like this one: a single job, read-only top-level
+# permissions, no top-level env or defaults, and only the allowed steps.
+name: scorecard
+
+on:
+  branch_protection_rule:
+  schedule:
+    - cron: "17 7 * * 1"
+  push:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: scorecard-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  analysis:
+    if: github.repository == 'QRun-IO/qqq' && github.event.repository.private == false
+    name: analysis
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read # Scorecard reads workflow run metadata
+      security-events: write # upload SARIF to code scanning
+      id-token: write # publish results to the OpenSSF API and badge
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Scorecard
+        uses: ossf/scorecard-action@2d1146689b8cda280b9bc96326124645441f03bc # v2.4.4
+        with:
+          results_file: scorecard.sarif
+          results_format: sarif
+          publish_results: true
+
+      - name: Keep the results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scorecard-sarif
+          path: scorecard.sarif
+          retention-days: 30
+
+      - name: Upload SARIF to code scanning
+        uses: github/codeql-action/upload-sarif@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
+        with:
+          sarif_file: scorecard.sarif
+          category: scorecard

@@ -33,8 +33,10 @@ import com.kingsrook.qqq.api.TestUtils;
 import com.kingsrook.qqq.api.javalin.QBadRequestException;
 import com.kingsrook.qqq.api.model.actions.ApiFieldCustomValueMapper;
 import com.kingsrook.qqq.api.model.actions.ApiFieldCustomValueMapperBulkSupportInterface;
+import com.kingsrook.qqq.api.model.actions.GetTableApiFieldsInput;
 import com.kingsrook.qqq.api.model.metadata.ApiInstanceMetaData;
 import com.kingsrook.qqq.api.model.metadata.ApiInstanceMetaDataContainer;
+import com.kingsrook.qqq.api.model.metadata.ApiOperation;
 import com.kingsrook.qqq.api.model.metadata.fields.ApiFieldMetaData;
 import com.kingsrook.qqq.api.model.metadata.fields.ApiFieldMetaDataContainer;
 import com.kingsrook.qqq.api.model.metadata.tables.ApiAssociationMetaData;
@@ -44,6 +46,7 @@ import com.kingsrook.qqq.backend.core.actions.tables.GetAction;
 import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.exceptions.QNotFoundException;
 import com.kingsrook.qqq.backend.core.model.actions.tables.get.GetInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
@@ -60,6 +63,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 
@@ -77,6 +81,64 @@ class ApiImplementationTest extends BaseTest
    void beforeAndAfterEach()
    {
       GetTableApiFieldsAction.clearCaches();
+   }
+
+
+
+   /*******************************************************************************
+    ** An old request can finish after metadata is replaced. Neither the table
+    ** lookup nor the field map may cross the two instances.
+    *******************************************************************************/
+   @Test
+   void metadataCachesFollowRequestInstance() throws QException
+   {
+      QInstance           first  = QContext.getQInstance();
+      QInstance           second = TestUtils.defineInstance();
+      ApiInstanceMetaData api    = ApiInstanceMetaDataContainer.of(first).getApiInstanceMetaData(TestUtils.API_NAME);
+
+      assertSame(first, api.resolveRequestInstance(first));
+      api.withRequestInstanceSupplier(() -> second);
+      assertSame(second, api.resolveRequestInstance(first));
+
+      QTableMetaData table = ApiImplementation.validateTableAndVersion(api, TestUtils.CURRENT_API_VERSION, "order", ApiOperation.GET);
+      GetTableApiFieldsInput input = new GetTableApiFieldsInput().withApiName(TestUtils.API_NAME)
+         .withVersion(TestUtils.CURRENT_API_VERSION).withTableName(table.getName());
+
+      var fields = GetTableApiFieldsAction.getTableApiFieldMap(input);
+      assertFalse(fields.isEmpty());
+      String key = fields.keySet().iterator().next();
+      var field = second.getTable(table.getName()).getField(fields.get(key).getName());
+      ApiFieldMetaDataContainer.ofOrWithNew(field).withApiFieldMetaData(TestUtils.API_NAME, new ApiFieldMetaData().withIsExcluded(true));
+
+      for(QInstance instance : List.of(second, first, second))
+      {
+         reInitInstanceInContext(instance);
+         assertSame(instance.getTable(table.getName()), ApiImplementation.validateTableAndVersion(api, TestUtils.CURRENT_API_VERSION, "order", ApiOperation.GET));
+         assertEquals(instance == first, GetTableApiFieldsAction.getTableApiFieldMap(input).containsKey(key));
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** A primary key that cannot be a number names no record: not found (404),
+    ** never a backend error (500).
+    *******************************************************************************/
+   @Test
+   void testMalformedPrimaryKeyIsNotFound()
+   {
+      QInstance           qInstance           = QContext.getQInstance();
+      ApiInstanceMetaData apiInstanceMetaData = ApiInstanceMetaDataContainer.of(qInstance).getApiInstanceMetaData(TestUtils.API_NAME);
+
+      for(String badId : new String[] { "none", "1.5", "12abc", "99999999999999999999" })
+      {
+         assertThatThrownBy(() -> ApiImplementation.get(apiInstanceMetaData, TestUtils.CURRENT_API_VERSION, "order", badId))
+            .isInstanceOf(QNotFoundException.class);
+         assertThatThrownBy(() -> ApiImplementation.update(apiInstanceMetaData, TestUtils.CURRENT_API_VERSION, "order", badId, "{}"))
+            .isInstanceOf(QNotFoundException.class);
+         assertThatThrownBy(() -> ApiImplementation.delete(apiInstanceMetaData, TestUtils.CURRENT_API_VERSION, "order", badId))
+            .isInstanceOf(QNotFoundException.class);
+      }
    }
 
 

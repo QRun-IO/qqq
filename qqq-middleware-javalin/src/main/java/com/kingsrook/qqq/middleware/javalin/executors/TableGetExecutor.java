@@ -35,9 +35,11 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
 import com.kingsrook.qqq.backend.core.model.actions.tables.get.GetInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.get.GetOutput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.Capability;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.utils.ExceptionUtils;
 import com.kingsrook.qqq.middleware.javalin.JoinedTablePermissions;
+import com.kingsrook.qqq.middleware.javalin.TableCapabilities;
 import com.kingsrook.qqq.middleware.javalin.executors.io.TableGetInput;
 import com.kingsrook.qqq.middleware.javalin.executors.io.TableGetOutputInterface;
 import org.apache.commons.lang3.BooleanUtils;
@@ -77,6 +79,7 @@ public class TableGetExecutor extends AbstractMiddlewareExecutor<TableGetInput, 
          ExecutorSessionUtils.setTableVariantInSession(input.getTableVariant());
 
          PermissionsHelper.checkTablePermissionThrowing(getInput, TablePermissionSubType.READ);
+         TableCapabilities.checkCapabilityThrowing(getInput.getTableName(), Capability.TABLE_GET);
          JoinedTablePermissions.checkReadPermissions(getInput, getInput.getQueryJoins(), null);
          JoinedTablePermissions.checkAssociationReadPermissions(getInput);
 

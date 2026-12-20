@@ -197,7 +197,7 @@ public class ExcelFastexcelExportStreamer implements ExportStreamerInterface
       }
       catch(Exception e)
       {
-         throw (new QReportingException("Error starting Excel report"));
+         throw (new QReportingException("Error starting Excel report", e));
       }
    }
 

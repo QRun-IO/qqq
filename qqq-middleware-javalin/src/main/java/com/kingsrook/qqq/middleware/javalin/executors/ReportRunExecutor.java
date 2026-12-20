@@ -24,7 +24,6 @@ package com.kingsrook.qqq.middleware.javalin.executors;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
 import java.io.Serializable;
-import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Map;
 import com.kingsrook.qqq.backend.core.actions.async.AsyncJobManager;
@@ -47,6 +46,7 @@ import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import com.kingsrook.qqq.backend.core.utils.ValueUtils;
 import com.kingsrook.qqq.middleware.javalin.executors.io.ReportRunInput;
 import com.kingsrook.qqq.middleware.javalin.executors.io.TableExportOutputInterface;
+import com.kingsrook.qqq.middleware.javalin.executors.utils.DownloadStreamGate;
 import static com.kingsrook.qqq.backend.core.logging.LogUtils.logPair;
 
 
@@ -89,7 +89,7 @@ public class ReportRunExecutor extends AbstractMiddlewareExecutor<ReportRunInput
          ReportFormat reportFormat;
          try
          {
-            reportFormat = ReportFormat.fromString(input.getFormat());
+            reportFormat = ReportFormat.fromFileFormatString(input.getFormat());
          }
          catch(Exception e)
          {
@@ -127,7 +127,8 @@ public class ReportRunExecutor extends AbstractMiddlewareExecutor<ReportRunInput
          PipedOutputStream pipedOutputStream = new PipedOutputStream();
          PipedInputStream  pipedInputStream  = new PipedInputStream();
          pipedOutputStream.connect(pipedInputStream);
-         reportInput.getReportDestination().setReportOutputStream(pipedOutputStream);
+         DownloadStreamGate gate = new DownloadStreamGate(pipedOutputStream);
+         reportInput.getReportDestination().setReportOutputStream(gate);
 
          CapturedContext capturedContext = QContext.capture();
          new AsyncJobManager().startJob("Javalin>ReportAction", (o) ->
@@ -140,14 +141,14 @@ public class ReportRunExecutor extends AbstractMiddlewareExecutor<ReportRunInput
             }
             catch(Exception e)
             {
-               LOG.warn("Exception in report async job", e, logPair("reportName", reportName));
-               try
+               //////////////////////////////////////////////////////////////////////
+               // before the first byte: the request thread rethrows it (401/403   //
+               // etc. through the common mapper); after: the download is only     //
+               // truncated - never an exception message written into the stream   //
+               //////////////////////////////////////////////////////////////////////
+               if(!gate.fail(e))
                {
-                  pipedOutputStream.write(("Error generating report: " + e.getMessage()).getBytes(StandardCharsets.UTF_8));
-               }
-               catch(Exception writeException)
-               {
-                  LOG.warn("Failed to write error message to report output stream", writeException);
+                  LOG.warn("Exception in report async job after streaming started", e, logPair("reportName", reportName));
                }
                return (false);
             }
@@ -155,7 +156,7 @@ public class ReportRunExecutor extends AbstractMiddlewareExecutor<ReportRunInput
             {
                try
                {
-                  pipedOutputStream.close();
+                  gate.close();
                }
                catch(Exception closeException)
                {
@@ -164,6 +165,12 @@ public class ReportRunExecutor extends AbstractMiddlewareExecutor<ReportRunInput
                QContext.clear();
             }
          });
+
+         //////////////////////////////////////////////////////////////////////
+         // authorization and preparation complete before any download       //
+         // header is committed (Auth Review A-12)                           //
+         //////////////////////////////////////////////////////////////////////
+         gate.awaitStartOrFailure();
 
          output.setReportFormat(reportFormat);
          output.setFilename(filename);

@@ -24,8 +24,8 @@ package com.kingsrook.qqq.backend.core.delivery;
 import java.io.Serializable;
 import java.util.List;
 import java.util.Map;
-import com.kingsrook.qqq.backend.core.actions.ai.DataClassification;
 import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
+import com.kingsrook.qqq.backend.core.model.metadata.security.DataClassification;
 
 
 /*******************************************************************************

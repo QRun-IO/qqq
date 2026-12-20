@@ -374,6 +374,11 @@ Across **different backends** there is never a shared instant. The manifest reco
   - skips possible-value translation and display values.
 
   It requires a permission check (`backups.run` or the caller's own `CustomPermissionChecker`) and is audited. Record locks and field locks **still apply** unless the session holds the all-access keys (§11.1).
+- **`StoredRowsRead` (added 2026-11-24, after the first scheduled backups ran).** §11.1 takes the scheduler's system session to be a full-instance read. It is not, in two ways that a running application showed:
+  - a record lock whose key type names no all-access key is held by nobody, the system session included, so the table is read as empty and the run reports success;
+  - a table's post-query customizer can drop rows, change them, or refuse a reader that is not a signed-in person, and one refusal ends the run.
+
+  A raw read does not help with either, by its own contract above. `StoredRowsRead.authorize` / `read`, or `KeysetPager.withStoredRows`, returns the rows as the backend holds them (no record lock, no post-query customizer, nothing hidden, masked or translated), behind the same `RawReadReason` permission check, audited once for a paged read, and only on backends that implement it. A scheduled (`FULL`) run should read with it. A manual run that follows the logged-in user keeps reading through a query, and is the `USER` scope §11.1 describes.
 
 ### 5.3 Restore-mode writes
 

@@ -24,6 +24,8 @@ package com.kingsrook.qqq.backend.core.processes.implementations.bulk.edit;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.NonEditableFields;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.model.actions.processes.ProcessSummaryLine;
@@ -70,6 +72,29 @@ public class BulkEditLoadStep extends LoadViaUpdateStep implements ProcessSummar
    protected InputSource getInputSource()
    {
       return (QInputSource.USER);
+   }
+
+
+
+   /*******************************************************************************
+    ** A bulk edit from a screen loads records that carry only what the person
+    ** chose to change: nothing in them is the server's.  A bulk edit from a file
+    ** loads records its transform step has already held to the rule for fields
+    ** that are not editable and has then run validations and customizers on.
+    **
+    ** That is so for the table the process is of, which is the table the
+    ** transform step held the file to.  Records loaded into any other table were
+    ** held to nothing, and nothing in them is taken as the server's.
+    *******************************************************************************/
+   @Override
+   protected Set<String> getServerDecidedFields(RunBackendStepInput runBackendStepInput)
+   {
+      String destinationTable = runBackendStepInput.getValueString(FIELD_DESTINATION_TABLE);
+      if(getTransformStep() instanceof BulkInsertTransformStep && destinationTable != null && destinationTable.equals(runBackendStepInput.getTableName()))
+      {
+         return (NonEditableFields.namesOf(QContext.getQInstance().getTable(destinationTable)));
+      }
+      return (null);
    }
 
 

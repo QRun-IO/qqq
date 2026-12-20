@@ -109,6 +109,28 @@ public class QRecordToTsvAdapter
 
 
    /*******************************************************************************
+    * One TSV cell's text, sanitized per this adapter's sanitization type (as data
+    * cells are written) - for titles & headers, so they can't break the record
+    * structure.
+    *******************************************************************************/
+   public String sanitizeCell(String value)
+   {
+      if(!StringUtils.hasContent(value))
+      {
+         return ("");
+      }
+
+      return switch(sanitizationType)
+      {
+         case ESCAPE -> escape(value);
+         case STRIP -> strip(value);
+         case NONE -> value;
+      };
+   }
+
+
+
+   /*******************************************************************************
     * escape tsv-special values in a string
     * @param value input value
     * @return value with \t replaced by \\t, etc.

@@ -34,7 +34,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.reporting.QReportView;
 /*******************************************************************************
  ** Interface for various export formats to implement.
  *******************************************************************************/
-public interface ExportStreamerInterface
+public interface ExportStreamerInterface extends AutoCloseable
 {
 
    /*******************************************************************************
@@ -88,5 +88,22 @@ public interface ExportStreamerInterface
     ** resources, for example.
     *******************************************************************************/
    void finish() throws QReportingException;
+
+
+
+   /*******************************************************************************
+    ** Release any resources the streamer holds.  Called once, after the export
+    ** completes - whether it succeeded (after finish) or failed (at any point
+    ** after the streamer was created, including before or instead of finish).
+    ** Implementations must tolerate being called without finish having run, and
+    ** must not close the report destination's output stream (the caller owns it,
+    ** e.g., so a failed report is never published to storage).  Errors here do not
+    ** replace an export's own (primary) error.
+    *******************************************************************************/
+   @Override
+   default void close() throws QReportingException
+   {
+      // noop in base class
+   }
 
 }

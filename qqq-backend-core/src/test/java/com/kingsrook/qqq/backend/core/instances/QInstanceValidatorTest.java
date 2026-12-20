@@ -115,6 +115,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.Tier;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.UniqueKey;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.automation.TableAutomationAction;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.cache.CacheUseCase;
 import com.kingsrook.qqq.backend.core.model.metadata.variants.BackendVariantSetting;
 import com.kingsrook.qqq.backend.core.model.metadata.variants.BackendVariantsConfig;
 import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModuleCustomizerInterface;
@@ -215,6 +216,27 @@ public class QInstanceValidatorTest extends BaseTest
 
       assertValidationSuccess((qInstance) -> qInstance.withRecordChangeListener(new QCodeReference(ValidRecordChangeListener.class)));
       assertValidationSuccess((qInstance) -> qInstance.setRecordChangeListeners(null));
+   }
+
+
+
+   /*******************************************************************************
+    ** Cache use-case configurations that are declared but not implemented are
+    ** rejected, rather than silently never populating the cache (#545).
+    *******************************************************************************/
+   @Test
+   void testCacheOfUnsupportedUseCases()
+   {
+      assertValidationSuccess((qInstance) -> {});
+
+      assertValidationFailureReasons((qInstance) -> qInstance.getTable(TestUtils.TABLE_NAME_PERSON_MEMORY_CACHE).getCacheOf().getUseCases().get(0).setType(CacheUseCase.Type.PRIMARY_KEY_TO_PRIMARY_KEY),
+         "useCase of type PRIMARY_KEY_TO_PRIMARY_KEY, which is not supported");
+
+      assertValidationFailureReasons((qInstance) -> qInstance.getTable(TestUtils.TABLE_NAME_PERSON_MEMORY_CACHE).getCacheOf().getUseCases().get(0).setType(CacheUseCase.Type.UNIQUE_KEY_TO_PRIMARY_KEY),
+         "useCase of type UNIQUE_KEY_TO_PRIMARY_KEY, which is not supported");
+
+      assertValidationFailureReasons((qInstance) -> qInstance.getTable(TestUtils.TABLE_NAME_PERSON_MEMORY_CACHE).getCacheOf().getUseCases().get(0).setCacheSourceMisses(true),
+         "cacheSourceMisses=true, which is not supported");
    }
 
 
@@ -3550,6 +3572,43 @@ public class QInstanceValidatorTest extends BaseTest
          .withChild(instance.getTable(TestUtils.TABLE_NAME_PERSON))
          .withSection(new QAppSection().withName("group").withLabel("Group").withRole(QAppSectionRole.GROUP).withTable(TestUtils.TABLE_NAME_PERSON))),
          "App navigation section group is a GROUP section, which may only list apps.");
+   }
+
+
+   /*******************************************************************************
+    ** A field provider supplies selectable values without claiming query criteria.
+    *******************************************************************************/
+   @Test
+   void testVirtualFieldValueProviderValidation()
+   {
+      assertValidationSuccess((instance) -> instance.getTable(TestUtils.TABLE_NAME_PERSON_MEMORY)
+         .withVirtualField(new QVirtualFieldMetaData("provided", QFieldType.STRING).withIsQuerySelectable(true)
+            .withValueProvider(new QCodeReference(ValidVirtualValueProvider.class))));
+      assertValidationFailureReasonsAllowingExtraReasons((instance) -> instance.getTable(TestUtils.TABLE_NAME_PERSON_MEMORY)
+         .withVirtualField(new QVirtualFieldMetaData("provided", QFieldType.STRING).withIsQuerySelectable(true)
+            .withValueProvider(new QCodeReference(String.class))), "value provider");
+      assertValidationFailureReasonsAllowingExtraReasons((instance) -> instance.getTable(TestUtils.TABLE_NAME_PERSON_MEMORY)
+         .withVirtualField(new QVirtualFieldMetaData("provided", QFieldType.STRING).withIsQueryCriteria(true)
+            .withValueProvider(new QCodeReference(ValidVirtualValueProvider.class))),
+         "To be a queryCriteria this virtual field must have a field function defined");
+   }
+
+
+
+   /*******************************************************************************
+    ** Valid provider type used only to exercise metadata validation.
+    *******************************************************************************/
+   public static class ValidVirtualValueProvider implements com.kingsrook.qqq.backend.core.actions.tables.query.VirtualFieldValueProviderInterface
+   {
+      /***************************************************************************
+       ** Metadata validation must not execute data lookups.
+       ***************************************************************************/
+      @Override
+      public void fill(QTableMetaData table, String fieldName, List<QRecord> records,
+         com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput input)
+      {
+         throw (new AssertionError("Validation must not invoke the provider"));
+      }
    }
 
 }

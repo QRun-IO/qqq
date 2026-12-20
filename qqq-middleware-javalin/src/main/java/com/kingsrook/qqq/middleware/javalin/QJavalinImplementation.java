@@ -24,6 +24,7 @@ package com.kingsrook.qqq.middleware.javalin;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
 import java.io.Serializable;
@@ -34,6 +35,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -68,12 +70,14 @@ import com.kingsrook.qqq.backend.core.actions.values.QValueFormatter;
 import com.kingsrook.qqq.backend.core.actions.values.SearchPossibleValueSourceAction;
 import com.kingsrook.qqq.backend.core.adapters.QInstanceAdapter;
 import com.kingsrook.qqq.backend.core.context.QContext;
+import com.kingsrook.qqq.backend.core.context.RequestIds;
 import com.kingsrook.qqq.backend.core.exceptions.QAuthenticationException;
 import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.exceptions.QInstanceValidationException;
 import com.kingsrook.qqq.backend.core.exceptions.QModuleDispatchException;
 import com.kingsrook.qqq.backend.core.exceptions.QNotFoundException;
+import com.kingsrook.qqq.backend.core.exceptions.QPermissionDeniedException;
 import com.kingsrook.qqq.backend.core.exceptions.QUserFacingException;
 import com.kingsrook.qqq.backend.core.instances.QInstanceValidator;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
@@ -128,10 +132,12 @@ import com.kingsrook.qqq.backend.core.model.metadata.tables.Capability;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.model.statusmessages.BadInputStatusMessage;
+import com.kingsrook.qqq.backend.core.model.statusmessages.NotFoundStatusMessage;
 import com.kingsrook.qqq.backend.core.model.statusmessages.QStatusMessage;
 import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModuleDispatcher;
 import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModuleInterface;
 import com.kingsrook.qqq.backend.core.modules.authentication.implementations.Auth0AuthenticationModule;
+import com.kingsrook.qqq.backend.core.modules.authentication.implementations.OAuth2AuthenticationModule;
 import com.kingsrook.qqq.backend.core.utils.ClassPathUtils;
 import com.kingsrook.qqq.backend.core.utils.CollectionUtils;
 import com.kingsrook.qqq.backend.core.utils.ExceptionUtils;
@@ -144,6 +150,7 @@ import com.kingsrook.qqq.backend.core.utils.lambdas.UnsafeConsumer;
 import com.kingsrook.qqq.backend.core.utils.lambdas.UnsafeFunction;
 import com.kingsrook.qqq.middleware.javalin.executors.ExecutorSessionUtils;
 import com.kingsrook.qqq.middleware.javalin.executors.WidgetExecutor;
+import com.kingsrook.qqq.middleware.javalin.executors.utils.DownloadStreamGate;
 import com.kingsrook.qqq.middleware.javalin.misc.DownloadFileSupplementalAction;
 import com.kingsrook.qqq.middleware.javalin.specs.invoke.UiApiInProcessSessions;
 import io.javalin.Javalin;
@@ -175,9 +182,9 @@ import static io.javalin.apibuilder.ApiBuilder.put;
  ** /data/..., /processes/..., /widget/..., /possibleValues/..., /download/...,
  ** /reports/..., /serverInfo, /manageSession) are the legacy API of the
  ** Material Dashboard.  The UI API is the versioned /qqq/v1 (docs/UI-API-*.md);
- ** Next UI makes no calls to these routes.  They stay served (the default of
- ** QApplicationJavalinServer.serveLegacyUnversionedMiddlewareAPI) while the
- ** Material Dashboard uses them, and every response carries a Deprecation
+ ** Next UI makes no calls to these routes.  QApplicationJavalinServer serves
+ ** them only when serveLegacyUnversionedMiddlewareAPI is set to true (off by
+ ** default since QRun-IO/qqq#1152), for the Material Dashboard; every response carries a Deprecation
  ** header and a Link to the successor.  Sunset: they will be removed together
  ** with the Material Dashboard; no date is set yet (docs/UI-API-CHANGELOG.md).
  *******************************************************************************/
@@ -197,7 +204,7 @@ public class QJavalinImplementation
    /***************************************************************************
     ** Path roots of the legacy routes (each also with /* below it).
     ***************************************************************************/
-   private static final List<String> LEGACY_ROUTE_ROOTS = List.of("/manageSession", "/metaData", "/data", "/possibleValues", "/widget", "/serverInfo", "/processes", "/download", "/reports");
+   static final List<String> LEGACY_ROUTE_ROOTS = List.of("/manageSession", "/metaData", "/data", "/possibleValues", "/widget", "/serverInfo", "/processes", "/download", "/reports");
 
    private static final Set<String> loggedLegacyRoots = ConcurrentHashMap.newKeySet();
 
@@ -222,17 +229,20 @@ public class QJavalinImplementation
 
    private static long startTime = 0;
 
-   private static boolean sessionCookieHttpOnly = false;
+   private static Boolean sessionCookieHttpOnly = null;
+   private static Boolean sessionCookieSecure   = null;
+
+   private static final Set<String> LOOPBACK_HOSTS = Set.of("localhost", "127.0.0.1", "::1");
 
 
 
    /*******************************************************************************
     ** Set a session cookie (sessionUUID, sessionId) for the whole site with
-    ** SameSite=Lax, so other sites cannot send it with cross-site POSTs, and
-    ** Secure when the request arrived over HTTPS (directly or through a proxy
-    ** that sets X-Forwarded-Proto) (QRun-IO/qqq#696). HttpOnly, so script in
-    ** the page cannot read the session token, when setSessionCookieHttpOnly is
-    ** on (QRun-IO/qqq#733).
+    ** SameSite=Lax, so other sites cannot send it with cross-site POSTs
+    ** (QRun-IO/qqq#696); Secure per isSessionCookieSecure (on, except for
+    ** plain-HTTP requests to a loopback host, unless configured); and HttpOnly,
+    ** so script in the page cannot read the session token, unless
+    ** explicitly turned off (see getSessionCookieHttpOnly; QRun-IO/qqq#733).
     **
     ** @param context the request whose response sets the cookie
     ** @param name cookie name
@@ -240,17 +250,93 @@ public class QJavalinImplementation
     *******************************************************************************/
    public static void setSessionCookie(Context context, String name, String value)
    {
-      context.cookie(new Cookie(name, value, "/", SESSION_COOKIE_AGE, isSecureRequest(context), sessionCookieHttpOnly, null, SameSite.LAX));
+      context.cookie(new Cookie(name, value, "/", SESSION_COOKIE_AGE, isSessionCookieSecure(context), getSessionCookieHttpOnly(), null, SameSite.LAX));
    }
 
 
 
    /*******************************************************************************
-    ** Whether session cookies are set HttpOnly (see setSessionCookieHttpOnly).
+    ** Whether a session cookie set on this request's response is Secure.
+    **
+    ** <p>With no explicit setting (the default) it is Secure unless the request
+    ** is plain HTTP to a loopback host ({@code localhost}, {@code 127.0.0.1},
+    ** {@code [::1]}) - local development - so a production deployment never
+    ** sends the session cookie over plain HTTP, whether or not TLS terminates
+    ** at a proxy that forgets {@code X-Forwarded-Proto}.  A deployment that
+    ** really serves browsers over plain HTTP on another host (not recommended)
+    ** must opt out explicitly with setSessionCookieSecure(false),
+    ** QApplicationJavalinServer.withSessionCookieSecure(false), or system
+    ** property {@code qqq.javalin.sessionCookieSecure=false}.</p>
+    *******************************************************************************/
+   public static boolean isSessionCookieSecure(Context context)
+   {
+      Boolean configured = QJavalinStartupPolicy.resolveSessionCookieSecure(sessionCookieSecure);
+      if(configured != null)
+      {
+         return (configured);
+      }
+      return (isSecureRequest(context) || !isLoopbackHost(context));
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether the request's Host is a loopback host (localhost, 127.0.0.1, ::1).
+    *******************************************************************************/
+   static boolean isLoopbackHost(Context context)
+   {
+      String host = context.header("Host");
+      if(!StringUtils.hasContent(host))
+      {
+         return (false);
+      }
+      host = host.trim().toLowerCase(Locale.ROOT);
+      if(host.startsWith("["))
+      {
+         int close = host.indexOf(']');
+         host = close > 0 ? host.substring(1, close) : host;
+      }
+      else if(host.indexOf(':') >= 0)
+      {
+         host = host.substring(0, host.indexOf(':'));
+      }
+      return (LOOPBACK_HOSTS.contains(host));
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for the explicit sessionCookieSecure setting (null: automatic; see
+    ** isSessionCookieSecure).
+    *******************************************************************************/
+   public static Boolean getSessionCookieSecure()
+   {
+      return (sessionCookieSecure);
+   }
+
+
+
+   /*******************************************************************************
+    ** Set whether session cookies are Secure: true always, false never (only for
+    ** a deployment that serves browsers over plain HTTP; not recommended), null
+    ** automatic (the default; see isSessionCookieSecure).
+    *******************************************************************************/
+   public static void setSessionCookieSecure(Boolean sessionCookieSecure)
+   {
+      QJavalinImplementation.sessionCookieSecure = sessionCookieSecure;
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether session cookies are set HttpOnly: the explicit setting (see
+    ** setSessionCookieHttpOnly), else the {@code qqq.javalin.sessionCookieHttpOnly}
+    ** system property, else true - the same resolution as
+    ** QApplicationJavalinServer (QJavalinStartupPolicy; Auth Review A-19).
     *******************************************************************************/
    public static boolean getSessionCookieHttpOnly()
    {
-      return (sessionCookieHttpOnly);
+      return (QJavalinStartupPolicy.resolveSessionCookieHttpOnly(sessionCookieHttpOnly));
    }
 
 
@@ -259,9 +345,9 @@ public class QJavalinImplementation
     ** Set whether session cookies (sessionUUID, sessionId) are HttpOnly. The Next
     ** dashboard resumes sessions through v1 manageSession without reading the
     ** cookie, so it works either way; the Material Dashboard reads sessionUUID in
-    ** the browser, so leave this off while it is in use. Off by default here;
-    ** QApplicationJavalinServer turns it on unless it serves the Material
-    ** Dashboard (QRun-IO/qqq#733).
+    ** the browser, so turn this off explicitly while it is in use. On by
+    ** default, here and in QApplicationJavalinServer (QRun-IO/qqq#733;
+    ** Auth Review A-19).
     **
     ** @param sessionCookieHttpOnly true to set session cookies HttpOnly
     *******************************************************************************/
@@ -428,6 +514,11 @@ public class QJavalinImplementation
    {
       try
       {
+         ExecutorSessionUtils.rejectMixedBearerCookies(context);
+         if(ExecutorSessionUtils.isBearerAuthorization(context.header("Authorization")))
+         {
+            throw new QAuthenticationException("Bearer credentials cannot create a stored session.");
+         }
          Map<?, ?> map = context.bodyAsClass(Map.class);
 
          QAuthenticationModuleDispatcher qAuthenticationModuleDispatcher = new QAuthenticationModuleDispatcher();
@@ -467,7 +558,11 @@ public class QJavalinImplementation
          /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
          QContext.init(qInstance, null);
          QSession session = authenticationModule.createSession(qInstance, authContext);
-
+         ExecutorSessionUtils.rejectOperationScopeWithoutSpec(session);
+         if("true".equals(session.getValue(OAuth2AuthenticationModule.BEARER_SESSION_VALUE_KEY)))
+         {
+            throw new QAuthenticationException("Bearer credentials cannot create a stored session.");
+         }
          setSessionCookie(context, SESSION_UUID_COOKIE_NAME, session.getUuid());
 
          Map<String, Serializable> resultMap = new HashMap<>();
@@ -525,7 +620,7 @@ public class QJavalinImplementation
    /*******************************************************************************
     **
     *******************************************************************************/
-   public static QSession setupSession(Context context, AbstractActionInput input) throws QModuleDispatchException, QAuthenticationException
+   public static QSession setupSession(Context context, AbstractActionInput input) throws QModuleDispatchException, QAuthenticationException, QPermissionDeniedException
    {
       return setupSession(context, input, qInstance.getAuthentication());
    }
@@ -542,7 +637,7 @@ public class QJavalinImplementation
     ** @throws QModuleDispatchException If module dispatch fails
     ** @throws QAuthenticationException If authentication fails
     *******************************************************************************/
-   public static QSession setupSession(Context context, AbstractActionInput input, QAuthenticationMetaData authMetaData) throws QModuleDispatchException, QAuthenticationException
+   public static QSession setupSession(Context context, AbstractActionInput input, QAuthenticationMetaData authMetaData) throws QModuleDispatchException, QAuthenticationException, QPermissionDeniedException
    {
       return setupSession(context, input, authMetaData, qInstance);
    }
@@ -560,8 +655,9 @@ public class QJavalinImplementation
     ** @throws QModuleDispatchException If module dispatch fails
     ** @throws QAuthenticationException If authentication fails
     *******************************************************************************/
-   public static QSession setupSession(Context context, AbstractActionInput input, QAuthenticationMetaData authMetaData, QInstance sessionInstance) throws QModuleDispatchException, QAuthenticationException
+   public static QSession setupSession(Context context, AbstractActionInput input, QAuthenticationMetaData authMetaData, QInstance sessionInstance) throws QModuleDispatchException, QAuthenticationException, QPermissionDeniedException
    {
+      ExecutorSessionUtils.rejectMixedBearerCookies(context);
       QAuthenticationModuleDispatcher qAuthenticationModuleDispatcher = new QAuthenticationModuleDispatcher();
       QAuthenticationModuleInterface  authenticationModule            = qAuthenticationModuleDispatcher.getQModule(authMetaData);
 
@@ -644,9 +740,11 @@ public class QJavalinImplementation
             ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
             // put the sessionInstance into context - but no session yet (since, the whole point of this call is to setup the session!) //
             ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+            ExecutorSessionUtils.putUserActivityAge(context, authenticationContext);
             QContext.init(sessionInstance, null);
             session = authenticationModule.createSession(sessionInstance, authMetaData, authenticationContext);
          }
+         ExecutorSessionUtils.rejectOperationScopeWithoutSpec(session);
          com.kingsrook.qqq.backend.core.actions.profile.UserProfiles.applyIfInstalled(sessionInstance, session);
          QContext.init(sessionInstance, session, null, input);
 
@@ -660,13 +758,16 @@ public class QJavalinImplementation
          /////////////////////////////////////////////////////////////////////////////////
          // refresh cookies only for sessions created by the authentication module    //
          /////////////////////////////////////////////////////////////////////////////////
-         if(inProcessToken == null && authenticationModule.usesSessionIdCookie())
+         if(inProcessToken == null && authenticationModule.usesSessionIdCookie() && !ExecutorSessionUtils.isBearerAuthorization(context.header("Authorization"))
+            && !"true".equals(session.getValue(OAuth2AuthenticationModule.BEARER_SESSION_VALUE_KEY)))
          {
             setSessionCookie(context, SESSION_ID_COOKIE_NAME, session.getUuid());
          }
 
          setUserTimezoneOffsetMinutesInSession(context, session);
          setUserTimezoneInSession(context, session);
+         ExecutorSessionUtils.setClientIpInSession(context, session);
+         RequestIds.applyToSession(session);
 
          return (session);
       }
@@ -675,7 +776,7 @@ public class QJavalinImplementation
          ////////////////////////////////////////////////////////////////////////////////
          // if exception caught, clear out the cookie so the frontend will reauthorize //
          ////////////////////////////////////////////////////////////////////////////////
-         if(inProcessToken == null && authenticationModule.usesSessionIdCookie())
+         if(inProcessToken == null && authenticationModule.usesSessionIdCookie() && !ExecutorSessionUtils.isBearerAuthorization(context.header("Authorization")))
          {
             context.removeCookie(SESSION_ID_COOKIE_NAME);
          }
@@ -830,6 +931,10 @@ public class QJavalinImplementation
             {
                throw new QBadRequestException(message);
             }
+            if(outputRecord.getErrors().stream().allMatch(error -> error instanceof NotFoundStatusMessage))
+            {
+               throw new QNotFoundException(message);
+            }
             throw new QUserFacingException(message);
          }
 
@@ -849,6 +954,24 @@ public class QJavalinImplementation
       {
          QJavalinAccessLogger.logEndFail(e);
          handleException(context, e);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** The name of a file is put in its field by the route, from the upload, and
+    ** taken out with the file: it is not sent as a value of the record.  An
+    ** update says so, so that a file name field that is not editable is not taken
+    ** for one a person tried to change.
+    *******************************************************************************/
+   private static void decidedByThisRoute(AbstractTableActionInput input, String fieldName)
+   {
+      if(input instanceof UpdateInput updateInput)
+      {
+         Set<String> names = new HashSet<>(Objects.requireNonNullElse(updateInput.getServerDecidedFields(), Set.of()));
+         names.add(fieldName);
+         updateInput.setServerDecidedFields(names);
       }
    }
 
@@ -993,6 +1116,7 @@ public class QJavalinImplementation
                adornment.getValue(AdornmentType.FileDownloadValues.FILE_NAME_FIELD).ifPresent(fileNameFieldName ->
                {
                   record.setValue(ValueUtils.getValueAsString(fileNameFieldName), uploadedFile.filename());
+                  decidedByThisRoute(input, ValueUtils.getValueAsString(fileNameFieldName));
                });
             });
          }
@@ -1013,6 +1137,7 @@ public class QJavalinImplementation
                   if(record.getValues().containsKey(field.getName()) && record.getValue(field.getName()) == null)
                   {
                      record.setValue(ValueUtils.getValueAsString(fileNameFieldName), null);
+                     decidedByThisRoute(input, ValueUtils.getValueAsString(fileNameFieldName));
                   }
                });
             });
@@ -1114,6 +1239,7 @@ public class QJavalinImplementation
          }
 
          PermissionsHelper.checkTablePermissionThrowing(getInput, TablePermissionSubType.READ);
+         TableCapabilities.checkCapabilityThrowing(tableName, Capability.TABLE_GET);
 
          JoinedTablePermissions.checkReadPermissions(getInput, getInput.getQueryJoins(), null);
          JoinedTablePermissions.checkAssociationReadPermissions(getInput);
@@ -1199,7 +1325,7 @@ public class QJavalinImplementation
          }
 
          String                    mimeType              = null;
-         Optional<FieldAdornment>  fileDownloadAdornment = fieldMetaData.getAdornments().stream().filter(a -> a.getType().equals(AdornmentType.FILE_DOWNLOAD)).findFirst();
+         Optional<FieldAdornment>  fileDownloadAdornment = CollectionUtils.nonNullList(fieldMetaData.getAdornments()).stream().filter(a -> a.getType().equals(AdornmentType.FILE_DOWNLOAD)).findFirst();
          Map<String, Serializable> adornmentValues       = null;
          if(fileDownloadAdornment.isPresent())
          {
@@ -1432,6 +1558,7 @@ public class QJavalinImplementation
          queryInput.withQueryHint(QueryHint.MAY_USE_READ_ONLY_BACKEND);
 
          PermissionsHelper.checkTablePermissionThrowing(queryInput, TablePermissionSubType.READ);
+         TableCapabilities.checkCapabilityThrowing(table, Capability.TABLE_QUERY);
 
          filter = QJavalinUtils.getQueryParamOrFormParam(context, "filter");
          if(filter != null)
@@ -1757,7 +1884,7 @@ public class QJavalinImplementation
             exportInput.setIncludeHeaderRow(false);
          }
 
-         UnsafeFunction<PipedOutputStream, ExportAction, Exception> preAction = (PipedOutputStream pos) ->
+         UnsafeFunction<OutputStream, ExportAction, Exception> preAction = (OutputStream pos) ->
          {
             exportInput.getReportDestination().setReportOutputStream(pos);
 
@@ -1793,9 +1920,18 @@ public class QJavalinImplementation
 
 
    /*******************************************************************************
+    ** Run a streamed export or report: preAction prepares it (synchronously)
+    ** against the download stream, then executor writes it from an async job
+    ** while this request serves the other end of a pipe.
     **
+    ** <p>No download header is committed until the job has written its first
+    ** byte (or finished): a failure before that - notably an authentication or
+    ** permission failure - is thrown to the caller, whose common error mapping
+    ** answers it (401 / 403 / 400 / 500).  A failure after streaming started
+    ** only truncates the download, and is logged; no exception message is ever
+    ** written into the download (Auth Review A-12).</p>
     *******************************************************************************/
-   public static <T> void runStreamedExportOrReport(Context context, ReportFormat reportFormat, String filename, UnsafeFunction<PipedOutputStream, T, Exception> preAction, UnsafeConsumer<T, Exception> executor) throws Exception
+   public static <T> void runStreamedExportOrReport(Context context, ReportFormat reportFormat, String filename, UnsafeFunction<OutputStream, T, Exception> preAction, UnsafeConsumer<T, Exception> executor) throws Exception
    {
       ///////////////////////////////////////////////////////////////////////////////////////////////////////
       // set up the I/O pipe streams.                                                                      //
@@ -1805,8 +1941,9 @@ public class QJavalinImplementation
       PipedOutputStream pipedOutputStream = new PipedOutputStream();
       PipedInputStream  pipedInputStream  = new PipedInputStream();
       pipedOutputStream.connect(pipedInputStream);
+      DownloadStreamGate gate = new DownloadStreamGate(pipedOutputStream);
 
-      T t = preAction.apply(pipedOutputStream);
+      T t = preAction.apply(gate);
 
       /////////////////////////////////////////////////////////////////////////////////////////////////////
       // start the async job.                                                                            //
@@ -1821,10 +1958,30 @@ public class QJavalinImplementation
          }
          catch(Exception e)
          {
-            handleExportOrReportException(context, pipedOutputStream, e);
+            if(!gate.fail(e))
+            {
+               LOG.warn("Exception in javalin report or export after streaming started", e);
+            }
             return (false);
          }
+         finally
+         {
+            try
+            {
+               gate.close();
+            }
+            catch(Exception closeException)
+            {
+               LOG.warn("Failed to close report or export output stream", closeException);
+            }
+         }
       });
+
+      //////////////////////////////////////////////////////////////////////
+      // authorization and preparation complete before any download       //
+      // header is committed; a pre-stream failure is thrown to the caller //
+      //////////////////////////////////////////////////////////////////////
+      gate.awaitStartOrFailure();
 
       ////////////////////////////////////////////
       // set the response content type & stream //
@@ -1832,52 +1989,6 @@ public class QJavalinImplementation
       context.contentType(reportFormat.getMimeType());
       context.header("Content-Disposition", "filename=" + filename);
       context.result(pipedInputStream);
-
-      ////////////////////////////////////////////////////////////////////////////////////////////
-      // we'd like to check to see if the job failed, and if so, to give the user an error...   //
-      // but if we "block" here, then piped streams seem to never flush, so we deadlock things. //
-      ////////////////////////////////////////////////////////////////////////////////////////////
-      // AsyncJobStatus asyncJobStatus = asyncJobManager.waitForJob(jobUUID);
-      // if(asyncJobStatus.getState().equals(AsyncJobState.ERROR))
-      // {
-      //    System.out.println("Well, here we are...");
-      //    throw (new QUserFacingException("Error running report: " + asyncJobStatus.getCaughtException().getMessage()));
-      // }
-   }
-
-
-
-   /*******************************************************************************
-    **
-    *******************************************************************************/
-   private static void handleExportOrReportException(Context context, PipedOutputStream pipedOutputStream, Exception e) throws IOException
-   {
-      HttpStatus.Code statusCode = HttpStatus.Code.INTERNAL_SERVER_ERROR; // 500
-      String          message    = e.getMessage();
-
-      QUserFacingException userFacingException = ExceptionUtils.findClassInRootChain(e, QUserFacingException.class);
-      if(userFacingException != null)
-      {
-         LOG.info("User-facing exception", e);
-         statusCode = HttpStatus.Code.BAD_REQUEST; // 400
-         message = userFacingException.getMessage();
-      }
-      else
-      {
-         QAuthenticationException authenticationException = ExceptionUtils.findClassInRootChain(e, QAuthenticationException.class);
-         if(authenticationException != null)
-         {
-            statusCode = HttpStatus.Code.UNAUTHORIZED; // 401
-         }
-         else
-         {
-            LOG.warn("Unexpected exception in javalin report or export request", e);
-         }
-      }
-
-      context.status(statusCode.getCode());
-      pipedOutputStream.write(("Error generating report: " + message).getBytes());
-      pipedOutputStream.close();
    }
 
 
@@ -1902,7 +2013,7 @@ public class QJavalinImplementation
       ReportFormat reportFormat;
       try
       {
-         reportFormat = ReportFormat.fromString(format);
+         reportFormat = ReportFormat.fromFileFormatString(format);
       }
       catch(QUserFacingException e)
       {
@@ -2214,10 +2325,17 @@ public class QJavalinImplementation
             {
                config.routes.apiBuilder(endpointGroup);
             }
+            ////////////////////////////////////////////////////////////////////
+            // same CSRF / forwarded-header policy resolution as the          //
+            // application server (system properties, else secure defaults)   //
+            ////////////////////////////////////////////////////////////////////
+            config.routes.before(QJavalinStartupPolicy.fromSystemProperties().newCsrfGuard(List.of(), List.of())::apply);
             config.routes.before(QJavalinImplementation::hotSwapQInstance);
             config.routes.before((Context context) -> context.header("Content-Type", "application/json"));
+            config.routes.before(RequestIdJavalinHandlers::before);
             config.routes.before(UnitOfWorkJavalinHandlers::before);
             config.routes.after(UnitOfWorkJavalinHandlers::after);
+            config.routes.after(RequestIdJavalinHandlers::after);
             config.routes.after(QJavalinImplementation::clearQContext);
          }
       ).start(port);

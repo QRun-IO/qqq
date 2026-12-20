@@ -136,8 +136,12 @@ public class GenerateReportAction extends AbstractQActionFunction<ReportInput, R
    Map<String, Map<SummaryKey, Map<String, AggregatesInterface<?, ?>>>> summaryAggregates  = new HashMap<>();
    Map<String, Map<SummaryKey, Map<String, AggregatesInterface<?, ?>>>> varianceAggregates = new HashMap<>();
 
-   Map<String, AggregatesInterface<?, ?>> totalAggregates         = new HashMap<>();
-   Map<String, AggregatesInterface<?, ?>> varianceTotalAggregates = new HashMap<>();
+   ////////////////////////////////////////////////////////////////////////////
+   // totals are scoped per summary view (view name -> field -> aggregates),  //
+   // so views over different data sources never share (mix) their totals.  //
+   ////////////////////////////////////////////////////////////////////////////
+   Map<String, Map<String, AggregatesInterface<?, ?>>> totalAggregates         = new HashMap<>();
+   Map<String, Map<String, AggregatesInterface<?, ?>>> varianceTotalAggregates = new HashMap<>();
 
    private ExportStreamerInterface reportStreamer;
    private List<QReportDataSource> dataSources;
@@ -193,7 +197,7 @@ public class GenerateReportAction extends AbstractQActionFunction<ReportInput, R
       ReportOutput    reportOutput = new ReportOutput();
       QReportMetaData report       = getReportMetaData(reportInput);
 
-      this.views = report.getViews();
+      this.views = customizeViews(reportInput, report.getViews());
       this.dataSources = report.getDataSources();
       if(enforceFieldAccess)
       {
@@ -226,110 +230,145 @@ public class GenerateReportAction extends AbstractQActionFunction<ReportInput, R
          reportStreamer.setExportStyleCustomizer(styleCustomizer);
       }
 
-      reportStreamer.preRun(reportInput.getReportDestination(), views);
-
-      ////////////////////////////////////////////////////////////////////////////////////////////////
-      // foreach data source, do a query (possibly more than 1, if it goes to multiple table views) //
-      ////////////////////////////////////////////////////////////////////////////////////////////////
-      for(QReportDataSource dataSource : dataSources)
+      ////////////////////////////////////////////////////////////////////////
+      // the streamer is closed (its resources released) whether the export  //
+      // succeeds or fails - a close error never replaces the primary error. //
+      ////////////////////////////////////////////////////////////////////////
+      try
       {
-         //////////////////////////////////////////////////////////////////////////////
-         // make a list of the views that use this data source for various purposes. //
-         //////////////////////////////////////////////////////////////////////////////
-         List<QReportView> dataSourceTableViews = views.stream()
-            .filter(v -> v.getType().equals(ReportType.TABLE))
-            .filter(v -> v.getDataSourceName().equals(dataSource.getName()))
-            .toList();
+         reportStreamer.preRun(reportInput.getReportDestination(), views);
 
-         List<QReportView> dataSourceSummaryViews = views.stream()
-            .filter(v -> v.getType().equals(ReportType.SUMMARY))
-            .filter(v -> v.getDataSourceName().equals(dataSource.getName()))
-            .toList();
-
-         List<QReportView> dataSourceVariantViews = views.stream()
-            .filter(v -> v.getType().equals(ReportType.SUMMARY))
-            .filter(v -> v.getVarianceDataSourceName() != null && v.getVarianceDataSourceName().equals(dataSource.getName()))
-            .toList();
-
-         /////////////////////////////////////////////////////////////////////////////////////////////
-         // if this data source isn't used for any table views, but it is used for one or           //
-         // more summary views (possibly as a variant), then run the query, gathering summary data. //
-         /////////////////////////////////////////////////////////////////////////////////////////////
-         if(dataSourceTableViews.isEmpty())
+         ////////////////////////////////////////////////////////////////////////////////////////////////
+         // foreach data source, do a query (possibly more than 1, if it goes to multiple table views) //
+         ////////////////////////////////////////////////////////////////////////////////////////////////
+         for(QReportDataSource dataSource : dataSources)
          {
-            if(!dataSourceSummaryViews.isEmpty() || !dataSourceVariantViews.isEmpty())
+            //////////////////////////////////////////////////////////////////////////////
+            // make a list of the views that use this data source for various purposes. //
+            //////////////////////////////////////////////////////////////////////////////
+            List<QReportView> dataSourceTableViews = views.stream()
+               .filter(v -> v.getType().equals(ReportType.TABLE))
+               .filter(v -> v.getDataSourceName().equals(dataSource.getName()))
+               .toList();
+
+            List<QReportView> dataSourceSummaryViews = views.stream()
+               .filter(v -> v.getType().equals(ReportType.SUMMARY))
+               .filter(v -> v.getDataSourceName().equals(dataSource.getName()))
+               .toList();
+
+            List<QReportView> dataSourceVariantViews = views.stream()
+               .filter(v -> v.getType().equals(ReportType.SUMMARY))
+               .filter(v -> v.getVarianceDataSourceName() != null && v.getVarianceDataSourceName().equals(dataSource.getName()))
+               .toList();
+
+            /////////////////////////////////////////////////////////////////////////////////////////////
+            // if this data source isn't used for any table views, but it is used for one or           //
+            // more summary views (possibly as a variant), then run the query, gathering summary data. //
+            /////////////////////////////////////////////////////////////////////////////////////////////
+            if(dataSourceTableViews.isEmpty())
             {
-               gatherData(reportInput, dataSource, null, dataSourceSummaryViews, dataSourceVariantViews);
-            }
-         }
-         else
-         {
-            ////////////////////////////////////////////////////////////////////////////////////////
-            // else, foreach table view this data source is used for, run the data source's query //
-            ////////////////////////////////////////////////////////////////////////////////////////
-            for(QReportView dataSourceTableView : dataSourceTableViews)
-            {
-               /////////////////////////////////////////////////////////////////////////////////////////
-               // if there's a view customizer, run it (e.g., to customize the columns in the report) //
-               /////////////////////////////////////////////////////////////////////////////////////////
-               if(dataSourceTableView.getViewCustomizer() != null)
+               if(!dataSourceSummaryViews.isEmpty() || !dataSourceVariantViews.isEmpty())
                {
-                  @SuppressWarnings("unchecked")
-                  Function<QReportView, QReportView> viewCustomizerFunction = QCodeLoader.getAdHoc(Function.class, dataSourceTableView.getViewCustomizer());
-                  if(viewCustomizerFunction instanceof ReportViewCustomizer reportViewCustomizer)
-                  {
-                     reportViewCustomizer.setReportInput(reportInput);
-                  }
-                  dataSourceTableView = viewCustomizerFunction.apply(dataSourceTableView.clone());
+                  gatherData(reportInput, dataSource, null, dataSourceSummaryViews, dataSourceVariantViews);
                }
-
-               ////////////////////////////////////////////////////////////////////////////////////
-               // start the table-view (e.g., open this tab in xlsx) and then run the query-loop //
-               ////////////////////////////////////////////////////////////////////////////////////
-               startTableView(reportInput, dataSource, dataSourceTableView, reportFormat);
-               gatherData(reportInput, dataSource, dataSourceTableView, dataSourceSummaryViews, dataSourceVariantViews);
-            }
-         }
-      }
-
-      //////////////////////
-      // add pivot sheets //
-      //////////////////////
-      for(QReportView view : views)
-      {
-         if(view.getType().equals(ReportType.PIVOT))
-         {
-            if(reportFormat.getSupportsNativePivotTables())
-            {
-               startTableView(reportInput, null, view, reportFormat);
             }
             else
             {
-               LOG.warn("Request to render a report with a PIVOT type view, for a format that does not support native pivot tables", logPair("reportFormat", reportFormat));
-            }
+               ////////////////////////////////////////////////////////////////////////////////////////
+               // else, foreach table view this data source is used for, run the data source's query //
+               ////////////////////////////////////////////////////////////////////////////////////////
+               boolean firstTableViewPass = true;
+               for(QReportView dataSourceTableView : dataSourceTableViews)
+               {
+                  ////////////////////////////////////////////////////////////////////////
+                  // summary (and variance) data is collected from the data source once //
+                  // - on its first table-view pass - not again for each table view.    //
+                  ////////////////////////////////////////////////////////////////////////
+                  List<QReportView> passSummaryViews = firstTableViewPass ? dataSourceSummaryViews : Collections.emptyList();
+                  List<QReportView> passVariantViews = firstTableViewPass ? dataSourceVariantViews : Collections.emptyList();
+                  firstTableViewPass = false;
 
-            //////////////////////////////////////////////////////////////////////////
-            // there's no data to add to a pivot table, so nothing else to do here. //
-            //////////////////////////////////////////////////////////////////////////
+                  ////////////////////////////////////////////////////////////////////////////////////
+                  // start the table-view (e.g., open this tab in xlsx) and then run the query-loop //
+                  ////////////////////////////////////////////////////////////////////////////////////
+                  startTableView(reportInput, dataSource, dataSourceTableView, reportFormat);
+                  gatherData(reportInput, dataSource, dataSourceTableView, passSummaryViews, passVariantViews);
+               }
+            }
+         }
+
+         //////////////////////
+         // add pivot sheets //
+         //////////////////////
+         for(QReportView view : views)
+         {
+            if(view.getType().equals(ReportType.PIVOT))
+            {
+               if(reportFormat.getSupportsNativePivotTables())
+               {
+                  startTableView(reportInput, null, view, reportFormat);
+               }
+               else
+               {
+                  LOG.warn("Request to render a report with a PIVOT type view, for a format that does not support native pivot tables", logPair("reportFormat", reportFormat));
+               }
+
+               //////////////////////////////////////////////////////////////////////////
+               // there's no data to add to a pivot table, so nothing else to do here. //
+               //////////////////////////////////////////////////////////////////////////
+            }
+         }
+
+         outputSummaries(reportInput);
+
+         reportOutput.setTotalRecordCount(countByDataSource.values().stream().mapToInt(Integer::intValue).sum());
+
+         reportStreamer.finish();
+
+         try
+         {
+            reportInput.getReportDestination().getReportOutputStream().close();
+         }
+         catch(Exception e)
+         {
+            throw (new QReportingException("Error completing report", e));
          }
       }
-
-      outputSummaries(reportInput);
-
-      reportOutput.setTotalRecordCount(countByDataSource.values().stream().mapToInt(Integer::intValue).sum());
-
-      reportStreamer.finish();
-
-      try
+      catch(QException | RuntimeException | Error e)
       {
-         reportInput.getReportDestination().getReportOutputStream().close();
+         ExportAction.closeStreamer(reportStreamer, e);
+         throw (e);
       }
-      catch(Exception e)
-      {
-         throw (new QReportingException("Error completing report", e));
-      }
+      ExportAction.closeStreamer(reportStreamer, null);
 
       return (reportOutput);
+   }
+
+
+
+   /*******************************************************************************
+    ** Run each view's customizer (of any view type - TABLE, SUMMARY or PIVOT),
+    ** once, on a clone of the view - before any output is prepared (sheets,
+    ** pivot sources) or data is grouped, so everything uses the customized view.
+    *******************************************************************************/
+   private List<QReportView> customizeViews(ReportInput reportInput, List<QReportView> views)
+   {
+      List<QReportView> customizedViews = new ArrayList<>();
+      for(QReportView view : CollectionUtils.nonNullList(views))
+      {
+         if(view.getViewCustomizer() != null)
+         {
+            @SuppressWarnings("unchecked")
+            Function<QReportView, QReportView> viewCustomizerFunction = QCodeLoader.getAdHoc(Function.class, view.getViewCustomizer());
+            if(viewCustomizerFunction instanceof ReportViewCustomizer reportViewCustomizer)
+            {
+               reportViewCustomizer.setReportInput(reportInput);
+            }
+            view = viewCustomizerFunction.apply(view.clone());
+         }
+         customizedViews.add(view);
+      }
+      return (customizedViews);
    }
 
 
@@ -516,7 +555,7 @@ public class GenerateReportAction extends AbstractQActionFunction<ReportInput, R
       /////////////////////////////////////////////////////////////////////////////////////////////////
       RecordPipe recordPipe = new BufferedRecordPipe(1000);
       java.util.concurrent.atomic.AtomicReference<QueryInput> finalQuery = new java.util.concurrent.atomic.AtomicReference<>(new QueryInput(dataSource.getSourceTable()).withQueryJoins(cloneDataSourceQueryJoins(dataSource)));
-      new AsyncRecordPipeLoop().run("Report[" + reportInput.getReportName() + "]", null, recordPipe, (callback) ->
+      new AsyncRecordPipeLoop().withParentCallback(reportInput.hasAsyncJobCallback() ? reportInput.getAsyncJobCallback() : null).run("Report[" + reportInput.getReportName() + "]", null, recordPipe, (callback) ->
       {
          if(dataSource.getCustomRecordSource() != null)
          {
@@ -531,6 +570,7 @@ public class GenerateReportAction extends AbstractQActionFunction<ReportInput, R
 
             QueryInput queryInput = new QueryInput();
             queryInput.setRecordPipe(recordPipe);
+            queryInput.setAsyncJobCallback(callback);
             queryInput.setTableName(dataSource.getSourceTable());
             queryInput.setFilter(queryFilter);
             queryInput.setQueryJoins(cloneDataSourceQueryJoins(dataSource));
@@ -576,9 +616,17 @@ public class GenerateReportAction extends AbstractQActionFunction<ReportInput, R
          }
       }, () ->
       {
-         List<QRecord> records = recordPipe.consumeAvailableRecords();
+         List<QRecord> records        = recordPipe.consumeAvailableRecords();
+         List<QRecord> summaryRecords = records;
          if(finalTransformStep != null)
          {
+            ////////////////////////////////////////////////////////////////////////////
+            // a table view's transform applies to that view only:  summaries get    //
+            // (copies of) the source records, as they were before the transform.    //
+            ////////////////////////////////////////////////////////////////////////////
+            boolean needSummaryRecords = CollectionUtils.nullSafeHasContents(summaryViews) || CollectionUtils.nullSafeHasContents(variantViews);
+            summaryRecords = needSummaryRecords ? records.stream().map(QRecord::new).toList() : List.of();
+
             finalTransformStepInput.setRecords(records);
             finalTransformStep.runOnePage(finalTransformStepInput, finalTransformStepOutput);
             records = finalTransformStepOutput.getRecords();
@@ -587,6 +635,10 @@ public class GenerateReportAction extends AbstractQActionFunction<ReportInput, R
          if(enforceFieldAccess && dataSource.getSourceTable() != null)
          {
             FieldAccessHelper.applyToRecords(finalQuery.get().getTableName(), finalQuery.get().getQueryJoins(), records, "report");
+            if(summaryRecords != records)
+            {
+               FieldAccessHelper.applyToRecords(finalQuery.get().getTableName(), finalQuery.get().getQueryJoins(), summaryRecords, "report");
+            }
          }
 
          Integer total = countByDataSource.get(dataSource.getName());
@@ -600,7 +652,7 @@ public class GenerateReportAction extends AbstractQActionFunction<ReportInput, R
          }
          consumedCount.getAndAdd(records.size());
 
-         return (consumeRecords(dataSource, records, tableView, summaryViews, variantViews));
+         return (consumeRecords(dataSource, records, summaryRecords, tableView, summaryViews, variantViews));
       });
 
       ////////////////////////////////////////////////
@@ -625,6 +677,15 @@ public class GenerateReportAction extends AbstractQActionFunction<ReportInput, R
 
       for(QReportView view : views)
       {
+         //////////////////////////////////////////////////////////////////////////
+         // only views that read this data source (directly or as their variance //
+         // source) - another source's view fields need not exist in this table.  //
+         //////////////////////////////////////////////////////////////////////////
+         if(!Objects.equals(view.getDataSourceName(), dataSource.getName()) && !Objects.equals(view.getVarianceDataSourceName(), dataSource.getName()))
+         {
+            continue;
+         }
+
          for(QReportField column : CollectionUtils.nonNullList(view.getColumns()))
          {
             ////////////////////////////////////////////////////////////////////////////////////////
@@ -723,7 +784,7 @@ public class GenerateReportAction extends AbstractQActionFunction<ReportInput, R
    /*******************************************************************************
     **
     *******************************************************************************/
-   private Integer consumeRecords(QReportDataSource dataSource, List<QRecord> records, QReportView tableView, List<QReportView> summaryViews, List<QReportView> variantViews) throws QException
+   private Integer consumeRecords(QReportDataSource dataSource, List<QRecord> records, List<QRecord> summaryRecords, QReportView tableView, List<QReportView> summaryViews, List<QReportView> variantViews) throws QException
    {
       QTableMetaData table = QContext.getQInstance().getTable(dataSource.getSourceTable());
 
@@ -758,7 +819,7 @@ public class GenerateReportAction extends AbstractQActionFunction<ReportInput, R
       {
          for(QReportView summaryView : summaryViews)
          {
-            addRecordsToSummaryAggregates(summaryView, table, records, summaryAggregates);
+            addRecordsToSummaryAggregates(summaryView, table, summaryRecords, summaryAggregates);
          }
       }
 
@@ -766,26 +827,29 @@ public class GenerateReportAction extends AbstractQActionFunction<ReportInput, R
       {
          for(QReportView variantView : variantViews)
          {
-            addRecordsToSummaryAggregates(variantView, table, records, varianceAggregates);
+            addRecordsToSummaryAggregates(variantView, table, summaryRecords, varianceAggregates);
          }
       }
 
-      ///////////////////////////////////////////
-      // do totals too, if any views want them //
-      ///////////////////////////////////////////
-      if(summaryViews != null && summaryViews.stream().anyMatch(QReportView::getIncludeTotalRow))
+      ////////////////////////////////////////////////////////////////////////////
+      // totals, per view - always accumulated (not only for a visible total   //
+      // row), since formulas such as ${total.count.id} use them regardless.   //
+      ////////////////////////////////////////////////////////////////////////////
+      for(QReportView summaryView : CollectionUtils.nonNullList(summaryViews))
       {
-         for(QRecord record : records)
+         Map<String, AggregatesInterface<?, ?>> viewTotals = totalAggregates.computeIfAbsent(summaryView.getName(), k -> new HashMap<>());
+         for(QRecord record : summaryRecords)
          {
-            addRecordToAggregatesMap(table, record, totalAggregates);
+            addRecordToAggregatesMap(table, record, viewTotals);
          }
       }
 
-      if(variantViews != null && variantViews.stream().anyMatch(QReportView::getIncludeTotalRow))
+      for(QReportView variantView : CollectionUtils.nonNullList(variantViews))
       {
-         for(QRecord record : records)
+         Map<String, AggregatesInterface<?, ?>> viewTotals = varianceTotalAggregates.computeIfAbsent(variantView.getName(), k -> new HashMap<>());
+         for(QRecord record : summaryRecords)
          {
-            addRecordToAggregatesMap(table, record, varianceTotalAggregates);
+            addRecordToAggregatesMap(table, record, viewTotals);
          }
       }
 
@@ -1029,7 +1093,8 @@ public class GenerateReportAction extends AbstractQActionFunction<ReportInput, R
    {
       QMetaDataVariableInterpreter variableInterpreter = new QMetaDataVariableInterpreter().withTrustedInput(false);
       variableInterpreter.addValueMap("input", reportInput.getInputValues());
-      variableInterpreter.addValueMap("total", getSummaryValuesForInterpreter(totalAggregates));
+      variableInterpreter.addValueMap("total", getSummaryValuesForInterpreter(totalAggregates.getOrDefault(view.getName(), Collections.emptyMap())));
+      variableInterpreter.addValueMap("varianceTotal", getSummaryValuesForInterpreter(varianceTotalAggregates.getOrDefault(view.getName(), Collections.emptyMap())));
 
       ///////////
       // title //
@@ -1117,11 +1182,11 @@ public class GenerateReportAction extends AbstractQActionFunction<ReportInput, R
             }
          }
 
-         Map<String, Serializable> totalValues = getSummaryValuesForInterpreter(totalAggregates);
+         Map<String, Serializable> totalValues = getSummaryValuesForInterpreter(totalAggregates.getOrDefault(view.getName(), Collections.emptyMap()));
          variableInterpreter.addValueMap("pivot", totalValues);
          variableInterpreter.addValueMap("summary", totalValues);
 
-         Map<String, Serializable> varianceTotalValues = getSummaryValuesForInterpreter(varianceTotalAggregates);
+         Map<String, Serializable> varianceTotalValues = getSummaryValuesForInterpreter(varianceTotalAggregates.getOrDefault(view.getName(), Collections.emptyMap()));
          variableInterpreter.addValueMap("variancePivot", varianceTotalValues);
          variableInterpreter.addValueMap("variance", varianceTotalValues);
 

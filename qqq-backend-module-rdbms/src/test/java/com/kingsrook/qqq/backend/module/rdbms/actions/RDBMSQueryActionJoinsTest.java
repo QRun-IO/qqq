@@ -1232,4 +1232,146 @@ public class RDBMSQueryActionJoinsTest extends RDBMSActionTest
       assertEquals(0, emptySessionRecords.size(), "Empty session should see no lineItemExtrinsic rows");
    }
 
+
+   /*******************************************************************************
+    ** GH-887: lineItemExtrinsic's lock walks [orderJoinOrderLine,
+    ** orderLineJoinLineItemExtrinsic]; orderLine has its OWN lock on
+    ** [orderJoinOrderLine].  Selecting (or filtering through) an explicit join
+    ** to orderLine used to re-use the main table's implicit security join to
+    ** order, putting orderLine's security predicate in an ON clause that
+    ** referenced an alias joined later ("missing FROM-clause entry").
+    *******************************************************************************/
+   @Test
+   void testExplicitJoinToTableWhoseLockSharesTheMainTablesSecurityChain() throws QException
+   {
+      QContext.setQSession(new QSession().withSecurityKeyValue(TestUtils.SECURITY_KEY_STORE_ALL_ACCESS, true));
+      new InsertAction().execute(new InsertInput(TestUtils.TABLE_NAME_LINE_ITEM_EXTRINSIC).withRecords(List.of(
+         new QRecord().withValue("orderLineId", 1).withValue("key", "color").withValue("value", "red"),
+         new QRecord().withValue("orderLineId", 1).withValue("key", "size").withValue("value", "large"),
+         new QRecord().withValue("orderLineId", 6).withValue("key", "color").withValue("value", "blue")
+      )));
+
+      for(QueryJoin.Type type : List.of(QueryJoin.Type.INNER, QueryJoin.Type.LEFT))
+      {
+         ///////////////////////////////////////////////////////////
+         // selected explicit join to the 1st hop of the chain    //
+         ///////////////////////////////////////////////////////////
+         assertExtrinsicOrderLineIds(Map.of(1, List.of(1, 1), 2, List.of(6), 5, List.of()), () -> List.of(
+            new QueryJoin(TestUtils.TABLE_NAME_ORDER_LINE).withType(type).withSelect(true)), null);
+
+         ///////////////////////////////////////////////////////////
+         // explicit joins along the whole chain (orderLine+order) //
+         ///////////////////////////////////////////////////////////
+         assertExtrinsicOrderLineIds(Map.of(1, List.of(1, 1), 2, List.of(6), 5, List.of()), () -> List.of(
+            new QueryJoin(TestUtils.TABLE_NAME_ORDER_LINE).withType(type).withSelect(true),
+            new QueryJoin(TestUtils.TABLE_NAME_ORDER_LINE, TestUtils.TABLE_NAME_ORDER).withType(type).withSelect(true)), null);
+      }
+
+      ///////////////////////////////////////////////////////////////////////////////
+      // filter through the join path, with no explicit join (implicitly joined) - //
+      // and a forged filter for another store's order returns nothing            //
+      ///////////////////////////////////////////////////////////////////////////////
+      assertExtrinsicOrderLineIds(Map.of(1, List.of(1, 1), 2, List.of(), 5, List.of()), List::of,
+         new QFilterCriteria(TestUtils.TABLE_NAME_ORDER_LINE + ".orderId", QCriteriaOperator.EQUALS, 1));
+      assertExtrinsicOrderLineIds(Map.of(1, List.of(), 2, List.of(6), 5, List.of()), List::of,
+         new QFilterCriteria(TestUtils.TABLE_NAME_ORDER_LINE + ".orderId", QCriteriaOperator.EQUALS, 4));
+
+      ///////////
+      // count //
+      ///////////
+      QContext.setQSession(new QSession().withSecurityKeyValue(TestUtils.TABLE_NAME_STORE, 1));
+      CountInput countInput = new CountInput(TestUtils.TABLE_NAME_LINE_ITEM_EXTRINSIC);
+      countInput.setFilter(new QQueryFilter(new QFilterCriteria(TestUtils.TABLE_NAME_ORDER_LINE + ".orderId", QCriteriaOperator.EQUALS, 1)));
+      countInput.setQueryJoins(List.of(new QueryJoin(TestUtils.TABLE_NAME_ORDER_LINE).withType(QueryJoin.Type.LEFT).withSelect(true)));
+      assertEquals(2, new CountAction().execute(countInput).getCount());
+   }
+
+
+
+   /*******************************************************************************
+    ** Two aliases of one joined table retain independent output and private identity.
+    *******************************************************************************/
+   @Test
+   void testJoinedProviderProjection() throws Exception
+   {
+      JoinedValueProvider.calls = 0;
+      JoinedValueProvider.rows = 0;
+      var table = QContext.getQInstance().getTable(TestUtils.TABLE_NAME_PERSONAL_ID_CARD);
+      table.withVirtualField(new com.kingsrook.qqq.backend.core.model.metadata.fields.QVirtualFieldMetaData("provided",
+         com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType.STRING).withIsQuerySelectable(true)
+         .withValueProvider(new com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference(JoinedValueProvider.class)));
+      try(var connection = new com.kingsrook.qqq.backend.module.rdbms.jdbc.ConnectionManager().getConnection(
+         (com.kingsrook.qqq.backend.module.rdbms.model.metadata.RDBMSBackendMetaData) QContext.getQInstance().getBackend(TestUtils.DEFAULT_BACKEND_NAME)))
+      {
+         com.kingsrook.qqq.backend.module.rdbms.jdbc.QueryManager.executeUpdate(connection, "UPDATE personal_id_card SET id = id + 100");
+      }
+      var input = new QueryInput(TestUtils.TABLE_NAME_PERSON).withFieldNamesToInclude(Set.of("one.provided", "two.provided"))
+         .withQueryJoin(new com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryJoin(table.getName())
+            .withAlias("one").withSelect(true).withType(com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryJoin.Type.LEFT))
+         .withQueryJoin(new com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryJoin(table.getName())
+            .withAlias("two").withSelect(true).withType(com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryJoin.Type.LEFT));
+      var records = new QueryAction().execute(input).getRecords();
+      assertEquals(5, records.size());
+      assertEquals(2, JoinedValueProvider.calls);
+      assertEquals(6, JoinedValueProvider.rows);
+      assertEquals(Set.of("one.provided", "two.provided"), input.getFieldNamesToInclude());
+      for(QRecord record : records)
+      {
+         assertEquals(Set.of("one.provided", "two.provided"), record.getValues().keySet());
+         assertEquals(record.getValue("one.provided"), record.getValue("two.provided"));
+      }
+      assertThat(records).extracting(record -> record.getValueString("one.provided"))
+         .containsExactlyInAnyOrder("record-101", "record-102", "record-103", null, null);
+   }
+
+
+
+   /*******************************************************************************
+    ** for each store key -> expected orderLineIds, query lineItemExtrinsic with
+    ** fresh joins (joins are mutated by the action) and an optional criteria.
+    *******************************************************************************/
+   private void assertExtrinsicOrderLineIds(Map<Integer, List<Integer>> expectedByStore, java.util.function.Supplier<List<QueryJoin>> joins, QFilterCriteria criteria) throws QException
+   {
+      for(Map.Entry<Integer, List<Integer>> entry : expectedByStore.entrySet())
+      {
+         QContext.setQSession(new QSession().withSecurityKeyValue(TestUtils.TABLE_NAME_STORE, entry.getKey()));
+         QueryInput queryInput = new QueryInput(TestUtils.TABLE_NAME_LINE_ITEM_EXTRINSIC);
+         queryInput.setQueryJoins(new java.util.ArrayList<>(joins.get()));
+         QQueryFilter filter = new QQueryFilter().withOrderBy(new QFilterOrderBy("orderLineId"));
+         if(criteria != null)
+         {
+            filter.addCriteria(criteria);
+         }
+         queryInput.setFilter(filter);
+         List<QRecord> records = new QueryAction().execute(queryInput).getRecords();
+         assertThat(records).as("store " + entry.getKey() + " joins " + joins.get()).extracting(r -> r.getValueInteger("orderLineId")).containsExactlyElementsOf(entry.getValue());
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Count provider batches and derive values from child rather than parent keys.
+    *******************************************************************************/
+   public static class JoinedValueProvider implements com.kingsrook.qqq.backend.core.actions.tables.query.VirtualFieldValueProviderInterface
+   {
+      private static int calls;
+      private static int rows;
+
+      /***************************************************************************
+       ** Missing outer-join rows must not be passed to the provider.
+       ***************************************************************************/
+      @Override
+      public void fill(QTableMetaData table, String fieldName, List<QRecord> records, QueryInput input)
+      {
+         calls++;
+         rows += records.size();
+         for(QRecord record : records)
+         {
+            org.junit.jupiter.api.Assertions.assertNotNull(record.getValue(table.getPrimaryKeyField()));
+            record.setValue(fieldName, "record-" + record.getValue(table.getPrimaryKeyField()));
+         }
+      }
+   }
+
 }

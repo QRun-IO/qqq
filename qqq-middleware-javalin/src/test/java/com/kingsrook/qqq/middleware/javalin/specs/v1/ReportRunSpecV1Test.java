@@ -86,6 +86,12 @@ class ReportRunSpecV1Test extends SpecTestBase
       assertEquals(404, Unirest.get(getBaseUrlAndPath() + "/reports/notAReport?format=csv").asString().getStatus());
       assertEquals(400, Unirest.get(getBaseUrlAndPath() + "/reports/personsReport?firstNamePrefix=D").asString().getStatus());
       assertEquals(400, Unirest.get(getBaseUrlAndPath() + "/reports/personsReport?format=pdfish").asString().getStatus());
+
+      ///////////////////////////////////////////////////////////////////////
+      // LIST_OF_MAPS is an in-memory format, not a file - a 400, not a 500 //
+      ///////////////////////////////////////////////////////////////////////
+      assertEquals(400, Unirest.get(getBaseUrlAndPath() + "/reports/personsReport?format=LIST_OF_MAPS&firstNamePrefix=D").asString().getStatus());
+      assertEquals(400, Unirest.get(getBaseUrlAndPath() + "/reports/personsReport?format=list_of_maps&firstNamePrefix=D").asString().getStatus());
    }
 
 }

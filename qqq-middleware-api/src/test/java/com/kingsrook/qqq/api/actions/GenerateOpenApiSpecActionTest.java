@@ -21,6 +21,7 @@
 package com.kingsrook.qqq.api.actions;
 
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import com.kingsrook.qqq.api.BaseTest;
@@ -222,6 +223,58 @@ class GenerateOpenApiSpecActionTest extends BaseTest
       Set<String>               apiPaths = output.getOpenAPI().getPaths().keySet();
       assertTrue(apiPaths.stream().anyMatch(s -> s.contains("/externalName/")));
       assertTrue(apiPaths.stream().noneMatch(s -> s.contains("/internalName/")));
+   }
+
+
+
+   /*******************************************************************************
+    ** Two tables that share a label share one top-level tag - OpenAPI requires
+    ** tag names to be unique (#889) - while both keep their operations.
+    *******************************************************************************/
+   @Test
+   void testTablesSharingALabelDeclareOneTag() throws QException
+   {
+      QInstance qInstance = QContext.getQInstance();
+      for(String tableName : List.of("readingA", "readingB"))
+      {
+         qInstance.addTable(new QTableMetaData()
+            .withName(tableName)
+            .withLabel("Reading")
+            .withBackendName(TestUtils.MEMORY_BACKEND_NAME)
+            .withPrimaryKeyField("id")
+            .withField(new QFieldMetaData("id", QFieldType.INTEGER))
+            .withSupplementalMetaData(new ApiTableMetaDataContainer().withApiTableMetaData(TestUtils.API_NAME, new ApiTableMetaData()
+               .withInitialVersion(TestUtils.V2022_Q4))));
+      }
+      qInstance.addTable(new QTableMetaData()
+         .withName("meter")
+         .withLabel("Meter")
+         .withBackendName(TestUtils.MEMORY_BACKEND_NAME)
+         .withPrimaryKeyField("id")
+         .withField(new QFieldMetaData("id", QFieldType.INTEGER))
+         .withSupplementalMetaData(new ApiTableMetaDataContainer().withApiTableMetaData(TestUtils.API_NAME, new ApiTableMetaData()
+            .withInitialVersion(TestUtils.V2022_Q4))));
+
+      new QInstanceEnricher(qInstance).enrich();
+
+      GenerateOpenApiSpecOutput output = new GenerateOpenApiSpecAction().execute(new GenerateOpenApiSpecInput().withVersion(TestUtils.CURRENT_API_VERSION).withApiName(TestUtils.API_NAME));
+
+      List<String> tagNames = output.getOpenAPI().getTags().stream().map(t -> t.getName()).toList();
+      assertThat(tagNames).doesNotHaveDuplicates();
+      assertThat(tagNames).containsOnlyOnce("Reading").containsOnlyOnce("Meter");
+
+      Set<String> apiPaths = output.getOpenAPI().getPaths().keySet();
+      assertTrue(apiPaths.stream().anyMatch(p -> p.contains("/readingA/")));
+      assertTrue(apiPaths.stream().anyMatch(p -> p.contains("/readingB/")));
+      assertTrue(apiPaths.stream().anyMatch(p -> p.contains("/meter/")));
+
+      /////////////////////////////////////////////////////////////////////
+      // the YAML and JSON renderings carry the single declaration too   //
+      /////////////////////////////////////////////////////////////////////
+      String yaml = output.getYaml();
+      assertThat(yaml.split("Operations on the Reading table", -1)).hasSize(2);
+      String json = output.getJson();
+      assertThat(json.split("Operations on the Reading table", -1)).hasSize(2);
    }
 
 

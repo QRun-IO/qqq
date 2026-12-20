@@ -60,6 +60,8 @@ public class RunProcessInput extends AbstractActionInput
 
    private transient BackendStepListener backendStepListener;
 
+   private transient Map<String, Serializable> serverConfiguredValuesOfTheRun;
+
 
 
    /*******************************************************************************
@@ -608,6 +610,32 @@ public class RunProcessInput extends AbstractActionInput
    {
       this.backendStepListener = backendStepListener;
       return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** What the run of this input holds for the inputs the server configures.
+    **
+    ** RunProcessAction leaves the values of a run in the input it was given (the
+    ** tables of a streamed process among them) and notes here which of them are
+    ** the run's own, so that an input that is run again, for a later step of the
+    ** same run, is not refused for carrying them.  A value that has been changed
+    ** since is a value that was supplied, and is refused.
+    *******************************************************************************/
+   public Map<String, Serializable> getServerConfiguredValuesOfTheRun()
+   {
+      return (this.serverConfiguredValuesOfTheRun);
+   }
+
+
+
+   /*******************************************************************************
+    ** Set by RunProcessAction when it has run this input.
+    *******************************************************************************/
+   public void setServerConfiguredValuesOfTheRun(Map<String, Serializable> serverConfiguredValuesOfTheRun)
+   {
+      this.serverConfiguredValuesOfTheRun = serverConfiguredValuesOfTheRun;
    }
 
 

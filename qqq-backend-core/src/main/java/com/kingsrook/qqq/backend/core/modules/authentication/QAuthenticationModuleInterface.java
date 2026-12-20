@@ -134,4 +134,47 @@ public interface QAuthenticationModuleInterface
       ///////////////////////////////////////////////////////////////////////////
    }
 
+
+
+   /***************************************************************************
+    ** The identity provider's browser logout URL (OIDC RP-Initiated Logout
+    ** {@code end_session_endpoint}, or Auth0 {@code /v2/logout}), used by a
+    ** "company / switch-user" sign-out after the QQQ session is invalidated.
+    **
+    ** <p>Implementations must never throw, never block on unavailable provider
+    ** discovery beyond their normal (cached) discovery, and never include
+    ** secrets (client secrets, tokens or id_token hints) in the URL.  The
+    ** default returns null: the provider has no browser logout URL.</p>
+    **
+    ** @param qInstance the QInstance
+    ** @param authenticationMetaData the provider whose logout URL is wanted
+    ** @param postLogoutRedirectUri where the provider should send the browser
+    ** afterwards; already validated against the configured allowlist by the
+    ** caller, or null for the provider's default
+    ** @return the logout URL, or null when the provider exposes none
+    ***************************************************************************/
+   default String getEndSessionUrl(QInstance qInstance, QAuthenticationMetaData authenticationMetaData, String postLogoutRedirectUri)
+   {
+      return (null);
+   }
+
+
+
+   /***************************************************************************
+    ** Mint a brand-new, independent session for the user of an already
+    ** authenticated session (server-mediated terminal login: a signed-in
+    ** browser approves a CLI/TUI login).  The new session has its own id, so
+    ** ending either session never ends the other, and it never shares a
+    ** rotating refresh token with the approving session.  Modules that cannot
+    ** do this refuse (the default).
+    **
+    ** @param qInstance the instance
+    ** @param approvingSession the authenticated session approving the login
+    ** @return the new session (its uuid is what the terminal sends as Bearer)
+    ***************************************************************************/
+   default QSession createTerminalSession(QInstance qInstance, QSession approvingSession) throws QAuthenticationException
+   {
+      throw (new QAuthenticationException("This authentication module cannot approve terminal logins."));
+   }
+
 }

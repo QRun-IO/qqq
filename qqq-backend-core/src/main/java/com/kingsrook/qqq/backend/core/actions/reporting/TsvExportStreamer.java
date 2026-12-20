@@ -86,7 +86,7 @@ public class TsvExportStreamer implements ExportStreamerInterface
       {
          if(StringUtils.hasContent(exportInput.getTitleRow()))
          {
-            outputStream.write((exportInput.getTitleRow() + "\n").getBytes(StandardCharsets.UTF_8));
+            outputStream.write((qRecordToTsvAdapter.sanitizeCell(exportInput.getTitleRow()) + "\n").getBytes(StandardCharsets.UTF_8));
          }
 
          if(exportInput.getIncludeHeaderRow())
@@ -98,7 +98,7 @@ public class TsvExportStreamer implements ExportStreamerInterface
                {
                   outputStream.write('\t');
                }
-               outputStream.write((column.getLabel()).getBytes(StandardCharsets.UTF_8));
+               outputStream.write(qRecordToTsvAdapter.sanitizeCell(column.getLabel()).getBytes(StandardCharsets.UTF_8));
             }
             outputStream.write('\n');
          }

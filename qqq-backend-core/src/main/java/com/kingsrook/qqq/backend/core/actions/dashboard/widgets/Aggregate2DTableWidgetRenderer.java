@@ -24,6 +24,7 @@ package com.kingsrook.qqq.backend.core.actions.dashboard.widgets;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -146,9 +147,10 @@ public class Aggregate2DTableWidgetRenderer extends AbstractWidgetRenderer
       List<TableData.Column>    tableColumns = new ArrayList<>();
       tableColumns.add(new TableData.Column("default", table.getField(rowField).getLabel(), "_row", "2fr", "left"));
 
+      Map<Serializable, String> columnAccessors = buildColumnAccessors(columnsSet);
       for(Serializable column : columnsSet)
       {
-         tableColumns.add(new TableData.Column("default", String.valueOf(column) /* todo display value */, String.valueOf(column), "1fr", "right"));
+         tableColumns.add(new TableData.Column("default", String.valueOf(column) /* todo display value */, columnAccessors.get(column), "1fr", "right"));
       }
 
       tableColumns.add(new TableData.Column("default", "Total", "_total", "1fr", "right"));
@@ -180,7 +182,7 @@ public class Aggregate2DTableWidgetRenderer extends AbstractWidgetRenderer
             columnSums.putIfAbsent(column, 0);
             columnSums.put(column, columnSums.get(column) + valueAsInteger);
 
-            rowMap.put(String.valueOf(column), value); // todo format commas?
+            rowMap.put(columnAccessors.get(column), value); // todo format commas?
          }
 
          rowMap.put("_total", rowTotal);
@@ -203,12 +205,52 @@ public class Aggregate2DTableWidgetRenderer extends AbstractWidgetRenderer
             value = 0; // todo?
          }
 
-         totalRowMap.put(String.valueOf(column), value); // todo format commas?
+         totalRowMap.put(columnAccessors.get(column), value); // todo format commas?
       }
 
       totalRowMap.put("_total", grandTotal);
 
       return (new RenderWidgetOutput(tableData));
+   }
+
+
+
+   /*******************************************************************************
+    ** Give each distinct column value its own accessor (row-map key).  A value's
+    ** text is used where it is unique and not reserved (_row, _total); otherwise
+    ** (e.g., NULL vs. the text "null", or a value named _total) a generated key
+    ** that no other column uses is allocated - so no cell overwrites another.
+    *******************************************************************************/
+   static Map<Serializable, String> buildColumnAccessors(Set<Serializable> columns)
+   {
+      Map<Serializable, String> accessors = new LinkedHashMap<>();
+      Set<String>               used      = new HashSet<>(Set.of("_row", "_total"));
+
+      for(Serializable column : columns)
+      {
+         String natural = column == null ? null : String.valueOf(column);
+         if(natural != null && used.add(natural))
+         {
+            accessors.put(column, natural);
+         }
+      }
+
+      int next = 0;
+      for(Serializable column : columns)
+      {
+         if(!accessors.containsKey(column))
+         {
+            String generated;
+            do
+            {
+               generated = "_column" + (next++);
+            }
+            while(!used.add(generated));
+            accessors.put(column, generated);
+         }
+      }
+
+      return (accessors);
    }
 
 }

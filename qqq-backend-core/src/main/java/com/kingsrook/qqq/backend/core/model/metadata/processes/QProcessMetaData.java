@@ -58,6 +58,8 @@ public class QProcessMetaData implements QAppChildMetaData, MetaDataWithPermissi
 
    private String name;
    private String label;
+   private String navLabel;
+   private QProcessNavVisibility navVisibility;
    private String tableName;
 
    private String sourceQBitName;
@@ -1016,6 +1018,69 @@ public class QProcessMetaData implements QAppChildMetaData, MetaDataWithPermissi
       List<QHelpContent> listForSlot = this.helpContent.computeIfAbsent(slot, (k) -> new ArrayList<>());
       QInstanceHelpContentManager.putHelpContentInList(helpContent, listForSlot);
 
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for navLabel
+    *******************************************************************************/
+   @Override
+   public String getNavLabel()
+   {
+      return (this.navLabel);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for navLabel
+    *******************************************************************************/
+   public void setNavLabel(String navLabel)
+   {
+      this.navLabel = navLabel;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for navLabel
+    *******************************************************************************/
+   public QProcessMetaData withNavLabel(String navLabel)
+   {
+      this.navLabel = navLabel;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for navVisibility
+    *******************************************************************************/
+   public QProcessNavVisibility getNavVisibility()
+   {
+      return (this.navVisibility);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for navVisibility
+    *******************************************************************************/
+   public void setNavVisibility(QProcessNavVisibility navVisibility)
+   {
+      this.navVisibility = navVisibility;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for navVisibility
+    *******************************************************************************/
+   public QProcessMetaData withNavVisibility(QProcessNavVisibility navVisibility)
+   {
+      this.navVisibility = navVisibility;
       return (this);
    }
 

@@ -44,6 +44,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.authentication.OAuth2Authen
 import com.kingsrook.qqq.backend.core.model.session.QSystemUserSession;
 import com.kingsrook.qqq.backend.core.modules.authentication.QSessionStoreRegistry;
 import com.kingsrook.qqq.backend.core.modules.authentication.implementations.OAuth2AuthenticationModule;
+import com.kingsrook.qqq.backend.core.modules.authentication.implementations.UserInactivitySupport;
 import com.kingsrook.qqq.backend.core.realtime.RealtimeBus;
 import com.kingsrook.qqq.backend.core.realtime.RealtimeMessage;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
@@ -201,6 +202,7 @@ public class BackChannelLogoutExecutor extends AbstractMiddlewareExecutor<BackCh
                // deletion fails can't be renewed; the provider already ended it //
                ///////////////////////////////////////////////////////////////////
                OAuth2AuthenticationModule.deleteStoredRefreshTokens(QContext.getQInstance(), sessionUuids);
+               UserInactivitySupport.forget(QContext.getQInstance(), sessionUuids);
 
                var deleted = new DeleteAction().execute(new DeleteInput().withTableName(tableName)
                   .withQueryFilter(new QQueryFilter(new QFilterCriteria("uuid", QCriteriaOperator.IN, sessionUuids))));

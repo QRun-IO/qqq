@@ -22,6 +22,8 @@ package com.kingsrook.qqq.backend.core.actions.values;
 
 
 import java.io.Serializable;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -48,6 +50,12 @@ import com.kingsrook.qqq.backend.core.utils.ValueUtils;
  *******************************************************************************/
 public class ValueBehaviorApplier
 {
+   //////////////////////////////////////////////////////////////////////////////////
+   // the instant of the insert or update whose behaviors this thread is applying //
+   //////////////////////////////////////////////////////////////////////////////////
+   private static final ThreadLocal<Instant> APPLICATION_INSTANT = new ThreadLocal<>();
+
+
 
    /*******************************************************************************
     **
@@ -72,6 +80,69 @@ public class ValueBehaviorApplier
          return;
       }
 
+      ////////////////////////////////////////////////////////////////////////////////////
+      // an insert or an update happens at one instant: the behaviors that set dates    //
+      // (create date, modify date) all read it, so a new record's two dates are equal //
+      ////////////////////////////////////////////////////////////////////////////////////
+      Instant outerApplicationInstant = APPLICATION_INSTANT.get();
+      if(action == Action.INSERT || action == Action.UPDATE)
+      {
+         APPLICATION_INSTANT.set(now());
+      }
+
+      try
+      {
+         applyFieldBehaviorsToRecords(action, instance, table, recordList, behaviorsToOmit);
+      }
+      finally
+      {
+         if(outerApplicationInstant == null)
+         {
+            APPLICATION_INSTANT.remove();
+         }
+         else
+         {
+            APPLICATION_INSTANT.set(outerApplicationInstant);
+         }
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** The instant of the insert or update whose field behaviors are being applied
+    ** on this thread - one clock reading for the whole application, so that every
+    ** date it sets is the same instant (a new record's create date equals its
+    ** modify date).  Outside of an application: the current time.
+    *******************************************************************************/
+   public static Instant getApplicationInstant()
+   {
+      Instant applicationInstant = APPLICATION_INSTANT.get();
+      return (applicationInstant == null ? now() : applicationInstant);
+   }
+
+
+
+   /*******************************************************************************
+    ** The clock, to the microsecond.  A JVM's clock can be finer (nanoseconds),
+    ** but microseconds are the finest a PostgreSQL or MySQL date-time column keeps
+    ** and what an H2 one keeps by default, and a database rounds what it is given.
+    ** A date that had more digits than its column would not equal the value read
+    ** back - and a table's modify date is its record version, so the version an
+    ** insert returned would not be the row's version.
+    *******************************************************************************/
+   private static Instant now()
+   {
+      return (Instant.now().truncatedTo(ChronoUnit.MICROS));
+   }
+
+
+
+   /*******************************************************************************
+    **
+    *******************************************************************************/
+   private static void applyFieldBehaviorsToRecords(Action action, QInstance instance, QTableMetaData table, List<QRecord> recordList, Set<FieldBehavior<?>> behaviorsToOmit)
+   {
       for(QFieldMetaData field : table.getFields().values())
       {
          for(FieldBehavior<?> fieldBehavior : CollectionUtils.nonNullCollection(field.getBehaviors()))

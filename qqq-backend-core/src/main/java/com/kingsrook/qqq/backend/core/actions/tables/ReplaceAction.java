@@ -37,6 +37,7 @@ import com.kingsrook.qqq.backend.core.actions.permissions.TablePermissionSubType
 import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.FieldAccessHelper;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.AssociatedRecordUpdate;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.RestoreWriteHelper;
+import com.kingsrook.qqq.backend.core.actions.tables.helpers.TableWriteCapabilities;
 import com.kingsrook.qqq.backend.core.actions.tables.helpers.UniqueKeyHelper;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
@@ -55,6 +56,7 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateOutput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.AdornmentType;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.Capability;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.UniqueKey;
 import com.kingsrook.qqq.backend.core.utils.CollectionUtils;
@@ -92,6 +94,14 @@ public class ReplaceAction extends AbstractQActionFunction<ReplaceInput, Replace
          enforce = input.getPerformDeletes()
             ? CorePermissionEnforcer.checkTablePermissions(input, TablePermissionSubType.INSERT, TablePermissionSubType.EDIT, TablePermissionSubType.DELETE)
             : CorePermissionEnforcer.checkTablePermissions(input, TablePermissionSubType.INSERT, TablePermissionSubType.EDIT);
+         if(input.getPerformDeletes())
+         {
+            TableWriteCapabilities.checkThrowing(input, Capability.TABLE_INSERT, Capability.TABLE_UPDATE, Capability.TABLE_DELETE);
+         }
+         else
+         {
+            TableWriteCapabilities.checkThrowing(input, Capability.TABLE_INSERT, Capability.TABLE_UPDATE);
+         }
          enforce = CorePermissionEnforcer.shouldEnforceFieldAccess(input);
          if(enforce)
          {

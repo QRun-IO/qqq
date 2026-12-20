@@ -30,6 +30,7 @@ import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.audits.AuditLevel;
 import com.kingsrook.qqq.backend.core.model.metadata.audits.QAuditRules;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.DynamicDefaultValueBehavior;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.ValueTooLongBehavior;
@@ -58,6 +59,20 @@ import com.kingsrook.qqq.backend.core.processes.implementations.audits.GetAudits
  **    .withRecordIdType(QFieldType.STRING)
  **    .defineAll(qInstance, backendName, enricher);
  ** </pre>
+ **
+ ** The application creates the tables (QQQ creates no schema), and with them
+ ** the two indexes that reading a record's history (GetAuditsForRecordProcess)
+ ** relies on - here by field name; the columns are the ones the application
+ ** gives those fields:
+ ** - audit (auditTableId, recordId, timestamp, id): the audits of one record,
+ **   already in the order of its history, so a page of them is read without
+ **   sorting them all;
+ ** - auditDetail (auditId): the details of an audit.
+ **
+ ** Every audit table has the two standard dates (createDate, modifyDate), set in
+ ** the insert that writes the row.  An audit and an audit detail are written
+ ** once and never updated, so their modifyDate stays equal to their createDate;
+ ** the time of the audited event is the audit's timestamp, as it always was.
  *******************************************************************************/
 public class AuditsMetaDataProvider
 {
@@ -86,6 +101,15 @@ public class AuditsMetaDataProvider
    private boolean includeClientChannelField = false;
 
    public static final String FIELD_CLIENT_CHANNEL = "clientChannel";
+
+   ///////////////////////////////////////////////////////////////////////////////
+   // opt in to the audit.requestId field (the middleware request - X-Request-Id //
+   // - that made the change; see RequestIds).  Off by default: the backing     //
+   // table needs the column (VARCHAR(128), nullable) before turning this on.   //
+   ///////////////////////////////////////////////////////////////////////////////
+   private boolean includeRequestIdField = false;
+
+   public static final String FIELD_REQUEST_ID = "requestId";
 
 
 
@@ -156,10 +180,17 @@ public class AuditsMetaDataProvider
       {
          audit.getField("auditTableId").withLabel("Table");
          audit.getField("auditUserId").withLabel("User");
-         audit.withSection(new QFieldSection("audit", "Audit", new QIcon("history"), Tier.T1,
-            audit.getFields().containsKey(FIELD_CLIENT_CHANNEL)
-               ? List.of("id", "timestamp", "auditUserId", FIELD_CLIENT_CHANNEL, "auditTableId", "recordId", "message")
-               : List.of("id", "timestamp", "auditUserId", "auditTableId", "recordId", "message")));
+         List<String> auditFieldNames = new ArrayList<>(List.of("id", "timestamp", "auditUserId"));
+         if(audit.getFields().containsKey(FIELD_CLIENT_CHANNEL))
+         {
+            auditFieldNames.add(FIELD_CLIENT_CHANNEL);
+         }
+         auditFieldNames.addAll(List.of("auditTableId", "recordId", "message"));
+         if(audit.getFields().containsKey(FIELD_REQUEST_ID))
+         {
+            auditFieldNames.add(FIELD_REQUEST_ID);
+         }
+         audit.withSection(new QFieldSection("audit", "Audit", new QIcon("history"), Tier.T1, auditFieldNames));
 
          QJoinMetaData join = instance.getJoin(QJoinMetaData.makeInferredJoinName(TABLE_NAME_AUDIT, TABLE_NAME_AUDIT_DETAIL));
          if(join != null && instance.getTable(TABLE_NAME_AUDIT_DETAIL) != null)
@@ -174,6 +205,7 @@ public class AuditsMetaDataProvider
                .withLabel("Field Changes")
                .withWidgetName(join.getName()));
          }
+         audit.withSection(new QFieldSection("dates", "Dates", new QIcon("calendar_month"), Tier.T3, List.of("createDate", "modifyDate")));
       }
 
       QTableMetaData detail = instance.getTable(TABLE_NAME_AUDIT_DETAIL);
@@ -183,6 +215,7 @@ public class AuditsMetaDataProvider
          detail.getField("auditId").withLabel("Audit");
          detail.withSection(new QFieldSection("change", "Field Change", new QIcon("difference"), Tier.T1,
             List.of("id", "auditId", "fieldName", "oldValue", "newValue", "message")));
+         detail.withSection(new QFieldSection("dates", "Dates", new QIcon("calendar_month"), Tier.T3, List.of("createDate", "modifyDate")));
       }
 
       QTableMetaData auditTable = instance.getTable(TABLE_NAME_AUDIT_TABLE);
@@ -349,11 +382,18 @@ public class AuditsMetaDataProvider
          .withField(new QFieldMetaData("recordId", recordIdType))
          .withField(new QFieldMetaData("message", QFieldType.STRING).withMaxLength(250).withBehavior(ValueTooLongBehavior.TRUNCATE_ELLIPSIS))
          .withField(new QFieldMetaData("timestamp", QFieldType.DATE_TIME))
+         .withField(createDateField())
+         .withField(modifyDateField())
          .withoutCapabilities(Capability.TABLE_INSERT, Capability.TABLE_UPDATE, Capability.TABLE_DELETE);
 
       if(includeClientChannelField)
       {
          table.withField(new QFieldMetaData(FIELD_CLIENT_CHANNEL, QFieldType.STRING).withLabel("Client").withMaxLength(100).withBehavior(ValueTooLongBehavior.TRUNCATE_ELLIPSIS));
+      }
+
+      if(includeRequestIdField)
+      {
+         table.withField(new QFieldMetaData(FIELD_REQUEST_ID, QFieldType.STRING).withLabel("Request Id").withMaxLength(128).withBehavior(ValueTooLongBehavior.TRUNCATE_ELLIPSIS));
       }
       return (table);
    }
@@ -378,7 +418,30 @@ public class AuditsMetaDataProvider
          .withField(new QFieldMetaData("fieldName", QFieldType.STRING).withMaxLength(100).withBehavior(ValueTooLongBehavior.TRUNCATE_ELLIPSIS))
          .withField(new QFieldMetaData("oldValue", QFieldType.STRING).withMaxLength(250).withBehavior(ValueTooLongBehavior.TRUNCATE_ELLIPSIS))
          .withField(new QFieldMetaData("newValue", QFieldType.STRING).withMaxLength(250).withBehavior(ValueTooLongBehavior.TRUNCATE_ELLIPSIS))
+         .withField(createDateField())
+         .withField(modifyDateField())
          .withoutCapabilities(Capability.TABLE_INSERT, Capability.TABLE_UPDATE, Capability.TABLE_DELETE);
+   }
+
+
+
+   /*******************************************************************************
+    ** When the row was written (set by QQQ in the insert, not editable).
+    *******************************************************************************/
+   private static QFieldMetaData createDateField()
+   {
+      return (new QFieldMetaData("createDate", QFieldType.DATE_TIME).withIsEditable(false).withBehavior(DynamicDefaultValueBehavior.CREATE_DATE));
+   }
+
+
+
+   /*******************************************************************************
+    ** When the row was last written (set by QQQ, not editable).  An audit row is
+    ** never updated, so this stays equal to its createDate.
+    *******************************************************************************/
+   private static QFieldMetaData modifyDateField()
+   {
+      return (new QFieldMetaData("modifyDate", QFieldType.DATE_TIME).withIsEditable(false).withBehavior(DynamicDefaultValueBehavior.MODIFY_DATE));
    }
 
 
@@ -422,6 +485,29 @@ public class AuditsMetaDataProvider
    {
       this.includeClientChannelField = includeClientChannelField;
       return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for includeRequestIdField: whether the audit table has the
+    ** requestId field (the X-Request-Id of the middleware request that made each
+    ** change).  The backing table needs the column first.
+    *******************************************************************************/
+   public AuditsMetaDataProvider withRequestIdField(boolean includeRequestIdField)
+   {
+      this.includeRequestIdField = includeRequestIdField;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for includeRequestIdField
+    *******************************************************************************/
+   public boolean getIncludeRequestIdField()
+   {
+      return (this.includeRequestIdField);
    }
 
 

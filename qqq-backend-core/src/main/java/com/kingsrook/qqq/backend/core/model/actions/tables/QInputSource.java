@@ -52,4 +52,15 @@ public enum QInputSource implements InputSource
    {
       return (this.shouldValidateRequiredFields);
    }
+
+
+
+   /*******************************************************************************
+    ** A write with the source USER is a person's; one with SYSTEM is not.
+    *******************************************************************************/
+   @Override
+   public boolean isAPerson()
+   {
+      return (this == USER);
+   }
 }

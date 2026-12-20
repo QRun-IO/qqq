@@ -754,7 +754,30 @@ public abstract class AbstractRDBMSAction
                QQueryFilter innerFilter = subQuery.getFilter() == null ? new QQueryFilter() : subQuery.getFilter().clone();
                JoinsContext innerContext = joinsContext.forSubQuery(subQuery.getTableName(), innerFilter);
                QTableMetaData innerTable = innerContext.getTable(subQuery.getTableName());
-               String selectedColumn = escapeIdentifier(subQuery.getTableName()) + "." + escapeIdentifier(getColumnName(innerTable.getField(subQuery.getFieldName())));
+               QFieldMetaData innerField = innerTable.getField(subQuery.getFieldName());
+               String selectedColumn = escapeIdentifier(subQuery.getTableName()) + "." + escapeIdentifier(getColumnName(innerField));
+
+               ///////////////////////////////////////////////////////////////////////////////////////////////////////
+               // an integer key compared with a string column (e.g., an association table that keeps the keys of   //
+               // any table as text): compare as text, by rendering the integer side as text - whichever side it is //
+               // - PostgreSQL has no integer = text operator, so the statement fails without this.                 //
+               // - the other direction (text to number) fails, or is silently lossy, on any row whose text is not  //
+               //   a number - and the database may evaluate it on rows that the sub-query's filter excludes.       //
+               // - the string side stays a bare column, so its index stays usable.                                 //
+               // fields of the same type (or any other combination) are rendered exactly as they were.             //
+               // the strategy renders it, and may leave it as it is (the base strategy does, for MySQL).           //
+               ///////////////////////////////////////////////////////////////////////////////////////////////////////
+               QFieldType outerType = getComparedType(field, fieldFunction);
+               QFieldType innerType = innerField.getType();
+               if(isIntegerComparedWithString(outerType, innerType))
+               {
+                  column = getActionStrategy().getIntegerAsStringExpression(column, backendMetaData);
+               }
+               else if(isIntegerComparedWithString(innerType, outerType))
+               {
+                  selectedColumn = getActionStrategy().getIntegerAsStringExpression(selectedColumn, backendMetaData);
+               }
+
                String from = makeFromClause(QContext.getQInstance(), subQuery.getTableName(), innerContext, params);
                String where = makeWhereClause(innerContext, innerFilter, params);
                clauses.add("(" + column + (criterion.getOperator() == QCriteriaOperator.NOT_IN ? " NOT IN " : " IN ") + "(SELECT " + selectedColumn + " FROM " + from + " WHERE " + where + "))");
@@ -875,6 +898,35 @@ public abstract class AbstractRDBMSAction
       }
 
       return (Optional.of(String.join(" " + booleanOperator.toString() + " ", clauses)));
+   }
+
+
+
+   /*******************************************************************************
+    ** The type a criterion's column expression has in SQL: the field's own type,
+    ** or the return type of the field function wrapped around it.
+    *******************************************************************************/
+   private static QFieldType getComparedType(QFieldMetaData field, FieldFunction fieldFunction)
+   {
+      if(fieldFunction == null)
+      {
+         return (field.getType());
+      }
+
+      FieldFunctionType fieldFunctionType = FieldFunctionTypeRegistry.ofOrWithNew(QContext.getQInstance()).getFieldFunctionType(fieldFunction.getFunctionTypeIdentifier());
+      return (fieldFunctionType == null ? null : fieldFunctionType.getReturnType());
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether one side of a comparison is an integer (INTEGER or LONG) and the
+    ** other is a string - the one mixed pair whose text form is the same in every
+    ** database.
+    *******************************************************************************/
+   private static boolean isIntegerComparedWithString(QFieldType integerSide, QFieldType stringSide)
+   {
+      return (integerSide != null && stringSide != null && QFieldType.INTEGRAL_TYPES.contains(integerSide) && stringSide.isStringLike());
    }
 
 
@@ -1030,8 +1082,20 @@ public abstract class AbstractRDBMSAction
          String ascOrDesc = orderBy.getIsAscending() ? "ASC" : "DESC";
          if(orderBy instanceof QFilterOrderByAggregate orderByAggregate)
          {
+            ////////////////////////////////////////////////////////////////////////////
+            // resolve the operand through the joins context (so a qualified or joined //
+            // field is found, and the column is qualified with its table or alias),   //
+            // and write the operator as SQL (e.g., COUNT(DISTINCT x), not an enum name) //
+            ////////////////////////////////////////////////////////////////////////////
             Aggregate aggregate = orderByAggregate.getAggregate();
-            String    clause    = (aggregate.getOperator() + "(" + fieldExpression(null, table.getField(aggregate.getFieldName())) + ")");
+            String    sqlPrefix = aggregate.getOperator().getSqlPrefix();
+            if(sqlPrefix == null)
+            {
+               throw (new IllegalArgumentException("Ordering by aggregate operator " + aggregate.getOperator() + " is not supported here."));
+            }
+
+            JoinsContext.FieldAndTableNameOrAlias fieldAndTableNameOrAlias = joinsContext.getFieldAndTableNameOrAlias(aggregate.getFieldName(), true);
+            String                                clause                   = sqlPrefix + fieldExpression(fieldAndTableNameOrAlias.tableNameOrAlias(), fieldAndTableNameOrAlias.field()) + ")";
             clauses.add(clause + " " + ascOrDesc);
          }
          else if(orderBy instanceof QFilterOrderByGroupBy orderByGroupBy)
@@ -1371,6 +1435,32 @@ public abstract class AbstractRDBMSAction
       catch(SQLException e)
       {
          LOG.warn("Error trying to cancel query (statement)", e);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Close this action's statement (if any).  The statement is owned by the
+    ** action, even when the connection is the caller's (a transaction's): it must
+    ** be closed when the action is done with it, on success or failure, so that
+    ** statements don't pile up on a long-lived caller-owned connection.
+    *******************************************************************************/
+   protected void closeStatementQuietly()
+   {
+      PreparedStatement statementToClose = statement;
+      if(statementToClose == null)
+      {
+         return;
+      }
+
+      try
+      {
+         statementToClose.close();
+      }
+      catch(SQLException e)
+      {
+         LOG.debug("Error closing statement", e);
       }
    }
 

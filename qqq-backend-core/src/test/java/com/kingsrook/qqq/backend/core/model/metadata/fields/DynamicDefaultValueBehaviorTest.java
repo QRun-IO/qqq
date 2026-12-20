@@ -21,7 +21,9 @@
 package com.kingsrook.qqq.backend.core.model.metadata.fields;
 
 
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Set;
 import com.kingsrook.qqq.backend.core.BaseTest;
@@ -58,6 +60,79 @@ class DynamicDefaultValueBehaviorTest extends BaseTest
 
       assertNotNull(record.getValue("createDate"));
       assertNotNull(record.getValue("modifyDate"));
+   }
+
+
+
+   /*******************************************************************************
+    ** An insert happens at one instant: a new record's create date and modify date
+    ** are the same value (and every record of the insert has it), so a row that is
+    ** written once and never updated keeps modifyDate equal to createDate.
+    *******************************************************************************/
+   @Test
+   void testInsertSetsCreateDateAndModifyDateToTheSameInstant()
+   {
+      QInstance      qInstance = QContext.getQInstance();
+      QTableMetaData table     = qInstance.getTable(TestUtils.TABLE_NAME_PERSON_MEMORY);
+
+      for(int i = 0; i < 200; i++)
+      {
+         QRecord first  = new QRecord().withValue("id", 1);
+         QRecord second = new QRecord().withValue("id", 2);
+         ValueBehaviorApplier.applyFieldBehaviors(ValueBehaviorApplier.Action.INSERT, qInstance, table, List.of(first, second), null);
+
+         assertNotNull(first.getValue("createDate"));
+         assertEquals(first.getValue("createDate"), first.getValue("modifyDate"));
+         assertEquals(first.getValue("createDate"), second.getValue("createDate"));
+         assertEquals(first.getValue("createDate"), second.getValue("modifyDate"));
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** An update moves the modify date and leaves the create date alone; outside
+    ** of an insert or update the applier's instant is the current time.
+    *******************************************************************************/
+   @Test
+   void testUpdateMovesModifyDateOnly() throws InterruptedException
+   {
+      QInstance      qInstance = QContext.getQInstance();
+      QTableMetaData table     = qInstance.getTable(TestUtils.TABLE_NAME_PERSON_MEMORY);
+
+      QRecord record = new QRecord().withValue("id", 1);
+      ValueBehaviorApplier.applyFieldBehaviors(ValueBehaviorApplier.Action.INSERT, qInstance, table, List.of(record), null);
+      Instant createDate = (Instant) record.getValue("createDate");
+
+      Thread.sleep(5);
+      ValueBehaviorApplier.applyFieldBehaviors(ValueBehaviorApplier.Action.UPDATE, qInstance, table, List.of(record), null);
+      assertEquals(createDate, record.getValue("createDate"));
+      assertThat((Instant) record.getValue("modifyDate")).isAfter(createDate);
+
+      Instant before = Instant.now().truncatedTo(ChronoUnit.MICROS);
+      assertThat(ValueBehaviorApplier.getApplicationInstant()).isAfterOrEqualTo(before);
+   }
+
+
+
+   /*******************************************************************************
+    ** The instant QQQ stamps is whole microseconds - what a date-time column
+    ** keeps - so the value an insert returns equals the value read back.
+    *******************************************************************************/
+   @Test
+   void testStampedInstantsAreWholeMicroseconds()
+   {
+      QInstance      qInstance = QContext.getQInstance();
+      QTableMetaData table     = qInstance.getTable(TestUtils.TABLE_NAME_PERSON_MEMORY);
+
+      for(int i = 0; i < 500; i++)
+      {
+         QRecord record = new QRecord().withValue("id", 1);
+         ValueBehaviorApplier.applyFieldBehaviors(ValueBehaviorApplier.Action.INSERT, qInstance, table, List.of(record), null);
+         assertEquals(0, ((Instant) record.getValue("createDate")).getNano() % 1000);
+         assertEquals(0, ((Instant) record.getValue("modifyDate")).getNano() % 1000);
+         assertEquals(0, ValueBehaviorApplier.getApplicationInstant().getNano() % 1000);
+      }
    }
 
 

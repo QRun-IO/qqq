@@ -22,9 +22,13 @@ package com.kingsrook.qqq.backend.core.actions.tables.helpers;
 
 
 import java.io.Serializable;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -235,6 +239,34 @@ public class QueryStatManager
 
 
    /*******************************************************************************
+    ** Query stats are readable by holders of queryStat.read, so they must never
+    ** carry a usable session credential.  Store a domain-separated SHA-256 digest
+    ** of the session UUID instead:  stats from one session still correlate, but the
+    ** stored value cannot be replayed as (or reversed into) a session id.  The
+    ** digest is truncated to 128 bits so it fits the existing 36-char column.
+    *******************************************************************************/
+   static String hashSessionId(String sessionUuid)
+   {
+      if(sessionUuid == null)
+      {
+         return (null);
+      }
+
+      try
+      {
+         byte[] digest = MessageDigest.getInstance("SHA-256")
+            .digest(("qqq.queryStat.session.v1:" + sessionUuid).getBytes(StandardCharsets.UTF_8));
+         return (HexFormat.of().formatHex(digest, 0, 16));
+      }
+      catch(NoSuchAlgorithmException e)
+      {
+         return (null);
+      }
+   }
+
+
+
+   /*******************************************************************************
     **
     *******************************************************************************/
    public void add(QueryStat queryStat)
@@ -267,7 +299,7 @@ public class QueryStatManager
 
          if(queryStat.getSessionId() == null && QContext.getQSession() != null)
          {
-            queryStat.setSessionId(QContext.getQSession().getUuid());
+            queryStat.setSessionId(hashSessionId(QContext.getQSession().getUuid()));
          }
 
          if(queryStat.getAction() == null)

@@ -132,7 +132,11 @@ public class ListOfMapsExportStreamer implements ExportStreamerInterface
       rows.get(currentSheetLabel).add(row);
       for(int i = 0; i < fields.size(); i++)
       {
-         row.put(headers.get(currentSheetLabel).get(i), qRecord.getValueString(fields.get(i).getName()));
+         //////////////////////////////////////////////////////////////////////////
+         // key by the field's label - the same text the header row holds, but   //
+         // available without one (so header-free exports work too).             //
+         //////////////////////////////////////////////////////////////////////////
+         row.put(fields.get(i).getLabel(), qRecord.getValueString(fields.get(i).getName()));
       }
    }
 

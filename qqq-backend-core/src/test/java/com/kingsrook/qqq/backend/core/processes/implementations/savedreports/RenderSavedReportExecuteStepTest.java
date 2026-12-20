@@ -22,10 +22,14 @@ package com.kingsrook.qqq.backend.core.processes.implementations.savedreports;
 
 
 import com.kingsrook.qqq.backend.core.BaseTest;
+import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.model.actions.processes.RunBackendStepInput;
+import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.savedreports.SavedReport;
+import com.kingsrook.qqq.backend.core.model.statusmessages.BadInputStatusMessage;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
 
@@ -133,6 +137,25 @@ class RenderSavedReportExecuteStepTest extends BaseTest
       String result = RenderSavedReportExecuteStep.getDownloadFileBaseName(input, report);
 
       assertThat(result).startsWith("Fallback Label - ");
+   }
+
+
+
+   /*******************************************************************************
+    ** A rendered-report history write returned with errors is a failure, not
+    ** silently ignored (#460).
+    *******************************************************************************/
+   @Test
+   void testRequireSuccessfulHistoryRecord() throws QException
+   {
+      RenderSavedReportExecuteStep.requireSuccessfulHistoryRecord(new QRecord().withValue("id", 1), "inserting");
+      RenderSavedReportExecuteStep.requireSuccessfulHistoryRecord(null, "inserting");
+
+      QRecord withError = new QRecord().withValue("id", 1).withError(new BadInputStatusMessage("History is locked"));
+      assertThatThrownBy(() -> RenderSavedReportExecuteStep.requireSuccessfulHistoryRecord(withError, "completing"))
+         .isInstanceOf(QException.class)
+         .hasMessageContaining("completing")
+         .hasMessageContaining("History is locked");
    }
 
 }

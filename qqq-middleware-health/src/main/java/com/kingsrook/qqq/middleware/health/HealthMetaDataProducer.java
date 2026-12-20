@@ -27,9 +27,11 @@ import com.kingsrook.qqq.backend.core.health.HealthMetaDataProvider;
 import com.kingsrook.qqq.backend.core.health.HealthMonitoringMetaData;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.metadata.MetaDataProducer;
+import com.kingsrook.qqq.backend.core.model.metadata.QBackendMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.QSupplementalInstanceMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
+import com.kingsrook.qqq.middleware.health.indicators.DatabaseHealthIndicator;
 import com.kingsrook.qqq.middleware.health.model.metadata.HealthCheckMetaData;
 import com.kingsrook.qqq.middleware.javalin.QJavalinMetaData;
 import static com.kingsrook.qqq.backend.core.logging.LogUtils.logPair;
@@ -106,9 +108,15 @@ public class HealthMetaDataProducer extends MetaDataProducer<QJavalinMetaData>
             }
          }
          HealthMonitoringMetaData monitoring = QSupplementalInstanceMetaData.of(qInstance, HealthMonitoringMetaData.NAME);
-         if(monitoring != null && qInstance.getTable(HealthMetaDataProvider.CHECK_TABLE) == null)
+         if(isCentralHealthMonitoringEnabled(qInstance, healthCheckMetaData, monitoring)
+            && qInstance.getTable(HealthMetaDataProvider.CHECK_TABLE) == null)
          {
-            new HealthMetaDataProvider().defineAll(qInstance, monitoring.getBackendName(), null);
+            String backendName = resolveHealthMonitoringBackendName(qInstance, healthCheckMetaData, monitoring);
+            if(backendName != null && !backendName.isBlank())
+            {
+               HealthMonitoringMetaData.ofOrWithNew(qInstance).withBackendName(backendName);
+               new HealthMetaDataProvider().defineAll(qInstance, backendName, null);
+            }
          }
 
          LOG.info("Health check metadata configured",
@@ -155,5 +163,67 @@ public class HealthMetaDataProducer extends MetaDataProducer<QJavalinMetaData>
       // Default: no health checks. Applications should override this. //
       /////////////////////////////////////////////////////////////////////
       return null;
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether central System Health monitoring (tables, widgets, runner, and
+    ** systemHealth app) should be auto-installed when health checks are enabled.
+    ** Defaults to true unless explicitly disabled on HealthMonitoringMetaData.
+    *******************************************************************************/
+   protected boolean isCentralHealthMonitoringEnabled(QInstance qInstance, HealthCheckMetaData healthCheckMetaData, HealthMonitoringMetaData monitoring)
+   {
+      if(monitoring != null && !monitoring.getEnabled())
+      {
+         return (false);
+      }
+      return (healthCheckMetaData.getEnabled());
+   }
+
+
+
+   /*******************************************************************************
+    ** Resolve the backend used to store central System Health tables.
+    ** Priority:
+    ** 1. Explicit HealthMonitoringMetaData.backendName
+    ** 2. DatabaseHealthIndicator.backendName configured on HealthCheckMetaData
+    ** 3. An RDBMS backend registered on QInstance (preferring "rdbms")
+    *******************************************************************************/
+   protected String resolveHealthMonitoringBackendName(QInstance qInstance, HealthCheckMetaData healthCheckMetaData, HealthMonitoringMetaData monitoring)
+   {
+      if(monitoring != null && monitoring.getBackendName() != null && !monitoring.getBackendName().isBlank())
+      {
+         return (monitoring.getBackendName());
+      }
+      if(healthCheckMetaData.getIndicators() != null)
+      {
+         for(HealthIndicator indicator : healthCheckMetaData.getIndicators())
+         {
+            if(indicator instanceof DatabaseHealthIndicator dbIndicator
+               && dbIndicator.getBackendName() != null
+               && qInstance.getBackend(dbIndicator.getBackendName()) != null)
+            {
+               return (dbIndicator.getBackendName());
+            }
+         }
+      }
+      if(qInstance.getBackends() == null || qInstance.getBackends().isEmpty())
+      {
+         return (null);
+      }
+      if(qInstance.getBackend("rdbms") != null)
+      {
+         return ("rdbms");
+      }
+      for(QBackendMetaData backend : qInstance.getBackends().values())
+      {
+         String backendType = backend.getBackendType();
+         if(backendType != null && backendType.toLowerCase(java.util.Locale.ROOT).contains("rdbms"))
+         {
+            return (backend.getName());
+         }
+      }
+      return (null);
    }
 }

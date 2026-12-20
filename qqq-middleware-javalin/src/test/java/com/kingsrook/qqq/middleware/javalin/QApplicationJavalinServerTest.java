@@ -21,12 +21,19 @@
 package com.kingsrook.qqq.middleware.javalin;
 
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Collection;
 import java.util.List;
 import java.util.function.Consumer;
+import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
+import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.instances.AbstractQQQApplication;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
+import com.kingsrook.qqq.backend.core.model.audits.AuditsMetaDataProvider;
+import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QAuthenticationType;
 import com.kingsrook.qqq.backend.core.model.metadata.QBackendMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
@@ -35,6 +42,9 @@ import com.kingsrook.qqq.backend.core.model.metadata.authentication.QAuthenticat
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
+import com.kingsrook.qqq.backend.core.model.session.QSession;
+import com.kingsrook.qqq.backend.core.modules.backend.QBackendModuleDispatcher;
+import com.kingsrook.qqq.backend.core.modules.backend.QBackendModuleInterface;
 import com.kingsrook.qqq.backend.core.modules.backend.implementations.memory.MemoryBackendModule;
 import com.kingsrook.qqq.middleware.javalin.TestUtils;
 import com.kingsrook.qqq.middleware.javalin.routeproviders.IsolatedSpaRouteProvider;
@@ -141,11 +151,35 @@ class QApplicationJavalinServerTest
    {
       javalinServer = new QApplicationJavalinServer(getQqqApplication())
          .withPort(PORT)
+         .withServeLegacyUnversionedMiddlewareAPI(true)
          .withServeFrontendMaterialDashboard(false);
       javalinServer.start();
 
       HttpResponse<String> response = Unirest.get("http://localhost:" + PORT + "/metaData").asString();
       assertEquals(200, response.getStatus());
+   }
+
+
+
+   /*******************************************************************************
+    ** The legacy unversioned API is off unless an application opts in
+    ** (QRun-IO/qqq#1152): its routes answer 404 and the versioned API is served.
+    *******************************************************************************/
+   @Test
+   void testLegacyImplementationIsOffByDefault() throws QException
+   {
+      javalinServer = new QApplicationJavalinServer(getQqqApplication())
+         .withPort(PORT)
+         .withServeFrontendMaterialDashboard(false);
+      assertFalse(javalinServer.getServeLegacyUnversionedMiddlewareAPI());
+      javalinServer.start();
+
+      for(String legacyPath : List.of("/metaData", "/metaData/table/person", "/data/person/1", "/serverInfo"))
+      {
+         assertEquals(404, Unirest.get("http://localhost:" + PORT + legacyPath).asString().getStatus(), legacyPath);
+      }
+      assertEquals(404, Unirest.post("http://localhost:" + PORT + "/manageSession").body("{}").asString().getStatus());
+      assertEquals(200, Unirest.get("http://localhost:" + PORT + "/qqq/v1/metaData").asString().getStatus());
    }
 
 
@@ -182,6 +216,75 @@ class QApplicationJavalinServerTest
 
       HttpResponse<String> response = Unirest.get("http://localhost:" + PORT + "/qqq/v1/metaData").asString();
       assertEquals(200, response.getStatus());
+   }
+
+
+
+   /*******************************************************************************
+    ** Regression (#1152): with the legacy unversioned API left at its default
+    ** (off), a v1 process upload must still see the QJavalinMetaData's
+    ** uploaded-file archive table - it used to be wired up only by the legacy
+    ** QJavalinImplementation constructor, so v1 uploads failed with
+    ** "UploadFileArchiveTableName was not specified in javalinMetaData".
+    *******************************************************************************/
+   @Test
+   void testV1ProcessUploadWithoutLegacyImplementation() throws Exception
+   {
+      String archiveTableName = "uploadArchive1152";
+
+      ////////////////////////////////////////////////////////////////////
+      // clear static state a previous (legacy-serving) test could have //
+      // left behind, so only this server's start() can set it          //
+      ////////////////////////////////////////////////////////////////////
+      QJavalinImplementation.javalinMetaData = null;
+
+      QInstance instance = TestUtils.defineInstance();
+      instance.addTable(new QTableMetaData()
+         .withName(archiveTableName)
+         .withBackendName(TestUtils.BACKEND_NAME_MEMORY)
+         .withPrimaryKeyField("reference")
+         .withField(new QFieldMetaData("reference", QFieldType.STRING).withIsEditable(false))
+         .withField(new QFieldMetaData("contents", QFieldType.BLOB)));
+      QJavalinMetaData.ofOrWithNew(instance).withUploadedFileArchiveTableName(archiveTableName);
+
+      javalinServer = new QApplicationJavalinServer(new AbstractQQQApplication()
+      {
+         @Override
+         public QInstance defineQInstance()
+         {
+            return instance;
+         }
+      })
+         .withPort(PORT)
+         .withMiddlewareVersionList(List.of(new MiddlewareVersionV1()))
+         .withServeFrontendMaterialDashboard(false);
+      assertFalse(javalinServer.getServeLegacyUnversionedMiddlewareAPI());
+      javalinServer.start();
+
+      assertEquals(archiveTableName, QJavalinImplementation.getJavalinMetaData().getUploadedFileArchiveTableName());
+
+      HttpResponse<String> response = Unirest.post("http://localhost:" + PORT + "/qqq/v1/processes/greet/init")
+         .field("values", "{}")
+         .field("theFile", new ByteArrayInputStream("file-1152".getBytes(StandardCharsets.UTF_8)), "upload1152.txt")
+         .asString();
+      assertEquals(200, response.getStatus(), response.getBody());
+      assertThat(response.getBody()).doesNotContain("UploadFileArchiveTableName was not specified");
+
+      ///////////////////////////////////////////////////
+      // the file was streamed into the archive table //
+      ///////////////////////////////////////////////////
+      QContext.init(instance, new QSession());
+      try
+      {
+         List<QRecord> archived = new QueryAction().execute(new QueryInput(archiveTableName)).getRecords();
+         assertEquals(1, archived.size());
+         assertThat(archived.get(0).getValueString("reference")).endsWith("upload1152.txt");
+         assertArrayEquals("file-1152".getBytes(StandardCharsets.UTF_8), archived.get(0).getValueByteArray("contents"));
+      }
+      finally
+      {
+         QContext.clear();
+      }
    }
 
 
@@ -917,10 +1020,12 @@ class QApplicationJavalinServerTest
 
 
    /*******************************************************************************
-    ** Session cookies are HttpOnly unless the Material Dashboard (which reads
-    ** sessionUUID in the browser) is served; the explicit setting wins, then the
-    ** qqq.javalin.sessionCookieHttpOnly property; start() applies the choice to
-    ** the cookies QJavalinImplementation sets (QRun-IO/qqq#733).
+    ** Session cookies are HttpOnly by default - even when the Material Dashboard
+    ** (which reads sessionUUID in the browser) is served, which must turn it off
+    ** explicitly (Auth Review A-19, the same default as the standalone server);
+    ** the explicit setting wins, then the qqq.javalin.sessionCookieHttpOnly
+    ** property; start() applies the choice to the cookies QJavalinImplementation
+    ** sets (QRun-IO/qqq#733).
     *******************************************************************************/
    @Test
    void testSessionCookieHttpOnlySelection() throws QException
@@ -929,10 +1034,13 @@ class QApplicationJavalinServerTest
       try
       {
          System.clearProperty("qqq.javalin.frontend");
-         assertFalse(new QApplicationJavalinServer(getQqqApplication()).getSessionCookieHttpOnly(), "Material is served (no Next jar on this classpath)");
+         assertTrue(new QApplicationJavalinServer(getQqqApplication()).getSessionCookieHttpOnly(), "Material is served (no Next jar on this classpath), still HttpOnly by default");
          assertTrue(new QApplicationJavalinServer(getQqqApplication()).withServeFrontendNext(true).getSessionCookieHttpOnly());
          assertTrue(new QApplicationJavalinServer(getQqqApplication()).withServeFrontendMaterialDashboard(false).getSessionCookieHttpOnly());
-         assertFalse(new QApplicationJavalinServer(getQqqApplication()).withServeFrontendNext(true).withServeFrontendMaterialDashboard(true).getSessionCookieHttpOnly());
+         assertTrue(new QApplicationJavalinServer(getQqqApplication()).withServeFrontendNext(true).withServeFrontendMaterialDashboard(true).getSessionCookieHttpOnly());
+         assertFalse(new QApplicationJavalinServer(getQqqApplication()).withServeFrontendMaterialDashboard(true).withSessionCookieHttpOnly(false).getSessionCookieHttpOnly(),
+            "legacy Material Dashboard compatibility is an explicit opt-out");
+         assertTrue(QJavalinStartupPolicy.fromSystemProperties().getSessionCookieHttpOnly(), "the standalone server resolves the same default");
 
          System.setProperty("qqq.javalin.frontend", "next");
          assertTrue(new QApplicationJavalinServer(getQqqApplication()).getSessionCookieHttpOnly());
@@ -1351,7 +1459,7 @@ class QApplicationJavalinServerTest
             <base""");
       }
 
-      List<String> pathsThatShouldIncludeBase = List.of("/someApp", "/someApp/someTable", "/qqq/v2/custom-spa-path");
+      List<String> pathsThatShouldIncludeBase = List.of("/someApp", "/someApp/someTable", "/someApp/v2/custom-spa-path");
       for(String requestPath : pathsThatShouldIncludeBase)
       {
          HttpResponse<String> response = Unirest.get("http://localhost:" + PORT + requestPath).asString();
@@ -2455,6 +2563,83 @@ class QApplicationJavalinServerTest
       HttpResponse<String> portalNormalDeepLink = Unirest.get("http://localhost:" + PORT + "/portal/dashboard/settings").asString();
       assertEquals(200, portalNormalDeepLink.getStatus());
       assertThat(portalNormalDeepLink.getBody()).containsIgnoringCase("<base href=\"/portal/\"");
+   }
+
+
+
+   /*******************************************************************************
+    ** An application whose database lacks a standard date column of a core table
+    ** does not start: nothing listens, and the refusal names what is missing.  With
+    ** the columns, the same application starts.
+    *******************************************************************************/
+   @Test
+   void testRefusesToStartOnADatabaseWithoutTheStandardDateColumns() throws Exception
+   {
+      QBackendModuleDispatcher.registerBackendModule(new UnmigratedDatabaseModule());
+      AbstractQQQApplication application = new AbstractQQQApplication()
+      {
+         /***************************************************************************
+          *
+          ***************************************************************************/
+         @Override
+         public QInstance defineQInstance() throws QException
+         {
+            QInstance instance = createMinimalApplication().defineQInstance();
+            instance.addBackend(new QBackendMetaData().withBackendType(UnmigratedDatabaseModule.class).withName("database"));
+            new AuditsMetaDataProvider().defineAll(instance, "database", null);
+            return (instance);
+         }
+      };
+
+      boolean sessionCookieHttpOnly = QJavalinImplementation.getSessionCookieHttpOnly();
+      UnmigratedDatabaseModule.migrated = false;
+      javalinServer = new QApplicationJavalinServer(application).withPort(PORT).withServeFrontendMaterialDashboard(false);
+      QException refusal = assertThrows(QException.class, () -> javalinServer.start());
+      assertThat(refusal.getMessage()).contains("cannot start", "audit.createDate", "audit.modifyDate", "auditDetail.createDate", "auditDetail.modifyDate", "docs/migration/standard-dates");
+      assertThrows(Exception.class, () -> Unirest.get("http://localhost:" + PORT + "/").asString(), "nothing listens after a refusal");
+
+      UnmigratedDatabaseModule.migrated = true;
+      javalinServer = new QApplicationJavalinServer(application).withPort(PORT).withServeFrontendMaterialDashboard(false);
+      try
+      {
+         javalinServer.start();
+      }
+      finally
+      {
+         QJavalinImplementation.setSessionCookieHttpOnly(sessionCookieHttpOnly);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** A backend whose tables have columns to ask about.
+    *******************************************************************************/
+   public static class UnmigratedDatabaseModule implements QBackendModuleInterface
+   {
+      static boolean migrated = false;
+
+
+
+      /***************************************************************************
+       **
+       ***************************************************************************/
+      @Override
+      public String getBackendType()
+      {
+         return ("unmigratedDatabase");
+      }
+
+
+
+      /***************************************************************************
+       **
+       ***************************************************************************/
+      @Override
+      public List<String> findMissingColumns(QBackendMetaData backend, QTableMetaData table, Collection<String> fieldNames)
+      {
+         return (migrated ? List.of() : fieldNames.stream().map(fieldName -> table.getName() + "." + fieldName).toList());
+      }
    }
 
 

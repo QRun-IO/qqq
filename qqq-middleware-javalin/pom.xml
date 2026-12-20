@@ -140,6 +140,29 @@
    <build>
       <sourceDirectory>src/main/java</sourceDirectory>
       <plugins>
+         <!-- Keep the test resource off the exploded classpath to exercise JAR serving. -->
+         <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-antrun-plugin</artifactId>
+            <version>3.1.0</version>
+            <executions>
+               <execution>
+                  <id>package-static-site-test-fixture</id>
+                  <phase>generate-test-resources</phase>
+                  <goals>
+                     <goal>run</goal>
+                  </goals>
+                  <configuration>
+                     <target>
+                        <mkdir dir="${project.build.directory}/test-fixtures"/>
+                        <jar destfile="${project.build.directory}/test-fixtures/static-site.jar"
+                             basedir="${project.basedir}/src/test/jar"
+                             whenmanifestonly="fail"/>
+                     </target>
+                  </configuration>
+               </execution>
+            </executions>
+         </plugin>
          <plugin>
             <groupId>org.apache.maven.plugins</groupId>
             <artifactId>maven-surefire-plugin</artifactId>
@@ -147,7 +170,7 @@
             <configuration>
                <additionalClasspathElements>
                   <additionalClasspathElement>
-                     ${project.basedir}/src/test/resources/static-site.jar
+                     ${project.build.directory}/test-fixtures/static-site.jar
                   </additionalClasspathElement>
                </additionalClasspathElements>
             </configuration>

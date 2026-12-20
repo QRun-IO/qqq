@@ -33,6 +33,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.dashboard.QWidgetMetaDataIn
 import com.kingsrook.qqq.backend.core.model.metadata.dashboard.WidgetDropdownData;
 import com.kingsrook.qqq.backend.core.model.metadata.help.HelpContentVisibility;
 import com.kingsrook.qqq.backend.core.model.metadata.help.QHelpContent;
+import com.kingsrook.qqq.backend.core.model.metadata.layout.CollapsibleMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.layout.QIcon;
 
 
@@ -55,6 +56,7 @@ public class QFrontendWidgetMetaData
    private final String                   minHeight;
    private final boolean                  storeDropdownSelections;
    private final List<WidgetDropdownData> dropdowns;
+   private final CollapsibleMetaData      collapsible;
 
    private boolean showReloadButton = false;
    private boolean showExportButton = false;
@@ -88,6 +90,7 @@ public class QFrontendWidgetMetaData
       this.minHeight = widgetMetaData.getMinHeight();
       this.dropdowns = widgetMetaData.getDropdowns();
       this.storeDropdownSelections = widgetMetaData.getStoreDropdownSelections();
+      this.collapsible = widgetMetaData.getCollapsible();
 
       if(widgetMetaData instanceof QWidgetMetaData qWidgetMetaData)
       {
@@ -155,6 +158,17 @@ public class QFrontendWidgetMetaData
    public String getFooterHTML()
    {
       return footerHTML;
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for collapsible - whether (and how) the frontend lets the user
+    ** collapse this widget.  Omitted when the widget declares none.
+    *******************************************************************************/
+   public CollapsibleMetaData getCollapsible()
+   {
+      return collapsible;
    }
 
 

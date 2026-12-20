@@ -66,6 +66,16 @@ public class HelpTextRenderer
       {
          return (null);
       }
+
+      /////////////////////////////////////////////////////////////////////////////
+      // a reference starts with two braces: text without them is returned as-is //
+      // (the same String, so its rendered Markdown is found again by its text)  //
+      /////////////////////////////////////////////////////////////////////////////
+      if(text.indexOf("{{") < 0)
+      {
+         return (text);
+      }
+
       Matcher matcher = REFERENCE.matcher(text);
       StringBuilder result = new StringBuilder();
       while(matcher.find())

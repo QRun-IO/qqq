@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.UUID;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.kingsrook.qqq.backend.core.actions.processes.RunProcessAction;
+import com.kingsrook.qqq.backend.core.actions.processes.ServerConfiguredProcessInputs;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.jobs.model.ChunkOutcome;
@@ -100,14 +101,18 @@ public class StepsJobPlan implements JobPlan
          throw (new QException("Process " + job.getValueString("processName") + " is not defined in this instance."));
       }
 
+      com.kingsrook.qqq.backend.core.jobs.DurableJobs.requireEnlistedProcessRevision(job, process);
       boolean                   atomic         = isAtomic(job);
-      Map<String, Serializable> values         = readValues(job.getValueString("paramsJson"));
+      Map<String, Serializable> values         = ServerConfiguredProcessInputs.asDeclared(process, readValues(job.getValueString("paramsJson")));
       String                    startAfterStep = readSource(job).get(SOURCE_START_AFTER_STEP) instanceof String s ? s : null;
       List<String>              stepList       = null;
 
-      /////////////////////////////////////////////////////////////////////
-      // resume from the last checkpoint (never for ATOMIC: start again) //
-      /////////////////////////////////////////////////////////////////////
+      ///////////////////////////////////////////////////////////////////////
+      // resume from the last checkpoint (never for ATOMIC: start again). //
+      // its values are the state the run itself reached, as the steps    //
+      // that ran left it; the values above are what the job was given,   //
+      // which do not set an input the process says the server configures //
+      ///////////////////////////////////////////////////////////////////////
       String checkpointJson = context.getChunk().getValueString("checkpointJson");
       if(!atomic && StringUtils.hasContent(checkpointJson))
       {

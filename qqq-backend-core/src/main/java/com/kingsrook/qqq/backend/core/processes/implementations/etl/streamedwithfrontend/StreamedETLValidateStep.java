@@ -89,11 +89,9 @@ public class StreamedETLValidateStep extends BaseStreamedETLStep implements Back
       //////////////////////////////////////////////////////////////////////
       // let the transform step override the capacity for the record pipe //
       //////////////////////////////////////////////////////////////////////
-      RecordPipe recordPipe;
-      Integer    overrideRecordPipeCapacity = runBackendStepInput.getValueInteger("recordPipeCapacity");
+      Integer overrideRecordPipeCapacity = runBackendStepInput.getValueInteger("recordPipeCapacity");
       if(overrideRecordPipeCapacity != null)
       {
-         recordPipe = new RecordPipe(overrideRecordPipeCapacity);
          LOG.debug("per input value [recordPipeCapacity], we are overriding record pipe capacity to: " + overrideRecordPipeCapacity);
       }
       else
@@ -101,26 +99,25 @@ public class StreamedETLValidateStep extends BaseStreamedETLStep implements Back
          overrideRecordPipeCapacity = transformStep.getOverrideRecordPipeCapacity(runBackendStepInput);
          if(overrideRecordPipeCapacity != null)
          {
-            recordPipe = new RecordPipe(overrideRecordPipeCapacity);
             LOG.debug("per " + transformStep.getClass().getName() + ", we are overriding record pipe capacity to: " + overrideRecordPipeCapacity);
-         }
-         else
-         {
-            recordPipe = new RecordPipe();
          }
       }
 
-      /////////////////////////////
-      // set up the extract step //
-      /////////////////////////////
+      //////////////////////////////////////////////////////////////////////////////////////////////
+      // set up the extract step.  it makes the pipe (as in the preview step), after its preRun,  //
+      // which is where it learns the filter: a filter ordered by a joined table's field makes it //
+      // select that table, and only its own pipe then keeps each record once.  a null capacity   //
+      // means the default one.                                                                   //
+      //////////////////////////////////////////////////////////////////////////////////////////////
       extractStep.setLimit(null);
-      extractStep.setRecordPipe(recordPipe);
       extractStep.preRun(runBackendStepInput, runBackendStepOutput);
+      RecordPipe recordPipe = extractStep.createRecordPipe(runBackendStepInput, overrideRecordPipeCapacity);
+      extractStep.setRecordPipe(recordPipe);
 
       transformStep.preRun(runBackendStepInput, runBackendStepOutput);
 
       List<QRecord> previewRecordList = new ArrayList<>();
-      int recordCount = new AsyncRecordPipeLoop().run("StreamedETLValidate>Extract>" + runBackendStepInput.getProcessName(), null, recordPipe, (status) ->
+      int recordCount = new AsyncRecordPipeLoop().withParentCallback(runBackendStepInput.hasAsyncJobCallback() ? runBackendStepInput.getAsyncJobCallback() : null).run("StreamedETLValidate>Extract>" + runBackendStepInput.getProcessName(), null, recordPipe, (status) ->
          {
             extractStep.run(runBackendStepInput, runBackendStepOutput);
             return (runBackendStepOutput);

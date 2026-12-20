@@ -25,9 +25,14 @@ import java.io.Serializable;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import com.kingsrook.qqq.backend.core.actions.customizers.QCodeLoader;
+import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
+import com.kingsrook.qqq.backend.core.model.metadata.authentication.QAuthenticationMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.authentication.SessionSecurityKeyProvidersMetaData;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.model.session.QUser;
+import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModuleCustomizerInterface;
 import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModuleInterface;
 import com.kingsrook.qqq.backend.core.serviceidentity.LocalServiceIdentityProvider;
 import com.kingsrook.qqq.backend.core.serviceidentity.QServiceIdentityProviderInterface;
@@ -164,7 +169,50 @@ public class FullyAnonymousAuthenticationModule implements QAuthenticationModule
 
       qSession.setUser(qUser);
 
+      finalCustomizeSession(qInstance, qSession);
+
       return (qSession);
+   }
+
+
+
+   /*******************************************************************************
+    ** Invoke any configured authentication customizer and all registered
+    ** session security key providers on the anonymous session.
+    *******************************************************************************/
+   private void finalCustomizeSession(QInstance qInstance, QSession qSession)
+   {
+      if(qInstance == null)
+      {
+         return;
+      }
+
+      QAuthenticationMetaData                  authMetaData = qInstance.getAuthentication();
+      QAuthenticationModuleCustomizerInterface customizer   = (authMetaData != null && authMetaData.getCustomizer() != null)
+         ? QCodeLoader.getAdHoc(QAuthenticationModuleCustomizerInterface.class, authMetaData.getCustomizer())
+         : null;
+      SessionSecurityKeyProvidersMetaData      providers    = SessionSecurityKeyProvidersMetaData.of(qInstance);
+
+      if(customizer != null || (providers != null && providers.hasProviders()))
+      {
+         QInstance beforeInstance = QContext.getQInstance();
+         QSession  beforeSession  = QContext.getQSession();
+         try
+         {
+            QContext.setQInstance(qInstance);
+            QContext.setQSession(qSession);
+            if(customizer != null)
+            {
+               customizer.finalCustomizeSession(qInstance, qSession);
+            }
+            SessionSecurityKeyProvidersMetaData.applyAll(qInstance, qSession);
+         }
+         finally
+         {
+            QContext.setQInstance(beforeInstance);
+            QContext.setQSession(beforeSession);
+         }
+      }
    }
 
 
@@ -213,6 +261,19 @@ public class FullyAnonymousAuthenticationModule implements QAuthenticationModule
       private static final long serialVersionUID = 1L;
       Map<String, String>       values;
       Map<String, Serializable> valuesForFrontend;
+   }
+
+
+
+   /*******************************************************************************
+    ** Server-mediated terminal login: a new anonymous session with its own uuid.
+    *******************************************************************************/
+   @Override
+   public QSession createTerminalSession(QInstance qInstance, QSession approvingSession)
+   {
+      QSession session = createSession(qInstance, Map.of());
+      persistSession(session);
+      return (session);
    }
 
 }

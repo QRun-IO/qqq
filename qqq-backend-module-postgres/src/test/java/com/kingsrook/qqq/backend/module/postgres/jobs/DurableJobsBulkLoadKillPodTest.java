@@ -321,7 +321,7 @@ class DurableJobsBulkLoadKillPodTest extends BaseTest
     *******************************************************************************/
    private Process startPod(String podId) throws Exception
    {
-      String java = System.getProperty("java.home") + File.separator + "bin" + File.separator + "java";
+      String java = ProcessHandle.current().info().command().orElseThrow();
       ProcessBuilder builder = new ProcessBuilder(java, "-Duser.timezone=UTC", "-cp", System.getProperty("java.class.path"), DurableJobsTestNode.class.getName(),
          postgres.getHost(), String.valueOf(postgres.getFirstMappedPort()), postgres.getDatabaseName(), postgres.getUsername(), postgres.getPassword(), podId, storageDir.toString());
       builder.redirectErrorStream(true);

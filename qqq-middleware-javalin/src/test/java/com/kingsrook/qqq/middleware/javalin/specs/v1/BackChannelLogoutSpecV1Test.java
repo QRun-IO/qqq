@@ -409,7 +409,7 @@ class BackChannelLogoutSpecV1Test extends SpecTestBase
     *******************************************************************************/
    private void assertWarmedHttpLogout(Boolean useStore, Boolean failRemoval) throws Exception
    {
-      var registry = QSessionStoreRegistry.getInstance();
+      var registry = QSessionStoreRegistry.getInstance(serverQInstance);
       var previous = registry.getProvider();
       OwnedSessionStore store = new OwnedSessionStore();
       String sessionUuid = UUID.randomUUID().toString();

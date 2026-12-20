@@ -30,7 +30,9 @@ import com.kingsrook.qqq.backend.core.actions.permissions.TablePermissionSubType
 import com.kingsrook.qqq.backend.core.actions.reporting.ExportAction;
 import com.kingsrook.qqq.backend.core.context.CapturedContext;
 import com.kingsrook.qqq.backend.core.context.QContext;
+import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.exceptions.QUserFacingException;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.actions.reporting.ExportInput;
 import com.kingsrook.qqq.backend.core.model.actions.reporting.ReportDestination;
@@ -41,6 +43,7 @@ import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import com.kingsrook.qqq.middleware.javalin.TableCapabilities;
 import com.kingsrook.qqq.middleware.javalin.executors.io.TableExportInput;
 import com.kingsrook.qqq.middleware.javalin.executors.io.TableExportOutputInterface;
+import com.kingsrook.qqq.middleware.javalin.executors.utils.DownloadStreamGate;
 import static com.kingsrook.qqq.backend.core.logging.LogUtils.logPair;
 
 
@@ -65,7 +68,16 @@ public class TableExportExecutor extends AbstractMiddlewareExecutor<TableExportI
          ////////////////////////////////////////
          // resolve the report format to use   //
          ////////////////////////////////////////
-         ReportFormat reportFormat = ReportFormat.fromString(input.getFormat());
+         ReportFormat reportFormat;
+         try
+         {
+            reportFormat = ReportFormat.fromFileFormatString(input.getFormat());
+         }
+         catch(QUserFacingException e)
+         {
+            throw (new QBadRequestException(e.getMessage() + " Supported formats are csv, xlsx, json and tsv.")
+               .withFieldError("format", e.getMessage()));
+         }
 
          ////////////////////////////////////////////////////////////////////
          // generate filename if not provided: tableName + "." + extension //
@@ -89,6 +101,7 @@ public class TableExportExecutor extends AbstractMiddlewareExecutor<TableExportI
 
          exportInput.setQueryFilter(input.getFilter());
          exportInput.setFieldNames(input.getFieldNames());
+         exportInput.setQueryJoins(input.getJoins());
          exportInput.setLimit(input.getLimit());
 
          if(input.getIncludeHeaderRow() != null)
@@ -108,8 +121,9 @@ public class TableExportExecutor extends AbstractMiddlewareExecutor<TableExportI
          PipedOutputStream pipedOutputStream = new PipedOutputStream();
          PipedInputStream  pipedInputStream  = new PipedInputStream();
          pipedOutputStream.connect(pipedInputStream);
+         DownloadStreamGate gate = new DownloadStreamGate(pipedOutputStream);
 
-         exportInput.getReportDestination().setReportOutputStream(pipedOutputStream);
+         exportInput.getReportDestination().setReportOutputStream(gate);
 
          /////////////////////////////////////////////////////
          // run pre-execute synchronously for validation    //
@@ -132,29 +146,22 @@ public class TableExportExecutor extends AbstractMiddlewareExecutor<TableExportI
             }
             catch(Exception e)
             {
-               LOG.warn("Exception in export async job", e, logPair("tableName", input.getTableName()));
-
-               ////////////////////////////////////////////////////////////////////////
-               // write the error message into the output stream so the client sees  //
-               // something meaningful rather than an empty or truncated file         //
-               ////////////////////////////////////////////////////////////////////////
-               try
+               //////////////////////////////////////////////////////////////////////
+               // before the first byte: the request thread rethrows it (401/403   //
+               // etc. through the common mapper); after: the download is only     //
+               // truncated - never an exception message written into the stream   //
+               //////////////////////////////////////////////////////////////////////
+               if(!gate.fail(e))
                {
-                  String message = e.getMessage();
-                  pipedOutputStream.write(("Error generating report: " + message).getBytes());
+                  LOG.warn("Exception in export async job after streaming started", e, logPair("tableName", input.getTableName()));
                }
-               catch(Exception writeException)
-               {
-                  LOG.warn("Failed to write error message to export output stream", writeException);
-               }
-
                return (false);
             }
             finally
             {
                try
                {
-                  pipedOutputStream.close();
+                  gate.close();
                }
                catch(Exception closeException)
                {
@@ -164,6 +171,12 @@ public class TableExportExecutor extends AbstractMiddlewareExecutor<TableExportI
                QContext.clear();
             }
          });
+
+         //////////////////////////////////////////////////////////////////////
+         // authorization and preparation complete before any download       //
+         // header is committed (Auth Review A-12)                           //
+         //////////////////////////////////////////////////////////////////////
+         gate.awaitStartOrFailure();
 
          ///////////////////////////////////////////////////
          // set the output fields for the spec to consume //

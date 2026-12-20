@@ -60,7 +60,7 @@ public class AppTreeNode implements Cloneable
    public AppTreeNode(QAppChildMetaData appChildMetaData)
    {
       this.name = appChildMetaData.getName();
-      this.label = appChildMetaData.getLabel();
+      this.label = appChildMetaData.getEffectiveNavLabel();
 
       if(appChildMetaData.getClass().equals(QTableMetaData.class))
       {

@@ -27,13 +27,18 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.stream.Collectors;
 import com.kingsrook.qqq.backend.core.BaseTest;
+import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizerInterface;
+import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizers;
 import com.kingsrook.qqq.backend.core.actions.metadata.personalization.ExamplePersonalizer;
 import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
+import com.kingsrook.qqq.backend.core.actions.tables.query.VirtualFieldValueProviderInterface;
 import com.kingsrook.qqq.backend.core.context.QContext;
+import com.kingsrook.qqq.backend.core.exceptions.QBadRequestException;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.exceptions.QUserFacingException;
 import com.kingsrook.qqq.backend.core.model.actions.reporting.ExportInput;
@@ -41,16 +46,22 @@ import com.kingsrook.qqq.backend.core.model.actions.reporting.ExportOutput;
 import com.kingsrook.qqq.backend.core.model.actions.reporting.ReportDestination;
 import com.kingsrook.qqq.backend.core.model.actions.reporting.ReportFormat;
 import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
+import com.kingsrook.qqq.backend.core.model.actions.tables.QueryOrGetInputInterface;
 import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterOrderBy;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryJoin;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
+import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QVirtualFieldMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.functions.FieldFunction;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.functions.implementations.StringLengthFunction;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
+import com.kingsrook.qqq.backend.core.utils.ExceptionUtils;
 import com.kingsrook.qqq.backend.core.utils.LocalMacDevUtils;
 import com.kingsrook.qqq.backend.core.utils.TestUtils;
 import org.apache.commons.csv.CSVFormat;
@@ -65,6 +76,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -74,6 +86,60 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *******************************************************************************/
 class ExportActionTest extends BaseTest
 {
+   /*******************************************************************************
+    ** Provider-only exports retain every row and do not expose internal identities.
+    *******************************************************************************/
+   @Test
+   void exportsProviderValues() throws Exception
+   {
+      QContext.getQInstance().addPossibleValueSource(com.kingsrook.qqq.backend.core.model.metadata.possiblevalues.QPossibleValueSource.newForTable(TestUtils.TABLE_NAME_PERSON_MEMORY));
+      QContext.getQInstance().getTable(TestUtils.TABLE_NAME_PERSON_MEMORY).withVirtualField(
+         new QVirtualFieldMetaData("provided", QFieldType.STRING).withLabel("Provided").withIsQuerySelectable(true)
+            .withPossibleValueSourceName(TestUtils.TABLE_NAME_PERSON_MEMORY).withShouldTranslatePossibleValues(false)
+            .withValueProvider(new QCodeReference(ExportValueProvider.class)));
+      List<QRecord> records = new ArrayList<>();
+      for(int i = 1; i <= 205; i++)
+      {
+         records.add(new QRecord().withValue("id", i));
+      }
+      new InsertAction().execute(new InsertInput(TestUtils.TABLE_NAME_PERSON_MEMORY).withRecords(records));
+      ByteArrayOutputStream output = new ByteArrayOutputStream();
+      ExportInput input = new ExportInput();
+      input.setTableName(TestUtils.TABLE_NAME_PERSON_MEMORY);
+      input.setFieldNames(List.of("provided"));
+      input.setReportDestination(new ReportDestination().withReportFormat(ReportFormat.CSV).withReportOutputStream(output));
+      new ExportAction().execute(input);
+      try(CSVParser csv = CSVParser.parse(output.toString(StandardCharsets.UTF_8), CSVFormat.DEFAULT.withFirstRecordAsHeader()))
+      {
+         assertEquals(List.of("Provided"), csv.getHeaderNames());
+         List<CSVRecord> exported = csv.getRecords();
+         assertEquals(205, exported.size());
+         assertEquals(records.stream().map(record -> "record-" + record.getValue("id")).collect(Collectors.toSet()),
+            exported.stream().map(record -> record.get("Provided")).collect(Collectors.toSet()));
+      }
+      assertEquals(List.of("provided"), input.getFieldNames());
+   }
+
+
+
+   /*******************************************************************************
+    ** Use the private identity selected by the query planner.
+    *******************************************************************************/
+   public static class ExportValueProvider implements VirtualFieldValueProviderInterface
+   {
+      @Override
+      public void fill(QTableMetaData table, String fieldName, List<QRecord> records, QueryInput input)
+      {
+         for(QRecord record : records)
+         {
+            assertNotNull(record.getValue(table.getPrimaryKeyField()));
+            record.setValue(fieldName, "record-" + record.getValue(table.getPrimaryKeyField()));
+         }
+      }
+   }
+
+
+
    @TempDir
    Path temporaryDirectory;
 
@@ -272,6 +338,65 @@ class ExportActionTest extends BaseTest
       {
          new ExportAction().execute(exportInput);
       });
+   }
+
+
+
+   /*******************************************************************************
+    ** Unknown field names are a bad request, naming each in fieldErrors (#1345).
+    *******************************************************************************/
+   @Test
+   void testBadFieldNamesAreBadRequestWithFieldErrors()
+   {
+      ExportInput exportInput = new ExportInput();
+      exportInput.setTableName("person");
+      exportInput.setFieldNames(List.of("id", "Foo", "Bar"));
+      exportInput.setReportDestination(new ReportDestination().withReportFormat(ReportFormat.CSV).withReportOutputStream(new ByteArrayOutputStream()));
+
+      QBadRequestException exception = assertThrows(QBadRequestException.class, () -> new ExportAction().preExecute(exportInput));
+      assertEquals(2, exception.getFieldErrors().size());
+      assertEquals("fieldNames", exception.getFieldErrors().get(0).field());
+      assertThat(exception.getFieldErrors().get(0).message()).contains("Foo");
+      assertThat(exception.getFieldErrors().get(1).message()).contains("Bar");
+   }
+
+
+
+   /*******************************************************************************
+    ** Fields of a join the caller gives (here, by an alias that is not an exposed
+    ** join) can be exported; a joined name whose table cannot be joined is a bad
+    ** request about the joins (#1352).
+    *******************************************************************************/
+   @Test
+   void testGivenQueryJoins() throws QException, IOException
+   {
+      QInstance qInstance = QContext.getQInstance();
+      QContext.getQSession().withSecurityKeyValue(TestUtils.SECURITY_KEY_TYPE_STORE_ALL_ACCESS, true);
+
+      TestUtils.insertRecords(qInstance.getTable(TestUtils.TABLE_NAME_ORDER), List.of(
+         new QRecord().withValue("id", 1).withValue("orderNo", "ORD1").withValue("storeId", 1)));
+      TestUtils.insertRecords(qInstance.getTable(TestUtils.TABLE_NAME_LINE_ITEM), List.of(
+         new QRecord().withValue("id", 1).withValue("orderId", 1).withValue("sku", "A").withValue("quantity", 10)));
+
+      ExportInput exportInput = new ExportInput();
+      exportInput.setTableName(TestUtils.TABLE_NAME_ORDER);
+      ByteArrayOutputStream reportOutputStream = new ByteArrayOutputStream();
+      exportInput.setReportDestination(new ReportDestination().withReportFormat(ReportFormat.CSV).withReportOutputStream(reportOutputStream));
+      exportInput.setQueryJoins(List.of(new QueryJoin(TestUtils.TABLE_NAME_LINE_ITEM).withAlias("line").withType(QueryJoin.Type.LEFT)));
+      exportInput.setFieldNames(List.of("id", "line.sku"));
+      new ExportAction().execute(exportInput);
+
+      CSVParser parse     = CSVParser.parse(reportOutputStream.toString(StandardCharsets.UTF_8), CSVFormat.DEFAULT.withFirstRecordAsHeader());
+      CSVRecord csvRecord = parse.iterator().next();
+      assertEquals("1", csvRecord.get("Id"));
+      assertEquals("A", csvRecord.get("Order Line: SKU"));
+
+      ExportInput unjoinable = new ExportInput();
+      unjoinable.setTableName(TestUtils.TABLE_NAME_ORDER);
+      unjoinable.setReportDestination(new ReportDestination().withReportFormat(ReportFormat.CSV).withReportOutputStream(new ByteArrayOutputStream()));
+      unjoinable.setFieldNames(List.of("id", TestUtils.TABLE_NAME_SHAPE + ".name"));
+      QBadRequestException exception = assertThrows(QBadRequestException.class, () -> new ExportAction().preExecute(unjoinable));
+      assertEquals("joins", exception.getFieldErrors().get(0).field());
    }
 
 
@@ -483,6 +608,133 @@ class ExportActionTest extends BaseTest
       assertThat(csv).contains("First Name Length");
       assertThat(csv).contains("Homer");
       assertThat(csv).contains("5");
+   }
+
+
+
+   /*******************************************************************************
+    ** The export's query honors the filter's own window (an export limit only
+    ** narrows it), and the caller's filter is not mutated (#488).
+    *******************************************************************************/
+   @Test
+   void testFilterWindowAndNoMutation() throws QException
+   {
+      insertPeople(5);
+
+      QQueryFilter filter      = new QQueryFilter().withOrderBy(new QFilterOrderBy("id")).withSkip(1).withLimit(2);
+      ExportInput  exportInput = csvExportInput(new ByteArrayOutputStream(), filter, null);
+      assertEquals(2, new ExportAction().execute(exportInput).getRecordCount());
+      assertEquals(2, filter.getLimit());
+      assertEquals(1, filter.getSkip());
+
+      exportInput = csvExportInput(new ByteArrayOutputStream(), new QQueryFilter().withLimit(3), 10);
+      assertEquals(3, new ExportAction().execute(exportInput).getRecordCount());
+      assertEquals(3, exportInput.getQueryFilter().getLimit());
+
+      exportInput = csvExportInput(new ByteArrayOutputStream(), new QQueryFilter().withLimit(3), 1);
+      assertEquals(1, new ExportAction().execute(exportInput).getRecordCount());
+
+      assertEquals(4, ExportAction.getEffectiveLimit(csvExportInput(null, new QQueryFilter().withLimit(4), null)));
+      assertEquals(4, ExportAction.getEffectiveLimit(csvExportInput(null, null, 4)));
+      assertNull(ExportAction.getEffectiveLimit(csvExportInput(null, null, null)));
+   }
+
+
+
+   /*******************************************************************************
+    ** If the export's query fails, the export fails - it does not return success
+    ** with a truncated file (#473).
+    *******************************************************************************/
+   @Test
+   void testProducerFailureFailsExport() throws QException
+   {
+      insertPeople(3);
+      QContext.getQInstance().getTable(TestUtils.TABLE_NAME_PERSON_MEMORY).withCustomizer(TableCustomizers.POST_QUERY_RECORD, new QCodeReference(FailingPostQuery.class));
+
+      QException exception = assertThrows(QException.class, () -> new ExportAction().execute(csvExportInput(new ByteArrayOutputStream())));
+      assertThat(ExceptionUtils.concatenateMessagesFromChain(exception)).contains("post-query failure");
+   }
+
+
+
+   /*******************************************************************************
+    ** Hidden fields are not columns in a USER export - their values are omitted
+    ** by the query, so their headers would only be empty columns (#495).
+    *******************************************************************************/
+   @Test
+   void testHiddenFieldsOmittedFromUserExportHeaders() throws Exception
+   {
+      insertPeople(1);
+      QContext.getQInstance().getTable(TestUtils.TABLE_NAME_PERSON_MEMORY).getField("email").setIsHidden(true);
+
+      ByteArrayOutputStream output      = new ByteArrayOutputStream();
+      ExportInput           exportInput = csvExportInput(output);
+      exportInput.setFieldNames(List.of("firstName", "email"));
+      exportInput.setInputSource(QInputSource.USER);
+      new ExportAction().execute(exportInput);
+
+      try(CSVParser csv = CSVParser.parse(output.toString(StandardCharsets.UTF_8), CSVFormat.DEFAULT.withFirstRecordAsHeader()))
+      {
+         assertEquals(List.of("First Name"), csv.getHeaderNames());
+      }
+   }
+
+
+
+   /***************************************************************************
+    **
+    ***************************************************************************/
+   private ExportInput csvExportInput(ByteArrayOutputStream output, QQueryFilter filter, Integer limit)
+   {
+      ExportInput exportInput = csvExportInput(output);
+      exportInput.setQueryFilter(filter);
+      exportInput.setLimit(limit);
+      return (exportInput);
+   }
+
+
+
+   /***************************************************************************
+    **
+    ***************************************************************************/
+   private ExportInput csvExportInput(ByteArrayOutputStream output)
+   {
+      ExportInput exportInput = new ExportInput();
+      exportInput.setTableName(TestUtils.TABLE_NAME_PERSON_MEMORY);
+      exportInput.setReportDestination(new ReportDestination().withReportFormat(ReportFormat.CSV).withReportOutputStream(output));
+      return (exportInput);
+   }
+
+
+
+   /***************************************************************************
+    **
+    ***************************************************************************/
+   private void insertPeople(int count) throws QException
+   {
+      List<QRecord> records = new ArrayList<>();
+      for(int i = 1; i <= count; i++)
+      {
+         records.add(new QRecord().withValue("id", i).withValue("firstName", "Person " + i).withValue("email", "p" + i + "@example.invalid"));
+      }
+      new InsertAction().execute(new InsertInput(TestUtils.TABLE_NAME_PERSON_MEMORY).withRecords(records));
+   }
+
+
+
+   /***************************************************************************
+    ** post-query customizer that fails, to make the export's query fail.
+    ***************************************************************************/
+   public static class FailingPostQuery implements TableCustomizerInterface
+   {
+      /***************************************************************************
+       **
+       ***************************************************************************/
+      @Override
+      public List<QRecord> postQuery(QueryOrGetInputInterface queryInput, List<QRecord> records) throws QException
+      {
+         throw (new QException("post-query failure"));
+      }
    }
 
 }

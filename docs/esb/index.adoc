@@ -115,7 +115,26 @@ CREATE TABLE esb_processed_message
 CREATE UNIQUE INDEX esb_processed_message_uk ON esb_processed_message (trigger_name, message_id);
 CREATE INDEX esb_processed_message_processed_at_idx ON esb_processed_message (processed_at);
 --rollback DROP TABLE esb_processed_message;
+
+--changeset qqq:esb-outbox-2
+ALTER TABLE esb_outbox ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE esb_outbox ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE esb_outbox SET modify_date = COALESCE(modify_date, COALESCE(sent_at, created_at), (now() AT TIME ZONE 'UTC')) WHERE modify_date IS NULL;
+--rollback ALTER TABLE esb_outbox DROP COLUMN modify_date;
+
+--changeset qqq:esb-processed-message-2
+ALTER TABLE esb_processed_message ADD COLUMN IF NOT EXISTS create_date TIMESTAMP, ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP;
+ALTER TABLE esb_processed_message ALTER COLUMN create_date SET DEFAULT (now() AT TIME ZONE 'UTC'), ALTER COLUMN modify_date SET DEFAULT (now() AT TIME ZONE 'UTC');
+UPDATE esb_processed_message SET create_date = COALESCE(create_date, processed_at, (now() AT TIME ZONE 'UTC')), modify_date = COALESCE(modify_date, processed_at, (now() AT TIME ZONE 'UTC')) WHERE create_date IS NULL OR modify_date IS NULL;
+--rollback ALTER TABLE esb_processed_message DROP COLUMN create_date, DROP COLUMN modify_date;
 ----
+
+The `-2` changesets add the standard dates (`createDate`, `modifyDate`). Run them before deploying a release whose
+`EsbOutboxTable` and `EsbProcessedMessageTable` have the two fields: the ESB runtime checks the tables an application
+enabled when it starts and refuses to start, naming the missing columns, without them. The columns are added nullable
+and then given a default, so the previous release keeps working against the same tables while a rolling deployment
+finishes, PostgreSQL does not rewrite the table, and the backfill touches only rows that have no value yet.
+The outbox's `createDate` field is the existing `created_at` column; it is not renamed.
 
 === Single broker or HA
 
@@ -140,5 +159,7 @@ The mode is chosen by the provider `url` alone. The URL is passed to the Artemis
 === Visibility, management, and permissions
 
 ESB endpoints under `/qqq/v1/esb` expose the overview, table and process publications, triggers, counters, and browsable queue or dead-letter messages. Counters are local to the node. Broker queue depth and consumer counts require the provider's optional `managementUrl` and management credentials: Artemis uses Jolokia; RabbitMQ uses its management HTTP API.
+
+By default, the metadata producers register the standalone `esb` app and `esbOverview` widget. To place the overview inside a host-owned app, call `EsbInstanceMetaData.of(qInstance).withStandaloneAppEnabled(false)` before running the ESB metadata producers, then add `esbOverview` to the host app's widgets. The overview widget remains independently protected by its ESB view rules; access to the host app does not grant ESB access. In embedded mode the ESB endpoints check the registered overview widget. If an `esb` app is present, its permission rules remain authoritative. Missing standalone apps or missing embedded widgets are denied.
 
 The ESB overview requires `esbView.hasAccess`. A table's ESB details require that table's READ permission; a process's details require process access. A user can browse a destination when they have ESB view access, READ on a table publishing there, or access to a process it triggers. Trigger pause, resume, restart, replay, and supported queue move actions require `esbOperate.hasAccess`; purge and delete require `esbDelete.hasAccess`. The server enforces these permissions. Artemis supports queue pause/resume, purge, delete, and move through management; RabbitMQ supports purge but not queue-level pause, selected delete, or move. Both support JMS queue browsing and QQQ trigger pause/resume/restart. Runtime trigger pause state is local and resets to `startPaused` on restart.

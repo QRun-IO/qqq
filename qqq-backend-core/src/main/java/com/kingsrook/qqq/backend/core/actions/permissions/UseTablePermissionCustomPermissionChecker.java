@@ -23,10 +23,10 @@ package com.kingsrook.qqq.backend.core.actions.permissions;
 
 import java.io.Serializable;
 import java.util.Map;
+import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QPermissionDeniedException;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.actions.AbstractActionInput;
-import com.kingsrook.qqq.backend.core.model.actions.AbstractTableActionInput;
 import com.kingsrook.qqq.backend.core.model.metadata.code.InitializableViaCodeReference;
 import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
 import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReferenceWithProperties;
@@ -36,6 +36,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.permissions.QPermissionRule
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import com.kingsrook.qqq.backend.core.utils.ValueUtils;
 import com.kingsrook.qqq.backend.core.utils.collections.MapBuilder;
+import static com.kingsrook.qqq.backend.core.logging.LogUtils.logPair;
 
 
 /*******************************************************************************
@@ -114,10 +115,7 @@ public class UseTablePermissionCustomPermissionChecker implements CustomPermissi
          LOG.warn("Missing tablePermissionSubType in a custom permission checker");
       }
 
-      AbstractTableActionInput tableActionInput = new AbstractTableActionInput();
-      tableActionInput.setTableName(tableName);
-
-      PermissionsHelper.checkTablePermissionThrowing(tableActionInput, tablePermissionSubType);
+      PermissionsHelper.checkTablePermissionThrowing(PermissionsHelper.tableActionInputFor(tableName, tablePermissionSubType), tablePermissionSubType);
    }
 
 
@@ -142,6 +140,18 @@ public class UseTablePermissionCustomPermissionChecker implements CustomPermissi
       AvailablePermission availablePermission = buildBaseAvailablePermission(rules, permissionSubType, metaDataWithName, objectType);
       if(availablePermission == null)
       {
+         return (null);
+      }
+
+      ///////////////////////////////////////////////////////////////////////////
+      // the table whose permission this object uses isn't in the instance     //
+      // (e.g., from an optional module that isn't installed): there is no     //
+      // permission to offer - and checkPermissionsThrowing denies, as for any //
+      // non-existent table - so skip it rather than fail the whole listing    //
+      ///////////////////////////////////////////////////////////////////////////
+      if(QContext.getQInstance().getTable(getTableName()) == null)
+      {
+         LOG.info("Not listing an available permission for an object that uses the permission of a table that is not in the instance", logPair("objectType", objectType), logPair("name", metaDataWithName.getName()), logPair("tableName", getTableName()));
          return (null);
       }
 

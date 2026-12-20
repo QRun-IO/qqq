@@ -21,6 +21,9 @@
 package com.kingsrook.qqq.backend.core.actions.tables;
 
 
+import java.math.BigDecimal;
+import java.math.MathContext;
+import java.util.List;
 import com.kingsrook.qqq.backend.core.BaseTest;
 import com.kingsrook.qqq.backend.core.actions.metadata.personalization.ExamplePersonalizer;
 import com.kingsrook.qqq.backend.core.context.QContext;
@@ -29,16 +32,23 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
 import com.kingsrook.qqq.backend.core.model.actions.tables.aggregate.Aggregate;
 import com.kingsrook.qqq.backend.core.model.actions.tables.aggregate.AggregateInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.aggregate.AggregateOperator;
+import com.kingsrook.qqq.backend.core.model.actions.tables.aggregate.AggregateOutput;
+import com.kingsrook.qqq.backend.core.model.actions.tables.aggregate.AggregateResult;
 import com.kingsrook.qqq.backend.core.model.actions.tables.aggregate.GroupBy;
+import com.kingsrook.qqq.backend.core.model.actions.tables.aggregate.QFilterOrderByGroupBy;
+import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterCriteria;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterOrderBy;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryJoin;
+import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.utils.TestUtils;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 
@@ -153,6 +163,123 @@ class AggregateActionTest extends BaseTest
          .withInputSource(QInputSource.USER);
       assertThatThrownBy(() -> new AggregateAction().execute(aggregateInput))
          .hasMessageContaining("Query Filter contained 1 unrecognized field name: noOfShoes");
+   }
+
+
+
+   /*******************************************************************************
+    ** Memory aggregates follow SQL semantics (#518): a filter's skip/limit do not
+    ** window the source rows, AggregateInput.limit windows the grouped output, an
+    ** aggregate without group-bys yields one row even over no records, and SUM over
+    ** only nulls is null.
+    *******************************************************************************/
+   @Test
+   void testMemoryAggregateWindowsAndEmptyScalarResults() throws QException
+   {
+      insertPeopleForAggregates();
+
+      Aggregate countIds = new Aggregate("id", AggregateOperator.COUNT);
+      Aggregate sumPrice = new Aggregate("price", AggregateOperator.SUM);
+
+      ////////////////////////////////////////////////////////////////////
+      // filter skip/limit must not reduce the rows that get aggregated //
+      ////////////////////////////////////////////////////////////////////
+      AggregateOutput output = new AggregateAction().execute(new AggregateInput(TestUtils.TABLE_NAME_PERSON_MEMORY)
+         .withFilter(new QQueryFilter().withSkip(1).withLimit(1))
+         .withAggregate(countIds));
+      assertEquals(1, output.getResults().size());
+      assertEquals(4, output.getResults().get(0).getAggregateValue(countIds));
+
+      ////////////////////////////////////////////////////////////////////
+      // AggregateInput.limit applies to the grouped (and sorted) output //
+      ////////////////////////////////////////////////////////////////////
+      GroupBy groupByFirstName = new GroupBy(QFieldType.STRING, "firstName");
+      output = new AggregateAction().execute(new AggregateInput(TestUtils.TABLE_NAME_PERSON_MEMORY)
+         .withGroupBy(groupByFirstName)
+         .withAggregate(countIds)
+         .withFilter(new QQueryFilter().withOrderBy(new QFilterOrderByGroupBy(groupByFirstName)))
+         .withLimit(2));
+      assertEquals(2, output.getResults().size());
+      assertEquals("Ann", output.getResults().get(0).getGroupByValue(groupByFirstName));
+      assertEquals("Bob", output.getResults().get(1).getGroupByValue(groupByFirstName));
+
+      ////////////////////////////////////
+      // all-null SUM is null, not zero //
+      ////////////////////////////////////
+      output = new AggregateAction().execute(new AggregateInput(TestUtils.TABLE_NAME_PERSON_MEMORY).withAggregate(sumPrice));
+      assertNull(output.getResults().get(0).getAggregateValue(sumPrice));
+
+      /////////////////////////////////////////////////////////////////////
+      // no matching records, no group-bys:  one row, COUNT 0, SUM null //
+      /////////////////////////////////////////////////////////////////////
+      output = new AggregateAction().execute(new AggregateInput(TestUtils.TABLE_NAME_PERSON_MEMORY)
+         .withFilter(new QQueryFilter(new QFilterCriteria("firstName", QCriteriaOperator.EQUALS, "Nobody")))
+         .withAggregate(countIds)
+         .withAggregate(sumPrice));
+      assertEquals(1, output.getResults().size());
+      assertEquals(0, output.getResults().get(0).getAggregateValue(countIds));
+      assertNull(output.getResults().get(0).getAggregateValue(sumPrice));
+
+      //////////////////////////////////////////////////////////////
+      // with group-bys, no matching records still means no rows //
+      //////////////////////////////////////////////////////////////
+      output = new AggregateAction().execute(new AggregateInput(TestUtils.TABLE_NAME_PERSON_MEMORY)
+         .withFilter(new QQueryFilter(new QFilterCriteria("firstName", QCriteriaOperator.EQUALS, "Nobody")))
+         .withGroupBy(groupByFirstName)
+         .withAggregate(countIds));
+      assertEquals(0, output.getResults().size());
+   }
+
+
+
+   /*******************************************************************************
+    ** Memory aggregates compare decimals as SQL does (#519):  equal values with
+    ** different scales are one group / one distinct value, and AVG of decimals is
+    ** exact decimal arithmetic rather than a double approximation.
+    *******************************************************************************/
+   @Test
+   void testMemoryAggregateDecimalEqualityAndAvgPrecision() throws QException
+   {
+      insertPeopleForAggregates();
+
+      GroupBy         groupByCost = new GroupBy(QFieldType.DECIMAL, "cost");
+      Aggregate       countIds    = new Aggregate("id", AggregateOperator.COUNT);
+      AggregateOutput output      = new AggregateAction().execute(new AggregateInput(TestUtils.TABLE_NAME_PERSON_MEMORY)
+         .withGroupBy(groupByCost)
+         .withAggregate(countIds));
+      assertEquals(2, output.getResults().size());
+      AggregateResult ones = output.getResults().stream().filter(r -> ((BigDecimal) r.getGroupByValue(groupByCost)).compareTo(BigDecimal.ONE) == 0).findFirst().orElseThrow();
+      assertEquals(3, ones.getAggregateValue(countIds));
+
+      Aggregate distinctCost = new Aggregate("cost", AggregateOperator.COUNT_DISTINCT);
+      Aggregate avgCost      = new Aggregate("cost", AggregateOperator.AVG);
+      output = new AggregateAction().execute(new AggregateInput(TestUtils.TABLE_NAME_PERSON_MEMORY)
+         .withAggregate(distinctCost)
+         .withAggregate(avgCost));
+      assertEquals(2, output.getResults().get(0).getAggregateValue(distinctCost));
+      assertEquals(0, new BigDecimal("1.25").compareTo((BigDecimal) output.getResults().get(0).getAggregateValue(avgCost)));
+
+      ///////////////////////////////////////////////////////////////////////
+      // a repeating average is decimal-exact to 34 digits, not a double  //
+      ///////////////////////////////////////////////////////////////////////
+      output = new AggregateAction().execute(new AggregateInput(TestUtils.TABLE_NAME_PERSON_MEMORY)
+         .withFilter(new QQueryFilter(new QFilterCriteria("firstName", QCriteriaOperator.IN, "Ann", "Bob", "Dee")))
+         .withAggregate(avgCost));
+      assertEquals(new BigDecimal(4).divide(new BigDecimal(3), MathContext.DECIMAL128), output.getResults().get(0).getAggregateValue(avgCost));
+   }
+
+
+
+   /***************************************************************************
+    **
+    ***************************************************************************/
+   private void insertPeopleForAggregates() throws QException
+   {
+      new InsertAction().execute(new InsertInput(TestUtils.TABLE_NAME_PERSON_MEMORY).withRecords(List.of(
+         new QRecord().withValue("firstName", "Ann").withValue("cost", new BigDecimal("1.0")),
+         new QRecord().withValue("firstName", "Bob").withValue("cost", new BigDecimal("1.00")),
+         new QRecord().withValue("firstName", "Cat").withValue("cost", new BigDecimal("1")),
+         new QRecord().withValue("firstName", "Dee").withValue("cost", new BigDecimal("2")))));
    }
 
 }

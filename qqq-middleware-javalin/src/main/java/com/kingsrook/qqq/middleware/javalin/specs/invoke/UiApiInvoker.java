@@ -43,6 +43,7 @@ import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.utils.JsonUtils;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import com.kingsrook.qqq.middleware.javalin.QApplicationJavalinServer;
+import com.kingsrook.qqq.middleware.javalin.QJavalinCsrfGuard;
 import com.kingsrook.qqq.middleware.javalin.specs.AbstractEndpointSpec;
 import com.kingsrook.qqq.middleware.javalin.specs.AbstractMiddlewareVersion;
 import com.kingsrook.qqq.middleware.javalin.specs.CompleteOperation;
@@ -71,6 +72,7 @@ public class UiApiInvoker
    public static final String INVOKED_BY_HEADER  = "X-QQQ-Invoked-By";
    public static final String TIMEZONE_HEADER    = "X-QQQ-UserTimezone";
    public static final String CLIENT_CHANNEL_HEADER = "X-QQQ-Client";
+   public static final String USER_ACTIVITY_AGE_HEADER = "X-QQQ-User-Activity-Age";
 
    /*******************************************************************************
     ** Credentials and the client channel are always set server side. Reserve all
@@ -78,7 +80,7 @@ public class UiApiInvoker
     ** request metadata, even when an optional server-side value is absent.
     *******************************************************************************/
    private static final List<String> RESERVED_HEADERS = List.of("Cookie", "Authorization", "X-Api-Key", "Content-Type", "Accept",
-      CLIENT_CHANNEL_HEADER, INVOKED_BY_HEADER, TIMEZONE_HEADER, UiApiInProcessSessions.HEADER);
+      CLIENT_CHANNEL_HEADER, INVOKED_BY_HEADER, TIMEZONE_HEADER, UiApiInProcessSessions.HEADER, USER_ACTIVITY_AGE_HEADER);
 
    private static final ThreadLocal<Integer> DEPTH = ThreadLocal.withInitial(() -> 0);
 
@@ -299,12 +301,12 @@ public class UiApiInvoker
          throw (new QException("JSON and multipart bodies are mutually exclusive"));
       }
       ///////////////////////////////////////////////////////////////////////////
-      // form fields go as multipart when the operation declares only a        //
-      // multipart body (e.g. process step): specs read params only from a     //
-      // content type they declare                                             //
+      // form fields go as multipart when the operation declares a multipart   //
+      // body (e.g. process init and step, which also accept url-encoded       //
+      // fields): specs read params only from a content type they declare     //
       ///////////////////////////////////////////////////////////////////////////
       boolean formAsMultipart = request.getFormParams() != null && request.getJsonBody() == null
-         && declaresMultipartBody(operation) && !declaresBodyType(operation, "application/x-www-form-urlencoded");
+         && declaresMultipartBody(operation);
       if(!request.getMultipartFiles().isEmpty() || formAsMultipart)
       {
          String boundary = "qqq-" + UUID.randomUUID();
@@ -357,6 +359,12 @@ public class UiApiInvoker
          if(!cookies.isEmpty())
          {
             builder.header("Cookie", String.join("; ", cookies));
+
+            ////////////////////////////////////////////////////////////////////
+            // a server-side call is never cross-site: pass the CSRF guard    //
+            // (QJavalinCsrfGuard) even when it runs in strict mode           //
+            ////////////////////////////////////////////////////////////////////
+            builder.setHeader(QJavalinCsrfGuard.CSRF_HEADER, QJavalinCsrfGuard.CSRF_HEADER_VALUE);
          }
          if(StringUtils.hasContent(credentials.authorization()))
          {

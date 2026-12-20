@@ -17,6 +17,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// SPDX-License-Identifier: Apache-2.0
 
 package com.kingsrook.qqq.backend.core.model.metadata.authentication;
 
@@ -33,6 +34,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.modules.authentication.QAuthenticationModuleDispatcher;
 import com.kingsrook.qqq.backend.core.modules.authentication.implementations.OAuth2AuthenticationModule;
 import com.kingsrook.qqq.backend.core.modules.authentication.implementations.RefreshTokenCipher;
+import com.kingsrook.qqq.backend.core.modules.authentication.implementations.UserInactivitySupport;
 import com.kingsrook.qqq.backend.core.modules.authentication.implementations.model.UserSessionRefreshToken;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import static com.kingsrook.qqq.backend.core.logging.LogUtils.logPair;
@@ -56,7 +58,9 @@ public class OAuth2AuthenticationMetaData extends QAuthenticationMetaData
    private static final QLogger LOG = QLogger.getLogger(OAuth2AuthenticationMetaData.class);
 
    public static final int DEFAULT_REFRESH_TOKEN_SKEW_SECONDS        = 60;
+   public static final int MIN_USER_INACTIVITY_TIMEOUT_SECONDS = 60;
    public static final int DEFAULT_BEARER_TOKEN_MAX_LIFETIME_SECONDS = 24 * 60 * 60;
+   public static final int DEFAULT_BEARER_TOKEN_MAX_LENGTH           = 16_384;
 
    ///////////////////////////////////////////////////////////////////////////////
    // URL used by the backend for OIDC discovery and token exchange.            //
@@ -76,6 +80,8 @@ public class OAuth2AuthenticationMetaData extends QAuthenticationMetaData
    private String tokenUrl;
    private String clientId;
    private String scopes;
+   private OAuth2NativeSessionLoginMetaData nativeSessionLogin;
+   private OAuth2NativeSessionLogoutMetaData nativeSessionLogout;
 
    private String userSessionTableName;
    private String redirectStateTableName;
@@ -91,6 +97,14 @@ public class OAuth2AuthenticationMetaData extends QAuthenticationMetaData
    private Integer refreshTokenSkewSeconds   = DEFAULT_REFRESH_TOKEN_SKEW_SECONDS;
    private Integer maxSessionLifetimeSeconds;
    private String  refreshTokenTableName;
+
+   ///////////////////////////////////////////////////////////////////////////////
+   // automatic logoff after user inactivity (UserInactivitySupport).  null =   //
+   // off.  when set, a stored session ends once this long has passed since the //
+   // last user action its client stated; requests alone do not keep it alive.  //
+   // needs the userSessionActivity table (UserSessionActivityMetaDataProducer) //
+   ///////////////////////////////////////////////////////////////////////////////
+   private Integer userInactivityTimeoutSeconds;
 
    ///////////////////////////////////////////////////////////////////////////////
    // encryption of stored refresh tokens (#1048).  the key is a base64 32-byte //
@@ -119,6 +133,7 @@ public class OAuth2AuthenticationMetaData extends QAuthenticationMetaData
    private Boolean      bearerTokensEnabled                = false;
    private Boolean      bearerMachineTokenUsernameSubject  = false;
    private Integer      bearerTokenMaxLifetimeSeconds      = DEFAULT_BEARER_TOKEN_MAX_LIFETIME_SECONDS;
+   private Integer      bearerTokenMaxLength               = DEFAULT_BEARER_TOKEN_MAX_LENGTH;
    private String       nativeClientId;
    private String       nativeClientBaseUrl;
    private List<String> additionalBearerAudiences;
@@ -161,6 +176,8 @@ public class OAuth2AuthenticationMetaData extends QAuthenticationMetaData
       qInstanceValidator.assertCondition(StringUtils.hasContent(clientId), prefix + "clientId must be set");
       qInstanceValidator.assertCondition(StringUtils.hasContent(clientSecret), prefix + "clientSecret must be set");
       qInstanceValidator.assertCondition(StringUtils.hasContent(scopes), prefix + "scopes must be set");
+      qInstanceValidator.assertCondition(nativeSessionLogin == null || nativeSessionLogin.isValid(), prefix + "nativeSessionLogin requires explicit HTTPS issuer/discoveryUrl and exact HTTPS or private-use callback URIs");
+      qInstanceValidator.assertCondition(nativeSessionLogout == null || (nativeSessionLogout.isValid() && nativeSessionLogin != null && nativeSessionLogin.isValid()), prefix + "nativeSessionLogout requires valid native login policy and exact post-logout callback URIs");
 
       if(qInstanceValidator.assertCondition(StringUtils.hasContent(userSessionTableName), prefix + "userSessionTableName must be set"))
       {
@@ -179,11 +196,17 @@ public class OAuth2AuthenticationMetaData extends QAuthenticationMetaData
 
       qInstanceValidator.assertCondition(refreshTokenSkewSeconds == null || refreshTokenSkewSeconds >= 0, prefix + "refreshTokenSkewSeconds may not be negative");
       qInstanceValidator.assertCondition(maxSessionLifetimeSeconds == null || maxSessionLifetimeSeconds > 0, prefix + "maxSessionLifetimeSeconds must be positive when set");
+      if(userInactivityTimeoutSeconds != null)
+      {
+         qInstanceValidator.assertCondition(userInactivityTimeoutSeconds >= MIN_USER_INACTIVITY_TIMEOUT_SECONDS, prefix + "userInactivityTimeoutSeconds must be at least " + MIN_USER_INACTIVITY_TIMEOUT_SECONDS + " when set");
+         qInstanceValidator.assertCondition(qInstance.getTable(UserInactivitySupport.TABLE_NAME) != null, prefix + "userInactivityTimeoutSeconds requires the " + UserInactivitySupport.TABLE_NAME + " table (UserSessionActivityMetaDataProducer)");
+      }
 
       validateRefreshTokenEncryption(qInstance, qInstanceValidator, prefix);
       qInstanceValidator.assertCondition(!StringUtils.hasContent(nativeClientBaseUrl) || StringUtils.hasContent(nativeClientId), prefix + "nativeClientBaseUrl requires nativeClientId");
       qInstanceValidator.assertCondition(!StringUtils.hasContent(nativeClientId) || !nativeClientId.equals(clientId), prefix + "nativeClientId must be a separate (public) client, not clientId");
       qInstanceValidator.assertCondition(bearerTokenMaxLifetimeSeconds == null || bearerTokenMaxLifetimeSeconds > 0, prefix + "bearerTokenMaxLifetimeSeconds must be positive when set");
+      qInstanceValidator.assertCondition(bearerTokenMaxLength == null || bearerTokenMaxLength > 0, prefix + "bearerTokenMaxLength must be positive when set");
    }
 
 
@@ -579,6 +602,39 @@ public class OAuth2AuthenticationMetaData extends QAuthenticationMetaData
 
 
    /*******************************************************************************
+    ** Getter for userInactivityTimeoutSeconds - automatic logoff: a stored session
+    ** ends once this long has passed since the last user action its client stated
+    ** (see UserInactivitySupport).  null = off.
+    *******************************************************************************/
+   public Integer getUserInactivityTimeoutSeconds()
+   {
+      return (this.userInactivityTimeoutSeconds);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for userInactivityTimeoutSeconds
+    *******************************************************************************/
+   public void setUserInactivityTimeoutSeconds(Integer userInactivityTimeoutSeconds)
+   {
+      this.userInactivityTimeoutSeconds = userInactivityTimeoutSeconds;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for userInactivityTimeoutSeconds
+    *******************************************************************************/
+   public OAuth2AuthenticationMetaData withUserInactivityTimeoutSeconds(Integer userInactivityTimeoutSeconds)
+   {
+      this.userInactivityTimeoutSeconds = userInactivityTimeoutSeconds;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
     ** Getter for refreshTokenTableName - the table where refresh tokens are kept
     ** (server-side only).  When null, UserSessionRefreshToken.TABLE_NAME is used.
     *******************************************************************************/
@@ -919,6 +975,102 @@ public class OAuth2AuthenticationMetaData extends QAuthenticationMetaData
    public OAuth2AuthenticationMetaData withBearerTokenMaxLifetimeSeconds(Integer bearerTokenMaxLifetimeSeconds)
    {
       this.bearerTokenMaxLifetimeSeconds = bearerTokenMaxLifetimeSeconds;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for bearerTokenMaxLength - the longest `Authorization: Bearer` token
+    ** (in characters) the verifier will parse. Default 16 KiB; an app whose tokens
+    ** carry large claims (for example per-resource policies) raises it, and must
+    ** also accept request headers of that size.
+    *******************************************************************************/
+   public Integer getBearerTokenMaxLength()
+   {
+      return (this.bearerTokenMaxLength);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for bearerTokenMaxLength
+    *******************************************************************************/
+   public void setBearerTokenMaxLength(Integer bearerTokenMaxLength)
+   {
+      this.bearerTokenMaxLength = bearerTokenMaxLength;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for bearerTokenMaxLength
+    *******************************************************************************/
+   public OAuth2AuthenticationMetaData withBearerTokenMaxLength(Integer bearerTokenMaxLength)
+   {
+      this.bearerTokenMaxLength = bearerTokenMaxLength;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for the optional native provider logout policy.
+    *******************************************************************************/
+   public OAuth2NativeSessionLogoutMetaData getNativeSessionLogout()
+   {
+      return (nativeSessionLogout);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for optional native provider logout.
+    *******************************************************************************/
+   public void setNativeSessionLogout(OAuth2NativeSessionLogoutMetaData nativeSessionLogout)
+   {
+      this.nativeSessionLogout = nativeSessionLogout;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for optional native provider logout.
+    *******************************************************************************/
+   public OAuth2AuthenticationMetaData withNativeSessionLogout(OAuth2NativeSessionLogoutMetaData nativeSessionLogout)
+   {
+      this.nativeSessionLogout = nativeSessionLogout;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for nativeSessionLogin.
+    *******************************************************************************/
+   public OAuth2NativeSessionLoginMetaData getNativeSessionLogin()
+   {
+      return (nativeSessionLogin);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for the optional native cookie-session login policy.
+    *******************************************************************************/
+   public void setNativeSessionLogin(OAuth2NativeSessionLoginMetaData nativeSessionLogin)
+   {
+      this.nativeSessionLogin = nativeSessionLogin;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for the optional native cookie-session login policy.
+    *******************************************************************************/
+   public OAuth2AuthenticationMetaData withNativeSessionLogin(OAuth2NativeSessionLoginMetaData nativeSessionLogin)
+   {
+      this.nativeSessionLogin = nativeSessionLogin;
       return (this);
    }
 

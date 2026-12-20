@@ -105,6 +105,29 @@ class TsvExportStreamerTest extends BaseTest
 
 
    /*******************************************************************************
+    ** Titles and headers containing tabs and line breaks are escaped (as data is),
+    ** so they can't add records or columns (#471).
+    *******************************************************************************/
+   @Test
+   void testTitleAndHeadersAreEscaped() throws Exception
+   {
+      ByteArrayOutputStream out      = new ByteArrayOutputStream();
+      TsvExportStreamer     streamer = new TsvExportStreamer();
+      List<QFieldMetaData> fields = List.of(
+         new QFieldMetaData("a", QFieldType.STRING).withLabel("Tab\there"),
+         new QFieldMetaData("b", QFieldType.STRING).withLabel("Two\nLines"));
+
+      streamer.start(buildExportInput(out, true, "Title\twith\r\nbreaks"), fields, "sheet1", null);
+
+      String[] lines = out.toString(StandardCharsets.UTF_8).split("\n", -1);
+      assertThat(lines).hasSize(3);
+      assertThat(lines[0]).isEqualTo("Title\\twith\\r\\nbreaks");
+      assertThat(lines[1].split("\t", -1)).containsExactly("Tab\\there", "Two\\nLines");
+   }
+
+
+
+   /*******************************************************************************
     ** addRecords writes each record as a line; values appear in output.
     *******************************************************************************/
    @Test

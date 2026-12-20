@@ -30,6 +30,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 import com.kingsrook.qqq.backend.core.actions.customizers.QCodeLoader;
+import com.kingsrook.qqq.backend.core.actions.records.features.RecordFeatureOverrideProviderInterface;
+import com.kingsrook.qqq.backend.core.actions.records.features.RecordFeaturesResolver;
 import com.kingsrook.qqq.backend.core.cluster.ClusterBus;
 import com.kingsrook.qqq.backend.core.cluster.ClusterEvent;
 import com.kingsrook.qqq.backend.core.cluster.QNodeRoles;
@@ -381,9 +383,10 @@ public class RuntimeMetaDataOverlay
 
 
    /*******************************************************************************
-    **
+    ** The record-feature overrides of an instance.  Public so the record
+    ** features resolver (actions.records.features) can read them.
     *******************************************************************************/
-   static synchronized List<RecordFeatureOverride> getOverrides(QInstance instance)
+   public static synchronized List<RecordFeatureOverride> getOverrides(QInstance instance)
    {
       return (SNAPSHOTS.containsKey(instance) ? SNAPSHOTS.get(instance).getFeatureOverrides() : List.of());
    }

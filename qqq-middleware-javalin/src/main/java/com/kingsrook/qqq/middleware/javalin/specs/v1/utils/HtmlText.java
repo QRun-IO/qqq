@@ -21,6 +21,9 @@
 package com.kingsrook.qqq.middleware.javalin.specs.v1.utils;
 
 
+import java.time.Duration;
+import com.kingsrook.qqq.backend.core.cluster.ClusterCaches;
+import com.kingsrook.qqq.backend.core.utils.memoization.Memoization;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 
@@ -30,6 +33,17 @@ import org.jsoup.nodes.Document;
  *******************************************************************************/
 public class HtmlText
 {
+   ///////////////////////////////////////////////////////////////////////////////
+   // text of HTML that recurs (help), by its exact HTML. Bounded in entries    //
+   // and in the size of what it keeps; an entry is dropped after an hour.      //
+   ///////////////////////////////////////////////////////////////////////////////
+   static final int MAX_MEMOIZED_HTML_LENGTH = 65_536;
+
+   private static final Memoization<String, String> recurringHtmlTextMemoization = ClusterCaches.nodeLocal(
+      new Memoization<String, String>(Duration.ofHours(1), 20_000).withMayStoreNullValues(false), "a pure function of the HTML, the same on every node");
+
+
+
    /*******************************************************************************
     ** Client-neutral representation for non-web clients.
     *******************************************************************************/
@@ -43,5 +57,21 @@ public class HtmlText
       document.select("script, style, template").remove();
       document.select("p, div, li, h1, h2, h3, h4, h5, h6, tr, blockquote, pre").after("\n");
       return (document.body().wholeText().replace('\u00a0', ' ').replaceAll("[ \t]+\n", "\n").replaceAll("\n{3,}", "\n\n").strip());
+   }
+
+
+
+   /*******************************************************************************
+    ** The same text as fromHtml, converted once per distinct HTML. For HTML that
+    ** is sent again and again unchanged (help in every metaData response), never
+    ** for HTML built from data, which would only fill the memoization.
+    *******************************************************************************/
+   public static String fromRecurringHtml(String html)
+   {
+      if(html == null || html.length() > MAX_MEMOIZED_HTML_LENGTH)
+      {
+         return (fromHtml(html));
+      }
+      return (recurringHtmlTextMemoization.getResult(html, HtmlText::fromHtml).orElseGet(() -> fromHtml(html)));
    }
 }

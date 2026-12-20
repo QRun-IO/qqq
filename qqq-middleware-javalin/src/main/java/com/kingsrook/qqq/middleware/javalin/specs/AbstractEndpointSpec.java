@@ -187,6 +187,7 @@ public abstract class AbstractEndpointSpec<
    {
       try
       {
+         ExecutorSessionUtils.rejectMixedBearerCookies(context);
          if(isSecured())
          {
             ExecutorSessionUtils.setupSession(context, qInstance);
@@ -196,7 +197,7 @@ public abstract class AbstractEndpointSpec<
             QContext.setQInstance(qInstance);
          }
 
-         checkCredentialScopeOperation();
+         checkCredentialScopeOperation(context);
          abstractMiddlewareVersion.preExecute(context);
 
          INPUT    input    = buildInput(context);
@@ -253,9 +254,25 @@ public abstract class AbstractEndpointSpec<
     ***************************************************************************/
    protected void checkCredentialScopeOperation() throws QPermissionDeniedException
    {
+      checkCredentialScopeOperation(null);
+   }
+
+
+
+   /***************************************************************************
+    ** Match operation-specific objects only at the HTTP boundary. The legacy
+    ** overload cannot evaluate path constraints and therefore fails closed.
+    ***************************************************************************/
+   protected void checkCredentialScopeOperation(Context context) throws QPermissionDeniedException
+   {
       QSession         session = QContext.getQSession();
       QCredentialScope scope   = session == null ? null : session.getCredentialScope();
       if(scope != null && !QCredentialScope.allows(scope.getOperationIds(), getOperationId()) && !QCredentialScope.allows(scope.getOperationIds(), getOpenApiOperationId()))
+      {
+         throw (new QPermissionDeniedException("Permission denied."));
+      }
+      if(scope != null && scope.getOperationPathParameters() != null
+         && (context == null || !scope.allowsOperationPathParameters(getOperationId(), context.pathParamMap())))
       {
          throw (new QPermissionDeniedException("Permission denied."));
       }
@@ -542,10 +559,20 @@ public abstract class AbstractEndpointSpec<
                      BadMessageException badMessage = ExceptionUtils.findClassInRootChain(e, BadMessageException.class);
                      if(badMessage != null && badMessage.getCode() == 400)
                      {
+                        // Multipart cleanup can fail after the response is sent.
+                        // Tell HTTP/1.1 clients to use a fresh connection next time.
+                        if("HTTP/1.1".equals(context.req().getProtocol()))
+                        {
+                           context.header("Connection", "close");
+                        }
                         throw new QRuntimeException(new QBadRequestException("Malformed multipart request", e));
                      }
                      throw e;
                   }
+               }
+               else if("application/x-www-form-urlencoded".equals(requestContentType))
+               {
+                  value = context.formParam(name);
                }
                else if(ContentType.APPLICATION_JSON.getMimeType().equals(requestContentType))
                {
@@ -586,7 +613,15 @@ public abstract class AbstractEndpointSpec<
       for(String key : jsonObject.keySet())
       {
          Object value = jsonObject.get(key);
-         if(value instanceof Serializable s)
+         if(JSONObject.NULL.equals(value))
+         {
+            /////////////////////////////////////////////////////////
+            // a JSON null is a cleared value (e.g. a field a user //
+            // emptied on a process screen), not an error          //
+            /////////////////////////////////////////////////////////
+            map.put(key, null);
+         }
+         else if(value instanceof Serializable s)
          {
             map.put(key, s);
          }

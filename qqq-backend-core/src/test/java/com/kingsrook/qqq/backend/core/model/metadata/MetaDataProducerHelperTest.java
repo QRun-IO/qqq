@@ -34,6 +34,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.joins.QJoinMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.possiblevalues.QPossibleValue;
 import com.kingsrook.qqq.backend.core.model.metadata.possiblevalues.QPossibleValueSource;
 import com.kingsrook.qqq.backend.core.model.metadata.possiblevalues.QPossibleValueSourceType;
+import com.kingsrook.qqq.backend.core.model.metadata.producererrors.childjoinbadfieldname.TestChildJoinBadFieldNameEntity;
 import com.kingsrook.qqq.backend.core.model.metadata.producererrors.childjoinwithoutfield.TestChildJoinWithoutFieldEntity;
 import com.kingsrook.qqq.backend.core.model.metadata.producererrors.childwidgetwithoutjoin.TestChildWidgetWithoutJoinEntity;
 import com.kingsrook.qqq.backend.core.model.metadata.producererrors.constructorthrows.TestThrowsInConstructorMetaDataProducer;
@@ -52,6 +53,8 @@ import com.kingsrook.qqq.backend.core.model.metadata.producers.TestMetaDataProdu
 import com.kingsrook.qqq.backend.core.model.metadata.producers.TestMetaDataProducingPossibleValueEnum;
 import com.kingsrook.qqq.backend.core.model.metadata.producers.TestNoInterfacesExtendsObject;
 import com.kingsrook.qqq.backend.core.model.metadata.producers.TestNoValidConstructorMetaDataProducer;
+import com.kingsrook.qqq.backend.core.model.metadata.producers.explicitjoinfield.TestExplicitJoinFieldChildEntity;
+import com.kingsrook.qqq.backend.core.model.metadata.producers.explicitjoinfield.TestExplicitJoinFieldParentEntity;
 import com.kingsrook.qqq.backend.core.model.metadata.qbits.QBitConfig;
 import com.kingsrook.qqq.backend.core.model.metadata.qbits.QBitMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.qbits.QBitMetaDataProducer;
@@ -437,6 +440,27 @@ class MetaDataProducerHelperTest
 
 
 
+   /*******************************************************************************
+    ** A ChildTable's explicit joinFieldName selects the child's join field, even
+    ** when that field has no possibleValueSource referencing the parent (#535).
+    *******************************************************************************/
+   @Test
+   void testChildTableExplicitJoinFieldName() throws QException
+   {
+      QInstance qInstance = new QInstance();
+      MetaDataProducerHelper.processAllMetaDataProducersInPackage(qInstance, TestExplicitJoinFieldParentEntity.class.getPackageName());
+
+      List<QJoinMetaData> joins = qInstance.getJoins().values().stream()
+         .filter(j -> j.getLeftTable().equals(TestExplicitJoinFieldParentEntity.TABLE_NAME) && j.getRightTable().equals(TestExplicitJoinFieldChildEntity.TABLE_NAME))
+         .toList();
+      assertEquals(1, joins.size());
+      assertEquals(JoinType.ONE_TO_MANY, joins.get(0).getType());
+      assertEquals("id", joins.get(0).getJoinOns().get(0).getLeftField());
+      assertEquals("parentRef", joins.get(0).getJoinOns().get(0).getRightField());
+   }
+
+
+
    /***************************************************************************
     * Classes that MetaDataProducerHelper finds but can't use as producers,
     * without any exception being thrown - with the warning it logs for each.
@@ -449,7 +473,8 @@ class MetaDataProducerHelperTest
          Arguments.of(TestTableNameNotStringEntity.class, "whose TABLE_NAME field is not a String"),
          Arguments.of(TestNotPossibleValueEnum.class, "but which is not a PossibleValueEnum"),
          Arguments.of(TestChildWidgetWithoutJoinEntity.class, "requested to produce a ChildRecordListWidget, but not produce a Join"),
-         Arguments.of(TestChildJoinWithoutFieldEntity.class, "Could not find field in")
+         Arguments.of(TestChildJoinWithoutFieldEntity.class, "Could not find field in"),
+         Arguments.of(TestChildJoinBadFieldNameEntity.class, "joinFieldName [noSuchField] is not a @QField")
       ));
    }
 

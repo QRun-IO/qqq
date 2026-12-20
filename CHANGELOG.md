@@ -5,6 +5,22 @@ All notable changes to QQQ will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 4.3.1
+
+API requests and discovery now use the active application graph. Check host cookie,
+CORS and CSRF settings when upgrading. Keep field read restrictions in place
+for filters and record actions.
+
+The release runs Maven verification with the project's existing checks.
+The standalone style goal selected incompatible defaults in the prior tag
+build. No runtime code changed in this packaging correction.
+
+This publication uses a signed source tag, reproducible JARs, checksums and
+an aggregate dependency inventory under EX-0022. Separate build provenance
+and inventory attestations are unavailable. Compare downloads with the
+independent build recorded in the
+[release checklist](https://git.kof22.com/QRun-IO/qqq/issues/1414).
+
 ## [Unreleased]
 
 > **Required host step before deploying this version: add the standard date columns to core's tables.** Every table core declares now has `createDate` and `modifyDate` (see *Standard dates on every core table* under Added). An application creates these tables, so it adds the columns - `docs/migration/standard-dates/postgresql.sql` and `mysql.sql`, summarized under Migration - **before** it runs this version. **An application started against a database without them refuses to start**: `QApplicationJavalinServer.start()` checks the tables the instance has, once, before anything listens or runs, and fails with one message that names every missing column and the scripts (`StandardDateColumnsCheck`). An application that starts some other way and does not call the check does not fail cleanly on a missing column, it loses data quietly: an audit that cannot be inserted is logged (`Error performing an audit`) and dropped while the audited write succeeds; inside a caller's transaction on PostgreSQL the failed audit insert aborts the transaction, so the caller's own write is not stored although the insert reported success and the commit returned normally; job status transitions roll back, job events and logs are dropped, workers cannot register, health results, API logs and query statistics stop, and OAuth2 sign-in fails where a redirect-state table is used. The columns are nullable with a default, so the previous version keeps working against the migrated database while a rolling deployment finishes.

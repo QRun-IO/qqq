@@ -151,6 +151,9 @@ jobs:
     secrets:
       PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
     with:
+      # verify keeps the project's configured lifecycle checks. The additional
+      # standalone goal uses Maven's default Sun rules on unconfigured modules.
+      checkstyle: false
       maven-args: -Dqqq.filterFuzzIterations=4096 -Dqqq.filterFuzzSeed=20261218
       forbid-snapshots: true
       verify-reproducible: true

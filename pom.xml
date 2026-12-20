@@ -77,7 +77,7 @@
   </modules>
 
   <properties>
-    <revision>4.3.0-SNAPSHOT</revision>
+    <revision>4.3.1-SNAPSHOT</revision>
 
     <!-- Keep Javalin and its Jetty modules on a consistent version. -->
     <jetty.version>12.1.13</jetty.version>
@@ -473,23 +473,24 @@
             </exclusions>
           </dependency>
         </dependencies>
+        <!-- Use the same rules in validate and the release workflow when it calls checkstyle:check. -->
+        <configuration>
+          <configLocation>checkstyle/config.xml</configLocation>
+          <headerLocation>checkstyle/license.txt</headerLocation>
+          <!-- <suppressionsLocation>checkstyle-suppressions.xml</suppressionsLocation> -->
+          <encoding>UTF-8</encoding>
+          <consoleOutput>true</consoleOutput>
+          <failsOnError>false</failsOnError>
+          <failOnViolation>true</failOnViolation>
+          <violationSeverity>warning</violationSeverity>
+          <excludes>**/target/generated-sources/*.*</excludes>
+          <!-- <linkXRef>false</linkXRef> -->
+          <includeTestSourceDirectory>true</includeTestSourceDirectory>
+        </configuration>
         <executions>
           <execution>
             <id>validate</id>
             <phase>validate</phase>
-            <configuration>
-              <configLocation>checkstyle/config.xml</configLocation>
-              <headerLocation>checkstyle/license.txt</headerLocation>
-              <!-- <suppressionsLocation>checkstyle-suppressions.xml</suppressionsLocation> -->
-              <encoding>UTF-8</encoding>
-              <consoleOutput>true</consoleOutput>
-              <failsOnError>false</failsOnError>
-              <failOnViolation>true</failOnViolation>
-              <violationSeverity>warning</violationSeverity>
-              <excludes>**/target/generated-sources/*.*</excludes>
-              <!-- <linkXRef>false</linkXRef> -->
-              <includeTestSourceDirectory>true</includeTestSourceDirectory>
-            </configuration>
             <goals>
               <goal>check</goal>
             </goals>

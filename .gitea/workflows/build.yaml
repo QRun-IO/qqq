@@ -142,36 +142,50 @@ jobs:
       maven-args: -Dqqq.filterFuzzIterations=4096 -Dqqq.filterFuzzSeed=20261218
 
   release:
-    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    if: github.event_name == 'push' && github.repository == 'QRun-IO/qqq' && github.ref == 'refs/tags/v4.3.1'
     needs: [pr, security, security-codeql, maven, extended-fuzz]
-    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/release-maven.yaml@6d0b70f5102647adc6d12045aab49001985e37f4
+    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/release-maven.yaml@d9e39d9daf6152540b8a0132f08dc17b38b232cf
     permissions:
       contents: write
-      packages: write
-    secrets:
-      PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+      packages: read
     with:
       maven-args: -Dqqq.filterFuzzIterations=4096 -Dqqq.filterFuzzSeed=20261218
+      checkstyle: true
       forbid-snapshots: true
       verify-reproducible: true
-      # Require every reactor jar. Exclude tool downloads and the pre-shade backup.
-      release-files: |
-        qqq-backend-core/target/qqq-backend-core-*.jar
-        qqq-backend-module-api/target/qqq-backend-module-api-*.jar
-        qqq-backend-module-filesystem/target/qqq-backend-module-filesystem-*.jar
-        qqq-backend-module-rdbms/target/qqq-backend-module-rdbms-*.jar
-        qqq-backend-module-sqlite/target/qqq-backend-module-sqlite-*.jar
-        qqq-backend-module-postgres/target/qqq-backend-module-postgres-*.jar
-        qqq-backend-module-mongodb/target/qqq-backend-module-mongodb-*.jar
-        qqq-language-support-javascript/target/qqq-language-support-javascript-*.jar
-        qqq-openapi/target/qqq-openapi-*.jar
-        qqq-middleware-picocli/target/qqq-middleware-picocli-*.jar
-        qqq-middleware-javalin/target/qqq-middleware-javalin-*.jar
-        qqq-middleware-lambda/target/qqq-middleware-lambda-*.jar
-        qqq-middleware-slack/target/qqq-middleware-slack-*.jar
-        qqq-middleware-api/target/qqq-middleware-api-*.jar
-        qqq-middleware-health/target/qqq-middleware-health-*.jar
-        qqq-esb/target/qqq-esb-*.jar
-        qqq-utility-lambdas/target/qqq-utility-lambdas-*.jar
-      publish-packages: true
-      publish-release: true
+      verified-draft: true
+      publish-packages: false
+      publish-central: false
+      publish-release: false
+      reactor-modules: |
+        . qqq-parent-project pom
+        qqq-bom qqq-bom-pom pom
+        qqq-backend-core qqq-backend-core
+        qqq-backend-module-api qqq-backend-module-api
+        qqq-backend-module-filesystem qqq-backend-module-filesystem
+        qqq-backend-module-rdbms qqq-backend-module-rdbms
+        qqq-backend-module-sqlite qqq-backend-module-sqlite
+        qqq-backend-module-postgres qqq-backend-module-postgres
+        qqq-backend-module-mongodb qqq-backend-module-mongodb
+        qqq-language-support-javascript qqq-language-support-javascript
+        qqq-openapi qqq-openapi tests
+        qqq-middleware-picocli qqq-middleware-picocli
+        qqq-middleware-javalin qqq-middleware-javalin tests
+        qqq-middleware-lambda qqq-middleware-lambda
+        qqq-middleware-slack qqq-middleware-slack
+        qqq-middleware-api qqq-middleware-api
+        qqq-middleware-health qqq-middleware-health
+        qqq-esb qqq-esb
+        qqq-utility-lambdas qqq-utility-lambdas
+
+  attest:
+    if: github.event_name == 'push' && github.repository == 'QRun-IO/qqq' && github.ref == 'refs/tags/v4.3.1' && needs.release.result == 'success' && needs.release.outputs.manifest-sha256 != ''
+    needs: release
+    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/release-attest.yaml@d9e39d9daf6152540b8a0132f08dc17b38b232cf
+    permissions:
+      actions: read
+      contents: write
+      packages: write
+    with:
+      manifest-sha256: ${{ needs.release.outputs.manifest-sha256 }}
+      publish: true

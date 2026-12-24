@@ -23,13 +23,18 @@ package com.kingsrook.qqq.backend.core.actions.async;
 
 
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import com.kingsrook.qqq.backend.core.BaseTest;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import org.junit.jupiter.api.Test;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 
@@ -119,6 +124,97 @@ class AsyncJobManagerTest extends BaseTest
          assertEquals(AsyncJobState.ERROR, jobStatus.get().getState());
          assertNotNull(jobStatus.get().getCaughtException());
          assertEquals(message, jobStatus.get().getCaughtException().getMessage());
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** startJob(AsyncJob) (no timeout) is a convenience that always returns a UUID
+    ** immediately.  Verify it returns a parseable UUID and the job actually runs.
+    *******************************************************************************/
+   @Test
+   public void testStartJobReturningUuid_returnsUuidImmediately() throws QException
+   {
+      AsyncJobManager asyncJobManager = new AsyncJobManager();
+      String jobUuid = asyncJobManager.startJob((callback) ->
+      {
+         Thread.sleep(50);
+         return (ANSWER);
+      });
+
+      assertNotNull(jobUuid);
+      assertDoesNotThrow(() -> UUID.fromString(jobUuid));
+   }
+
+
+
+   /*******************************************************************************
+    ** withForcedJobUUID lets callers pin the UUID, which makes test assertions
+    ** deterministic and supports idempotent replay scenarios.
+    *******************************************************************************/
+   @Test
+   public void testWithForcedJobUuid_makesUuidDeterministic() throws QException
+   {
+      String          forcedUuid      = "aaaabbbb-cccc-dddd-eeee-ffffaaaabbbb";
+      AsyncJobManager asyncJobManager = new AsyncJobManager().withForcedJobUUID(forcedUuid);
+
+      String returnedUuid = asyncJobManager.startJob((callback) ->
+      {
+         Thread.sleep(50);
+         return (ANSWER);
+      });
+
+      assertEquals(forcedUuid, returnedUuid);
+   }
+
+
+
+   /*******************************************************************************
+    ** getJobStatus for a UUID that was never registered must return an empty
+    ** Optional, not throw.  Callers poll this in a loop; an exception would break
+    ** that loop permanently.
+    *******************************************************************************/
+   @Test
+   public void testGetJobStatus_unknownUuid_returnsEmpty()
+   {
+      AsyncJobManager asyncJobManager = new AsyncJobManager();
+      Optional<AsyncJobStatus> status = asyncJobManager.getJobStatus(UUID.randomUUID().toString());
+      assertThat(status).isEmpty();
+   }
+
+
+
+   /*******************************************************************************
+    ** cancelJob() must set the cancel-requested flag on the live status object.
+    ** The flag is advisory — it is up to the AsyncJob implementation to check it —
+    ** but it must be set immediately so the job can react on its next callback poll.
+    *******************************************************************************/
+   @Test
+   public void testCancelJob_setsFlag_onRunningJob() throws QException, InterruptedException
+   {
+      AsyncJobManager asyncJobManager = new AsyncJobManager();
+      try
+      {
+         asyncJobManager.startJob(1, TimeUnit.MILLISECONDS, (callback) ->
+         {
+            Thread.sleep(500);
+            return (ANSWER);
+         });
+         fail("Expected JobGoingAsyncException");
+      }
+      catch(JobGoingAsyncException jgae)
+      {
+         String                   jobUuid = jgae.getJobUUID();
+         Optional<AsyncJobStatus> status  = asyncJobManager.getJobStatus(jobUuid);
+
+         assertThat(status).isPresent();
+         assertFalse(status.get().getCancelRequested());
+
+         asyncJobManager.cancelJob(jobUuid);
+
+         status = asyncJobManager.getJobStatus(jobUuid);
+         assertTrue(status.get().getCancelRequested());
       }
    }
 

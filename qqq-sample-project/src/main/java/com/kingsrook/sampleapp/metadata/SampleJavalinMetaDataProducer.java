@@ -45,6 +45,8 @@ public class SampleJavalinMetaDataProducer extends MetaDataProducer<QJavalinMeta
    public QJavalinMetaData produce(QInstance qInstance) throws QException
    {
       return (new QJavalinMetaData()
+         // local-only change for the terminal-clients work (qqq-cli docs/server-findings.md #10): let the sample accept uploads
+         .withUploadedFileArchiveTableName("city")
          .withRouteProvider(new JavalinRouteProviderMetaData()
             .withHostedPath("/public")
             .withFileSystemPath("site/public"))
